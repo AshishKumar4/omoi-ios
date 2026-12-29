@@ -112,8 +112,8 @@ private final class Valve: @unchecked Sendable {
 	#expect(try await session.whole(result.id).text.contains("checked"))
 
 	// The terminal can show another conversation by the time a message arrives.
-	await #expect(throws: LinkError.refused("Its terminal shows another conversation now")) {
-		_ = try await session.connection.call(Wire.Command.Prompt(message: "for another one"), in: session.pid, for: "another")
+	await #expect(throws: LinkError.refused("Another conversation is open there now")) {
+		_ = try await session.run(Wire.Command.Prompt(message: "for another one", sessionId: "another"))
 	}
 
 	// After a lost connection nothing is missing and nothing is there twice.

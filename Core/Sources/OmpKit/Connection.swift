@@ -194,11 +194,9 @@ public actor Connection {
 	// MARK: Requests
 
 	/// Runs an RPC command in an open session.
-	/// - Parameters:
-	///   - conversation: the only one it is for; the terminal can show another one by the time it arrives.
-	///   - opens: opens the session first.
-	public func call<Command: WireCommand>(_ command: Command, in pid: Int, for conversation: String? = nil, opens: Bool = false) async throws -> Command.Response {
-		let data = try await request(of: pid, opens: opens) { SessionFrame(s: pid, f: Numbered(id: $0, command: command), c: conversation) }
+	/// - Parameter opens: opens the session first.
+	public func call<Command: WireCommand>(_ command: Command, in pid: Int, opens: Bool = false) async throws -> Command.Response {
+		let data = try await request(of: pid, opens: opens) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) }
 		let answer = try JSONDecoder().decode(SessionAnswer<Command.Response>.self, from: data).f
 		guard answer.success == true else { throw LinkError.refused(answer.error ?? "\(Command.name) failed") }
 		if let result = answer.data { return result }
@@ -313,7 +311,6 @@ public actor Connection {
 	private struct SessionFrame<Frame: Encodable & Sendable>: Encodable, Sendable {
 		var s: Int
 		var f: Frame
-		var c: String?
 	}
 
 	/// A command together with the id its answer carries.
