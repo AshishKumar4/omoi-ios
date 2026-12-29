@@ -223,8 +223,9 @@
 		public static func ssh(_ host: String) -> Self {
 			Self(
 				executable: URL(filePath: "/usr/bin/ssh"),
-				// Nobody could answer a question of ssh here; it says what it wanted instead.
-				arguments: ["-T", "-o", "BatchMode=yes", host, #"exec "$SHELL" -lc 'exec omp remote stdio'"#],
+				// Compressed, the frames are about as small as they get. Nobody could answer a question of ssh here; it says
+				// what it wanted instead.
+				arguments: ["-C", "-T", "-o", "BatchMode=yes", host, #"exec "$SHELL" -lc 'exec omp remote stdio'"#],
 				environment: nil, place: host, isSSH: true)
 		}
 
