@@ -304,6 +304,19 @@ public final class Remote {
 
 	func sortTerminals() { terminals = terminalList.values.sorted { ($0.activeAt, $0.id) > ($1.activeAt, $1.id) } }
 
+	/// The terminal a session runs in: the window with a pane on its terminal, and that pane.
+	public func terminal(of session: HubSession) -> (terminal: Terminal, pane: Terminal.Pane)? {
+		guard let tty = session.tty else { return nil }
+		for terminal in terminals { if let pane = terminal.panes.first(where: { $0.tty == tty }) { return (terminal, pane) } }
+		return nil
+	}
+
+	/// The windows of the same tmux session on the same server, by their numbers: what tmux's next and previous move
+	/// over.
+	public func windows(beside terminal: Terminal) -> [Terminal] {
+		terminals.filter { $0.server == terminal.server && $0.group == terminal.group }.sorted { $0.index < $1.index }
+	}
+
 	private func current(_ pid: Int) -> Int {
 		var pid = pid
 		while let next = successors[pid] { pid = next }

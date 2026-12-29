@@ -283,6 +283,12 @@ public struct Started: Decodable, Sendable { public var pid: Int }
 
 public struct StartedTerminal: Decodable, Sendable { public var terminal: Terminal }
 
+/// Where tmux has the keys after a command: its window, and its pane with the process there.
+public struct Commanded: Decodable, Sendable {
+	public var terminal: String
+	public var pane: Terminal.Pane.Named
+}
+
 public struct Setting: Codable, Hashable, Sendable, Identifiable {
 	public struct Credential: Codable, Hashable, Sendable { public var set: Bool }
 

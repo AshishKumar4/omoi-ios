@@ -46,3 +46,27 @@ import Testing
 	screen.send([.text("too late")])
 }
 
+
+/// What a selection copies and a search finds is what the columns show: a wide cell takes two, a line that goes on in
+/// the next joins it, and nothing trails.
+@Test @MainActor func theTextIsWhatTheColumnsShow() throws {
+	let remote = Remote(name: "test", copy: "screen-test-\(UUID().uuidString)", connection: Connection(watching: []) { throw LinkError.disconnected })
+	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
+	let screen = Screen(pane, in: remote, sizes: true)
+	screen.open(columns: 12, rows: 3)
+	let view = try #require(screen.view)
+	let step = ##"{"v":"VIEW","n":1,"size":[12,3],"styles":{"2":{"w":2}},"rows":[[0,["ls ~/work/shop  "]],[1,["a ",0,"界",2,"b Shop"]],[2,["goes on"],true]],"lines":[0,0]}"##
+	screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(step.replacing("VIEW", with: view).utf8)))
+
+	#expect(screen.cells(1) == ["a", " ", "界", "", "b", " ", "S", "h", "o", "p"])
+	#expect(screen.word(at: .init(line: 0, column: 6)) == (.init(line: 0, column: 3), .init(line: 0, column: 14)))
+	#expect(screen.text(from: .init(line: 0, column: 3), to: .init(line: 0, column: 14)) == "~/work/shop")
+	// Line 1 goes on in line 2: no break between them, and its spaces stay.
+	#expect(screen.text(from: .init(line: 0, column: 0), to: .init(line: 2, column: 7)) == "ls ~/work/shop\na 界b Shopgoes on")
+	// Found where it stands, past the wide cell, in any case.
+	#expect(screen.find("shop") == [.init(line: 0, column: 10): 4, .init(line: 1, column: 6): 4])
+	#expect(screen.find("界b") == [.init(line: 1, column: 2): 3])
+	#expect(screen.shownText == "ls ~/work/shop\na 界b Shop\ngoes on")
+	// Nothing is taken without a connection, and the caller hears it.
+	#expect(!screen.takesInput && !screen.send([.text("x")]))
+}

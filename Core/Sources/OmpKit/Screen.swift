@@ -61,6 +61,10 @@ public final class Screen {
 	@ObservationIgnored public private(set) var history: [Int: TerminalLine] = [:]
 	/// This view gives the window its size; one that does not only looks.
 	public private(set) var sizes: Bool
+	/// What it was opened as: a new opening, as after a lost connection, gives back a size taken since.
+	private let sizesFirst: Bool
+	/// Input that went out and did not arrive, since the connection broke as it went.
+	public private(set) var lost = 0
 	/// It has shown since it was opened.
 	public private(set) var hasShown = false
 	/// Why it ended; nothing follows.
@@ -75,12 +79,15 @@ public final class Screen {
 	/// The size it was opened with, for opening it again after a lost connection.
 	private var wanted: (columns: Int, rows: Int)?
 	private var asked: Set<Int> = []
+	/// Frames of this view go out one after another, in the order they were made.
+	private var sending: Task<Void, Never>?
 	private static var made = 0
 
 	public init(_ pane: Terminal.Pane, in remote: Remote, sizes: Bool) {
 		self.pane = pane
 		self.remote = remote
 		self.sizes = sizes
+		sizesFirst = sizes
 	}
 
 	/// Shows the pane at this size; with `sizes`, the window takes it.
@@ -99,6 +106,7 @@ public final class Screen {
 	public func reopen(_ pane: Terminal.Pane? = nil) {
 		if let pane { self.pane = pane }
 		guard let wanted else { return }
+		sizes = sizesFirst
 		open(columns: wanted.columns, rows: wanted.rows)
 	}
 
@@ -115,9 +123,15 @@ public final class Screen {
 		send(Sizing(v: view, sizes: true))
 	}
 
-	public func send(_ input: [ScreenInput]) {
-		guard let view, ended == nil, !input.isEmpty else { return }
-		send(Typed(v: view, input: input))
+	/// What is typed reaches the program now: the view is open, the program runs, and the computer is reached. Its first
+	/// picture may still be on its way: the computer keeps the keys until then.
+	public var takesInput: Bool { view != nil && ended == nil && remote.state == .online }
+
+	/// Sends what was typed; false when nothing can take it now, which the user is to see.
+	@discardableResult public func send(_ input: [ScreenInput]) -> Bool {
+		guard let view, takesInput, !input.isEmpty else { return false }
+		send(Typed(v: view, input: input)) { [weak self] in self?.lost += 1 }
+		return true
 	}
 
 	public func close() {
@@ -199,8 +213,12 @@ public final class Screen {
 		for (id, style) in styles ?? [:] { if let id = Int(id) { self.styles[id] = style } }
 	}
 
-	private func send(_ frame: some Encodable & Sendable) {
-		Task { try? await remote.send(frame) }
+	private func send(_ frame: some Encodable & Sendable, failed: @escaping @MainActor () -> Void = {}) {
+		let before = sending
+		sending = Task { [remote] in
+			await before?.value
+			do { try await remote.send(frame) } catch { failed() }
+		}
 	}
 
 	private struct Opening: Encodable, Sendable {
@@ -235,5 +253,108 @@ public final class Screen {
 	private struct Acknowledged: Encodable, Sendable {
 		var v: String
 		var ack: Int
+	}
+}
+
+/// The text of a screen: what each column shows, as it is selected, copied and found.
+extension Screen {
+	/// A place in the text: the number of a line, as the computer counts them, and a column.
+	public struct Spot: Comparable, Hashable, Sendable {
+		public var line: Int
+		public var column: Int
+
+		public init(line: Int, column: Int) {
+			self.line = line
+			self.column = column
+		}
+
+		public static func < (a: Self, b: Self) -> Bool { (a.line, a.column) < (b.line, b.column) }
+	}
+
+	/// The line of that number: on the screen, or in the history known here.
+	public func line(_ number: Int) -> TerminalLine? {
+		if number >= top { return lines.indices.contains(number - top) ? lines[number - top] : nil }
+		return history[number]
+	}
+
+	/// What each column of a line shows; a wide cell takes two columns, the second empty.
+	public func cells(_ number: Int) -> [String] {
+		guard let line = line(number) else { return [] }
+		var columns: [String] = []
+		for run in line.runs {
+			let width = styles[run.style]?.width ?? 1
+			var scalars = run.text.unicodeScalars.makeIterator()
+			for count in run.clusters ?? Array(repeating: 1, count: run.text.unicodeScalars.count) {
+				var cell = ""
+				for _ in 0..<count { if let scalar = scalars.next() { cell.unicodeScalars.append(scalar) } }
+				columns.append(cell)
+				if width > 1 { columns += Array(repeating: "", count: width - 1) }
+			}
+		}
+		return columns
+	}
+
+	/// The text between two places: a line that goes on in the next joins it, others end with a line break, and no spaces
+	/// trail at their end.
+	public func text(from: Spot, to: Spot) -> String {
+		let (start, end) = from < to ? (from, to) : (to, from)
+		var out = ""
+		for number in start.line...end.line {
+			let cells = cells(number)
+			let first = number == start.line ? min(start.column, cells.count) : 0
+			let last = number == end.line ? min(end.column, cells.count) : cells.count
+			let piece = first < last ? cells[first..<last].joined() : ""
+			// `wrapped` marks a line that goes on from the one above it.
+			if number > start.line, line(number)?.wrapped != true { out += "\n" }
+			let goesOn = number == end.line || line(number + 1)?.wrapped == true
+			out += goesOn ? piece : piece.replacing(/\s+$/, with: "")
+		}
+		return out
+	}
+
+	/// The word at a place, as a double click or a long touch takes it: a path, an address or a name stays whole.
+	public func word(at spot: Spot) -> (from: Spot, to: Spot) {
+		let cells = cells(spot.line)
+		let isWord = { (index: Int) in cells.indices.contains(index) && cells[index].contains { $0.isLetter || $0.isNumber || "-_./~:@".contains($0) } }
+		guard isWord(spot.column) else { return (spot, Spot(line: spot.line, column: spot.column + 1)) }
+		var (start, end) = (spot.column, spot.column)
+		while isWord(start - 1) { start -= 1 }
+		while isWord(end + 1) { end += 1 }
+		return (Spot(line: spot.line, column: start), Spot(line: spot.line, column: end + 1))
+	}
+
+	/// The whole line at a place, to its last column.
+	public func wholeLine(at spot: Spot) -> (from: Spot, to: Spot) { (Spot(line: spot.line, column: 0), Spot(line: spot.line, column: columns)) }
+
+	/// Every place of `text` in the lines known here, regardless of case, with how many columns it takes.
+	public func find(_ text: String) -> [Spot: Int] {
+		guard !text.isEmpty else { return [:] }
+		var found: [Spot: Int] = [:]
+		for number in first..<(top + rows) {
+			let cells = cells(number)
+			// The characters of the line, each with the column it stands in.
+			var joined = ""
+			var columnOf: [Int] = []
+			for (column, cell) in cells.enumerated() {
+				for character in cell {
+					joined.append(character)
+					columnOf.append(column)
+				}
+			}
+			var from = joined.startIndex
+			while let range = joined.range(of: text, options: .caseInsensitive, range: from..<joined.endIndex) {
+				let (start, end) = (joined.distance(from: joined.startIndex, to: range.lowerBound), joined.distance(from: joined.startIndex, to: range.upperBound))
+				let column = columnOf[start]
+				let after = end < columnOf.count ? columnOf[end] : cells.count
+				found[Spot(line: number, column: column)] = max(1, after - column)
+				from = range.upperBound
+			}
+		}
+		return found
+	}
+
+	/// The screen as it shows now, line by line, for VoiceOver.
+	public var shownText: String {
+		(top..<(top + rows)).map { cells($0).joined().replacing(/\s+$/, with: "") }.joined(separator: "\n")
 	}
 }
