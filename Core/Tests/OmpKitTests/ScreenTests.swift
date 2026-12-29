@@ -92,3 +92,20 @@ import Testing
 	#expect(typed == ["a", "b", "c"])
 	await remote.forget()
 }
+
+/// A view the computer let go since it heard no acknowledgement for a while is opened again by itself.
+@Test @MainActor func aStalledViewIsOpenedAgain() async throws {
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
+	let screen = Screen(pane, in: remote, sizes: true)
+	screen.open(columns: 40, rows: 20)
+	let first = try #require(screen.view)
+	screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(first)","n":1,"end":"stalled"}"#.utf8)))
+	#expect(screen.ended == nil && screen.view != nil && screen.view != first && remote.screens[first] == nil)
+	try await until("the new opening") { link.sent(op: "view").count == 2 }
+	#expect(link.sent(op: "view").last?["sizes"] as? Bool == true)
+	await remote.forget()
+}

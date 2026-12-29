@@ -148,6 +148,13 @@ public final class Screen {
 		return true
 	}
 
+	/// A tmux command of the user's keys, on this pane while it runs this process; answers where tmux has the keys after
+	/// it. Commands and keys of a window are to become one stream the computer routes (contract 3b): this is the one
+	/// place that changes then.
+	public func run(_ command: String) async throws -> Commanded {
+		try await remote.ask(.command(command, on: pane), for: Commanded.self)
+	}
+
 	public func close() {
 		guard let view else { return }
 		self.view = nil
@@ -203,9 +210,11 @@ public final class Screen {
 		if let sizes = step.sizes { self.sizes = sizes }
 		hasShown = true
 		if let end = step.end {
-			ended = end
 			if let view { remote.screens[view] = nil }
 			view = nil
+			// The computer heard no acknowledgement for a while and let the view go: it is opened again. What was typed
+			// meanwhile is not sent again, since nothing tells whether it arrived.
+			if end == "stalled" { reopen() } else { ended = end }
 		} else if let view {
 			send(Acknowledged(v: view, ack: step.n))
 		}

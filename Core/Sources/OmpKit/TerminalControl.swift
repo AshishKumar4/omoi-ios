@@ -10,7 +10,9 @@ import Observation
 		public var question: String
 		/// The window and its panes, as they were shown.
 		public var terminal: Terminal
-		public var pane: Terminal.Pane
+		/// The screen of the pane the keys were typed in: what it ran then is what a command acts on. A whole window
+		/// closed from a list has none.
+		public var screen: Screen?
 		/// A command to run as it is written; nil closes the window or the pane.
 		public var command: String?
 		public var window: Bool
@@ -39,15 +41,15 @@ import Observation
 	/// - Parameters:
 	///   - open: shows another window in the place of this one; it is only called while that place shows this one.
 	///   - own: what only the app around can do, such as finding, zooming or going back to the list.
-	public func act(_ action: TmuxKeys.Action, on pane: Terminal.Pane, of terminal: Terminal, open: @escaping (Terminal) -> Void, own: (TmuxKeys.Action) -> Void) {
+	public func act(_ action: TmuxKeys.Action, on screen: Screen, of terminal: Terminal, open: @escaping (Terminal) -> Void, own: (TmuxKeys.Action) -> Void) {
 		switch action {
-		case .tmux(let command): run(command, on: pane)
+		case .tmux(let command): run(command, on: screen)
 		case .newWindow(let command):
 			let remote = remote
 			Task {
 				// tmux answers where it has the keys now: the new window, which opens once the list has it.
 				let made: Commanded
-				do { made = try await remote.ask(.command(command, on: pane), for: Commanded.self) } catch { return keys.say(error.localizedDescription) }
+				do { made = try await screen.run(command) } catch { return keys.say(error.localizedDescription) }
 				for _ in 0..<50 {
 					if let new = remote.terminals.first(where: { $0.id == made.terminal }) { return open(new) }
 					try? await Task.sleep(for: .milliseconds(100))
@@ -56,10 +58,10 @@ import Observation
 		case .nextWindow, .previousWindow, .lastWindow, .window:
 			if let next = window(action, from: terminal) { open(next) } else { own(action) }
 		case .rename: renaming = Renaming(id: terminal.id, name: terminal.name ?? terminal.title)
-		case .closeWindow: askToClose(terminal, pane: pane)
-		case .closePane where terminal.panes.count == 1: askToClose(terminal, pane: pane)
-		case .closePane: ending = Ending(question: "Close this pane?", terminal: terminal, pane: pane, command: nil, window: false)
-		case .ending(let command, let question): ending = Ending(question: question, terminal: terminal, pane: pane, command: command, window: false)
+		case .closeWindow: askToClose(terminal, screen: screen)
+		case .closePane where terminal.panes.count == 1: askToClose(terminal, screen: screen)
+		case .closePane: ending = Ending(question: "Close this pane?", terminal: terminal, screen: screen, command: nil, window: false)
+		case .ending(let command, let question): ending = Ending(question: question, terminal: terminal, screen: screen, command: command, window: false)
 		case .allKeys: keys.showAll()
 		case .unknown(let command): keys.say("\(command) needs tmux itself.")
 		case .find, .sidebar, .zoomPane, .copyMode, .sendPrefix: own(action)
@@ -67,23 +69,21 @@ import Observation
 	}
 
 	/// Asks before the window closes, and names what runs in it.
-	public func askToClose(_ terminal: Terminal, pane: Terminal.Pane? = nil) {
-		guard let pane = pane ?? terminal.activePane else { return }
+	/// - Parameter screen: the pane the keys were typed in; from a list, none.
+	public func askToClose(_ terminal: Terminal, screen: Screen? = nil) {
 		let running = terminal.command.map { " \($0) runs in it." } ?? ""
-		ending = Ending(question: "Close \(terminal.title)?\(running)", terminal: terminal, pane: pane, command: nil, window: true)
+		ending = Ending(question: "Close \(terminal.title)?\(running)", terminal: terminal, screen: screen, command: nil, window: true)
 	}
 
 	public func end(_ ending: Ending) {
 		let remote = remote
 		Task {
 			do {
-				if let command = ending.command {
-					_ = try await remote.ask(.command(command, on: ending.pane))
-				} else if ending.window {
+				if ending.window {
 					// Only with exactly the panes that showed, each with its process.
 					_ = try await remote.ask(.close(ending.terminal.id, panes: ending.terminal.panes))
-				} else {
-					_ = try await remote.ask(.command("kill-pane", on: ending.pane))
+				} else if let screen = ending.screen {
+					_ = try await screen.run(ending.command ?? "kill-pane")
 				}
 			} catch { keys.say(error.localizedDescription) }
 		}
@@ -96,10 +96,9 @@ import Observation
 		}
 	}
 
-	public func run(_ command: String, on pane: Terminal.Pane) {
-		let remote = remote
+	public func run(_ command: String, on screen: Screen) {
 		Task {
-			do { _ = try await remote.ask(.command(command, on: pane)) } catch { keys.say(error.localizedDescription) }
+			do { _ = try await screen.run(command) } catch { keys.say(error.localizedDescription) }
 		}
 	}
 
