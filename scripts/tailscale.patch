@@ -1,6 +1,6 @@
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..2b6ebef
+index 0000000..9b1c977
 --- /dev/null
 +++ b/proxy.go
 @@ -0,0 +1,195 @@
@@ -70,10 +70,10 @@ index 0000000..2b6ebef
 +		return nil, err
 +	}
 +	s.started = true
++	// The process may have been suspended, which ends for good what tells tsnet
++	// of changes of the network.
++	s.s.Sys().NetMon.Get().InjectEvent()
 +	if s.proxy != nil {
-+		// A connection through it ended, or the process was suspended, which
-+		// also ends for good what tells tsnet of changes of the network.
-+		s.s.Sys().NetMon.Get().InjectEvent()
 +		if s.proxy.answers() {
 +			return s.proxy, nil
 +		}
@@ -380,10 +380,10 @@ index 0000000..f1ea929
 +	}
 +}
 diff --git a/swift/TailscaleKit/TailscaleKit.h b/swift/TailscaleKit/TailscaleKit.h
-index f2c1220..76be5ce 100644
+index f2c1220..7328279 100644
 --- a/swift/TailscaleKit/TailscaleKit.h
 +++ b/swift/TailscaleKit/TailscaleKit.h
-@@ -182,6 +182,20 @@ extern int tailscale_accept(tailscale_listener listener, tailscale_conn* conn_ou
+@@ -182,6 +182,21 @@ extern int tailscale_accept(tailscale_listener listener, tailscale_conn* conn_ou
  // Returns zero on success or -1 on error, call tailscale_errmsg for details.
  extern int tailscale_loopback(tailscale sd, char* addr_out, size_t addrlen, char* proxy_cred_out, char* local_api_cred_out);
  
@@ -392,7 +392,8 @@ index f2c1220..76be5ce 100644
 +//
 +// Call it before each connection. While the proxy opened before still answers,
 +// it is the same one. iOS takes the sockets of a suspended process away; then
-+// there is a new proxy, and the node looks at the network again.
++// it is a new one. Each call also makes the node look at the network again,
++// whose changes it no longer sees by itself after a suspension.
 +//
 +// Returns:
 +// 	0      - success
@@ -495,10 +496,10 @@ index 33e8d0c..2392857 100644
  		return -1
  	}
 diff --git a/tailscale.h b/tailscale.h
-index 19bc04d..c11d3c1 100644
+index 19bc04d..751d07d 100644
 --- a/tailscale.h
 +++ b/tailscale.h
-@@ -175,6 +175,20 @@ extern int tailscale_accept(tailscale_listener listener, tailscale_conn* conn_ou
+@@ -175,6 +175,21 @@ extern int tailscale_accept(tailscale_listener listener, tailscale_conn* conn_ou
  // Returns zero on success or -1 on error, call tailscale_errmsg for details.
  extern int tailscale_loopback(tailscale sd, char* addr_out, size_t addrlen, char* proxy_cred_out, char* local_api_cred_out);
  
@@ -507,7 +508,8 @@ index 19bc04d..c11d3c1 100644
 +//
 +// Call it before each connection. While the proxy opened before still answers,
 +// it is the same one. iOS takes the sockets of a suspended process away; then
-+// there is a new proxy, and the node looks at the network again.
++// it is a new one. Each call also makes the node look at the network again,
++// whose changes it no longer sees by itself after a suspension.
 +//
 +// Returns:
 +// 	0      - success

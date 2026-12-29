@@ -63,9 +63,12 @@ public actor Tailnet {
 		return try await task.value
 	}
 
-	/// Shows the page again that the user closed before this phone was let in.
-	public func remind() async {
-		if let page { await askToJoin(page) }
+	/// The app is in front again. A sign-in that is not through shows its page again, and goes on with the network of
+	/// now: asking for the proxy makes the node look at it, which it no longer does by itself after a sleep.
+	public func resume() async {
+		guard let page else { return }
+		await askToJoin(page)
+		_ = try? await node?.proxy()
 	}
 
 	/// Leaves the network and forgets the key of this phone on it.
