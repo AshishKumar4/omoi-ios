@@ -67,10 +67,12 @@ final class AppModel {
 	/// The time iOS gives the app in the background; to be given back once, by whoever is first.
 	private final class Errand {
 		private var id = UIBackgroundTaskIdentifier.invalid
+		/// What is done in it; iOS can want the time back before that is through.
+		var task: Task<Void, Never>?
 
-		init(expired: @escaping () -> Void) {
+		init() {
 			id = UIApplication.shared.beginBackgroundTask { [weak self] in
-				expired()
+				self?.task?.cancel()
 				// iOS ends an app that has not given it back when this returns.
 				self?.end()
 			}
@@ -89,8 +91,8 @@ final class AppModel {
 	private func leave(_ remote: Remote) {
 		leaving?.cancel()
 		let end = ContinuousClock.now + .seconds(25)
-		let errand = Errand { [weak self] in self?.leaving?.cancel() }
-		leaving = Task {
+		let errand = Errand()
+		let task = Task {
 			defer { errand.end() }
 			await remote.save()
 			try? await Task.sleep(until: end)
@@ -100,6 +102,8 @@ final class AppModel {
 			if Task.isCancelled { return }
 			await remote.stop()
 		}
+		errand.task = task
+		leaving = task
 	}
 
 	func phase(_ phase: ScenePhase) async {

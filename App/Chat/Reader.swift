@@ -91,30 +91,34 @@ private struct Reading: ViewModifier {
 	}
 }
 
-/// Notes on a text that were not sent yet, for as long as the app runs.
-@MainActor private struct Draft {
-	let row: String?
-	let text: String
-	let isPlain: Bool
-	let notes: [Note]
+/// Notes on a text that were not sent yet, for as long as the app runs. Every page of the text has the same ones.
+@Observable private final class Draft {
+	/// Nil while the reply it is on is still being written.
+	@ObservationIgnored private var row: String?
+	@ObservationIgnored private let text: String
+	@ObservationIgnored private let isPlain: Bool
+	@ObservationIgnored private let conversation: String
+	/// One with notes is found again when its text is opened again.
+	var notes: [Note] = [] {
+		didSet {
+			Self.all[conversation, default: []].removeAll { $0 === self }
+			if !notes.isEmpty { Self.all[conversation, default: []].append(self) }
+		}
+	}
 
 	private static var all: [String: [Draft]] = [:]
 
-	/// Also those on a reply that has gone on since.
-	private static func isOf(_ passage: Passage) -> (Draft) -> Bool {
-		{ $0.isPlain == passage.isPlain && ($0.row == nil || $0.row == passage.row) && passage.text.hasPrefix($0.text) }
+	private init(on passage: Passage, in conversation: String) {
+		(row, text, isPlain) = (passage.row, passage.text, passage.isPlain)
+		self.conversation = conversation
 	}
 
-	/// A reply that was still being written is a row now: from here on the notes are on that one.
-	static func notes(on passage: Passage, in conversation: String) -> [Note] {
-		let notes = all[conversation]?.first(where: isOf(passage))?.notes ?? []
-		keep(notes, on: passage, in: conversation)
-		return notes
-	}
-
-	static func keep(_ notes: [Note], on passage: Passage, in conversation: String) {
-		all[conversation, default: []].removeAll(where: isOf(passage))
-		if !notes.isEmpty { all[conversation, default: []].append(Draft(row: passage.row, text: passage.text, isPlain: passage.isPlain, notes: notes)) }
+	static func on(_ passage: Passage, in conversation: String) -> Draft {
+		let fitting = (all[conversation] ?? []).filter { $0.isPlain == passage.isPlain && passage.text.hasPrefix($0.text) }
+		let found = fitting.first { $0.row == passage.row } ?? fitting.first { $0.row == nil }
+		// The reply that was being written is a row now.
+		found?.row = passage.row
+		return found ?? Draft(on: passage, in: conversation)
 	}
 }
 
@@ -125,7 +129,7 @@ private struct ReaderSheet: View {
 	let recipient: Recipient
 	private let page: Manuscript
 	@State private var selection: NSRange
-	@State private var notes: [Note]
+	@State private var draft: Draft
 	/// The comment being written.
 	@State private var comment = ""
 	/// The note it changes.
@@ -143,8 +147,10 @@ private struct ReaderSheet: View {
 		let page = Manuscript(passage)
 		self.page = page
 		_selection = State(initialValue: page.range(of: passage.block))
-		_notes = State(initialValue: Draft.notes(on: passage, in: conversation).map { $0.anchored(in: page.text.string) })
+		_draft = State(initialValue: Draft.on(passage, in: conversation))
 	}
+
+	private var notes: [Note] { draft.notes }
 
 	private var isBlank: Bool { comment.allSatisfy(\.isWhitespace) }
 	private var feedback: String {
@@ -166,6 +172,8 @@ private struct ReaderSheet: View {
 		.sheetLook()
 		.sensoryFeedback(.success, trigger: copies)
 		.interactiveDismissDisabled(isSending)
+		// A reply can have gone on since the notes were made.
+		.onAppear { if !notes.isEmpty { draft.notes = notes.map { $0.anchored(in: page.text.string) } } }
 		// What is typed and not added yet counts as well.
 		.onDisappear { if !isBlank { add() } }
 	}
@@ -188,7 +196,7 @@ private struct ReaderSheet: View {
 			}
 			HStack(alignment: .bottom, spacing: 8) {
 				if let editing {
-					tool("Remove this comment", "trash", color: .bad) { keep(notes.filter { $0.id != editing }); finish() }
+					tool("Remove this comment", "trash", color: .bad) { draft.notes.removeAll { $0.id == editing }; finish() }
 				} else {
 					tool(selection.length > 0 ? "Copy the selection" : "Copy all", copies > 0 ? "checkmark" : "square.on.square", color: copies > 0 ? .good : .ink, copy)
 				}
@@ -257,17 +265,12 @@ private struct ReaderSheet: View {
 		Task {
 			do {
 				try await send(feedback)
-				// The page can be closed and opened again meanwhile, and has new ones then.
-				keep(Draft.notes(on: passage, in: conversation).filter { !sent.contains($0) })
+				// The page can be closed and opened again meanwhile, and what was written there is not among them.
+				draft.notes.removeAll { note in sent.contains { $0.id == note.id && $0.text == note.text } }
 				dismiss()
 			} catch { problem = error.localizedDescription }
 			isSending = false
 		}
-	}
-
-	private func keep(_ notes: [Note]) {
-		self.notes = notes
-		Draft.keep(notes, on: passage, in: conversation)
 	}
 
 	private func edit(_ note: Note) {
@@ -282,13 +285,7 @@ private struct ReaderSheet: View {
 
 	private func add() {
 		let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-		if editing == nil { keep(notes + [Note(on: selection, of: page.text.string, text: text)]) } else {
-			keep(notes.map { note in
-				var note = note
-				if note.id == editing { note.text = text }
-				return note
-			})
-		}
+		if let index = notes.firstIndex(where: { $0.id == editing }) { draft.notes[index].text = text } else { draft.notes.append(Note(on: selection, of: page.text.string, text: text)) }
 		finish()
 	}
 

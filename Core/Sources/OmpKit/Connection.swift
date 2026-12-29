@@ -197,7 +197,6 @@ public actor Connection {
 		try await socket.send(SessionFrame(s: pid, f: frame))
 	}
 
-	public func open(_ pid: Int) async throws { try await door("open", pid) }
 	public func close(_ pid: Int) async {
 		settle(pid)
 		try? await door("close", pid)
@@ -222,8 +221,9 @@ public actor Connection {
 			waiting[id] = Waiting(pid: pid) { continuation.resume(with: $0) }
 			Task {
 				do {
-					if opens { try await socket.send(HubRequest(op: "open", pid: pid)) }
-					try await socket.send(frame)
+					// Nobody waits for it any more once the session was closed.
+					if opens, waiting[id] != nil { try await socket.send(HubRequest(op: "open", pid: pid)) }
+					if waiting[id] != nil { try await socket.send(frame) }
 				} catch { answer(id, .failure(LinkError.disconnected)) }
 			}
 		}

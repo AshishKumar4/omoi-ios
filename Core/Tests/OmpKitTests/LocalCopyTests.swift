@@ -17,3 +17,16 @@ import Testing
 	#expect(copy.conversation("s")?.entries == entries)
 	#expect(copy.conversation("s")?.outbox.map(\.text) == ["later"])
 }
+
+@Test func whatWasNotSentIsNeverCleanedUp() async throws {
+	let copy = LocalCopy(of: PairedPC(endpoint: Endpoint(host: "a", port: 1, fingerprint: ""), device: "test-\(UUID().uuidString)", name: "a"))
+	defer { copy.remove() }
+	copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: [Pending(text: "still here")]), of: "waits")
+	copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: []), of: "old")
+	// Read at once, it is what was saved, written or not.
+	#expect(copy.conversation("waits")?.outbox.first?.text == "still here")
+	for number in 0..<40 { copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: []), of: "later-\(number)") }
+	await copy.flush()
+	#expect(copy.conversation("old") == nil && copy.conversation("later-39") != nil)
+	#expect(copy.conversation("waits")?.outbox.first?.text == "still here")
+}

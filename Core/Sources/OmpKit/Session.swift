@@ -101,6 +101,8 @@ public final class Session {
 	var hasSent: () async -> Void = {}
 	/// The phone keeps a copy, which an empty conversation has to replace.
 	private var isKept = false
+	/// The copy could not be read, so it must not be replaced by what is known without it.
+	private var isCopyClosed = false
 	/// Something waits to be sent that the PC has not refused.
 	var isSending: Bool { outbox.contains { $0.problem == nil } }
 
@@ -116,6 +118,7 @@ public final class Session {
 		leaf = kept?.leaf
 		outbox = kept?.outbox ?? []
 		isKept = kept != nil
+		isCopyClosed = kept == nil && sessionId.map(copy.isClosed) ?? false
 	}
 
 	// MARK: Following
@@ -138,7 +141,7 @@ public final class Session {
 	}
 
 	func save() {
-		guard let sessionId, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
+		guard let sessionId, !isCopyClosed, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
 		isKept = true
 		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox), of: sessionId)
 	}
@@ -168,8 +171,7 @@ public final class Session {
 		fields = [:]
 		merge((try? [String: JSONValue](json: snapshot.status)) ?? [:])
 		if snapshot.reset {
-			// Another conversation in this terminal: what waits belongs to the one before.
-			if let sessionId, let now = status.sessionId, now != sessionId { outbox = [] }
+			if let now = status.sessionId, now != sessionId { change(to: now) }
 			entries = received
 			hasMore = snapshot.hasMore
 			tools = [:]
@@ -179,10 +181,20 @@ public final class Session {
 		sessionId = status.sessionId ?? sessionId
 		reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
 		leaf = snapshot.leaf ?? received.last?.id ?? leaf
-		settle(received)
+		settle(received, isAll: !snapshot.reset)
 		isCurrent = true
 		save()
 		Task { await deliver() }
+	}
+
+	/// Another conversation in this terminal. What waits to be sent stays with its own.
+	private func change(to next: String) {
+		if sessionId != nil { save() }
+		let kept = copy.conversation(next)
+		sessionId = next
+		outbox = kept?.outbox ?? []
+		isKept = kept != nil
+		isCopyClosed = kept == nil && copy.isClosed(next)
 	}
 
 	private func append(_ received: [Entry]) {
@@ -258,17 +270,20 @@ public final class Session {
 		Task { await deliver() }
 	}
 
-	/// Drops what reached the PC before the connection was lost, so it does not go out twice.
-	private func settle(_ received: [Entry]) {
+	/// Drops what reached the PC before the connection was lost, so it does not go out twice. Where the PC did not tell
+	/// all that came since, only the owner can say whether a message has arrived.
+	private func settle(_ received: [Entry], isAll: Bool) {
 		var arrived = received.filter { $0.message?.role == "user" }.map(\.text) + (status.steering ?? []) + (status.followUp ?? [])
 		outbox = outbox.compactMap { message in
 			guard message.sent else { return message }
-			if let index = arrived.firstIndex(of: message.text) {
+			// The PC shortens a very long one.
+			if let index = arrived.firstIndex(where: { $0 == message.text || $0.count > 1000 && message.text.hasPrefix($0.prefix(1000)) }) {
 				arrived.remove(at: index)
 				return nil
 			}
 			var again = message
 			again.sent = false
+			if !isAll { again.problem = "The connection broke off while it was sent. It may have arrived." }
 			return again
 		}
 	}
@@ -283,6 +298,8 @@ public final class Session {
 		while isCurrent, let index = outbox.firstIndex(where: { $0.problem == nil && !$0.sent }) {
 			outbox[index].sent = true
 			let message = outbox[index]
+			// Should the app end now, it does not go out again unasked.
+			save()
 			do {
 				_ = try await run(
 						Wire.Command.Prompt(

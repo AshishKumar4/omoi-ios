@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import os
 
 /// What the phone keeps to open full and to read without a connection. iOS encrypts the files while the phone is
@@ -25,6 +26,7 @@ struct LocalCopy: Sendable {
 	private let folder: URL
 	/// One write after another: an older state never lands on a newer one.
 	private static let writes = DispatchQueue(label: "omp.local-copy", qos: .utility)
+	private static let unwritten = Mutex<[URL: (save: UUID, conversation: Conversation)]>([:])
 
 	/// Returns once everything saved so far is on disk.
 	func flush() async { await withCheckedContinuation { done in Self.writes.async { done.resume() } } }
@@ -40,7 +42,16 @@ struct LocalCopy: Sendable {
 	/// Seconds from opening the app until the PC's list was here, the last ones.
 	func returns() -> [Double] { read("returns") ?? [] }
 	func save(returns: [Double]) { Self.writes.async { write(returns, as: "returns") } }
-	func conversation(_ sessionId: String) -> Conversation? { read("c-\(sessionId)") }
+	/// As it was saved last, also while that is still being written.
+	func conversation(_ sessionId: String) -> Conversation? {
+		let name = "c-\(sessionId)"
+		return Self.unwritten.withLock { $0[file(name)]?.conversation } ?? read(name)
+	}
+	/// There is a copy, and it cannot be read now: iOS keeps the files closed while the phone is locked.
+	func isClosed(_ sessionId: String) -> Bool {
+		let file = file("c-\(sessionId)")
+		return FileManager.default.fileExists(atPath: file.path) && (try? Data(contentsOf: file)) == nil
+	}
 
 	func save(_ conversation: Conversation, of sessionId: String) {
 		var short = conversation
@@ -48,8 +59,12 @@ struct LocalCopy: Sendable {
 			short.entries.removeFirst(short.entries.count - Self.entries)
 			short.hasMore = true
 		}
+		let name = "c-\(sessionId)"
+		let save = UUID()
+		Self.unwritten.withLock { [short] in $0[file(name)] = (save, short) }
 		Self.writes.async { [short] in
-			write(short, as: "c-\(sessionId)")
+			write(short, as: name)
+			Self.unwritten.withLock { if $0[file(name)]?.save == save { $0[file(name)] = nil } }
 			prune()
 		}
 	}
@@ -89,9 +104,9 @@ struct LocalCopy: Sendable {
 			.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
 			.sorted { $0.1 > $1.1 }.dropFirst(Self.conversations)
 		for (file, _) in old {
-			// What was written and not sent yet is nowhere else.
-			let kept = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Conversation.self, from: $0) }
-			if kept?.outbox.isEmpty != false { try? FileManager.default.removeItem(at: file) }
+			// What was written and not sent yet is nowhere else, so one that cannot be read stays.
+			guard let data = try? Data(contentsOf: file), let kept = try? JSONDecoder().decode(Conversation.self, from: data), kept.outbox.isEmpty else { continue }
+			try? FileManager.default.removeItem(at: file)
 		}
 	}
 }

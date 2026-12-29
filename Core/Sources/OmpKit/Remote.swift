@@ -133,9 +133,13 @@ public final class Remote {
 
 	/// Stops what a session does now, on screen or not.
 	public func interrupt(_ pid: Int) async throws {
-		if open[pid] == nil { try await connection.open(pid) }
-		_ = try await connection.call(Wire.Command.Abort(), in: pid)
+		let result: Result<Void, any Error>
+		do {
+			_ = try await connection.call(Wire.Command.Abort(), in: pid, opens: open[pid] == nil)
+			result = .success(())
+		} catch { result = .failure(error) }
 		if open[pid] == nil { await connection.close(pid) }
+		try result.get()
 	}
 
 	/// The session is not on screen any more. It is followed until what waits to be sent has gone out.
@@ -167,12 +171,13 @@ public final class Remote {
 	private func deliverReports() {
 		guard reporting == nil else { return }
 		reporting = Task {
-			await copy.flush()
-			for (name, text) in copy.reports() {
-				guard (try? await connection.ask(.report(name, text), for: NoData.self)) != nil else { break }
+			defer { reporting = nil }
+			// Again until none is left: one more can come while another is on its way.
+			while true {
+				await copy.flush()
+				guard let (name, text) = copy.reports().first, (try? await connection.ask(.report(name, text), for: NoData.self)) != nil else { return }
 				copy.removeReport(name)
 			}
-			reporting = nil
 		}
 	}
 
