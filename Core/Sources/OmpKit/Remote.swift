@@ -55,6 +55,9 @@ public final class Remote {
 	/// The session whose copy is brought up to date right now.
 	@ObservationIgnored private var reporting: Task<Void, Never>?
 	@ObservationIgnored private var warmed: Session?
+	/// The copies of conversations with something kept to send that no session sends yet. Each goes out once its
+	/// session is in the list, whenever that is, whether it is warmed or not.
+	@ObservationIgnored private var waiting: Set<String> = []
 
 	/// - Parameter copy: names what this device keeps of the computer.
 	public init(name: String, copy id: String, connection: Connection, pc: PairedPC? = nil) {
@@ -69,6 +72,7 @@ public final class Remote {
 		listening = Task { [weak self] in
 			for await event in events { self?.receive(event) }
 		}
+		findWaiting()
 	}
 
 	public convenience init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
@@ -97,7 +101,34 @@ public final class Remote {
 	/// The owner is back: what the lock kept closed can be read, and the connection may have died meanwhile.
 	public func check() async {
 		for session in Array(open.values) + [warmed].compactMap({ $0 }) { session.openClosedCopy() }
+		findWaiting()
 		await connection.check()
+	}
+
+	/// Looks through the kept copies for what waits to be sent; one that the lock kept closed is read once it opens.
+	private func findWaiting() {
+		Task { [weak self, copy] in
+			let found = await copy.waiting()
+			guard let self else { return }
+			waiting.formUnion(found)
+			deliverWaiting()
+		}
+	}
+
+	/// A session that is followed sends what it has by itself; any other with something kept is followed for it, and
+	/// let go once it is out.
+	private func deliverWaiting() {
+		guard isCurrent else { return }
+		for listed in list.values {
+			guard let id = listed.sessionId, waiting.contains(copy.name(of: id)) else { continue }
+			// The one being warmed is kept if it has something to send; if not, it is looked at again next time.
+			guard warmed?.pid != listed.pid else { continue }
+			waiting.remove(copy.name(of: id))
+			guard open[listed.pid] == nil else { continue }
+			let session = made(listed.pid, id)
+			open[listed.pid] = session
+			follow(session)
+		}
 	}
 
 	/// The session, opened on first use.
@@ -116,7 +147,7 @@ public final class Remote {
 		let session = made(pid, list[pid]?.sessionId)
 		session.isOnScreen = true
 		open[pid] = session
-		if state == .online { follow(session) }
+		follow(session)
 		return session
 	}
 
@@ -158,10 +189,15 @@ public final class Remote {
 				guard open[session.pid] == nil else { continue }
 				let kept = made(session.pid, session.sessionId)
 				warmed = kept
+				kept.isFollowed = true
 				try? await kept.follow()
+				kept.isFollowed = false
 				warmed = nil
-				// Unless it was opened for real meanwhile, or has something to send first.
-				guard open[session.pid] == nil else { continue }
+				// Unless it was opened for real meanwhile, and goes on as any open one; or has something to send first.
+				guard open[session.pid] == nil else {
+					if let opened = open[session.pid] { follow(opened) }
+					continue
+				}
 				if kept.isSending, kept.isCurrent { open[session.pid] = kept } else { await connection.close(session.pid) }
 			}
 		}
@@ -254,13 +290,15 @@ public final class Remote {
 		return "~" + path.dropFirst(home.count)
 	}
 
-	/// The whole list comes as the answer, and what differs after that by itself.
+	/// The whole list comes as the answer, and what differs after that by itself; the answer takes its place among them.
 	private func askTerminals() {
 		guard followsTerminals, features.contains("terminals"), state == .online else { return }
 		Task {
-			guard let all = try? await ask(.terminals, for: [Terminal].self) else { return }
-			TerminalListChange(terminals: all).apply(to: &terminalList)
-			sortTerminals()
+			try? await connection.ask(.terminals, for: [Terminal].self) { [weak self] all in
+				guard let self else { return }
+				TerminalListChange(terminals: all).apply(to: &terminalList)
+				sortTerminals()
+			}
 		}
 	}
 
@@ -277,7 +315,8 @@ public final class Remote {
 	private func followOn(_ session: Session) {
 		let pid = session.pid
 		if list[pid] != nil {
-			if session.hasEnded { session.hasEnded = false; follow(session) }
+			session.hasEnded = false
+			follow(session)
 		} else if let id = session.sessionId, let next = list.values.first(where: { $0.sessionId == id })?.pid, open[next] == nil {
 			open[pid] = nil
 			open[next] = session
@@ -294,12 +333,24 @@ public final class Remote {
 		}
 	}
 
-	private func follow(_ session: Session, after seconds: Double = 0) {
+	/// The one rule of following: a session that is open, in the list of this connection and not current is followed,
+	/// one follow at a time. Each change of the list applies it to every open session, so one that comes back in the
+	/// list is followed again whenever that is.
+	private func follow(_ session: Session) {
+		guard open[session.pid] === session, isCurrent, list[session.pid] != nil, !session.isCurrent, !session.isFollowed else { return }
+		session.isFollowed = true
 		Task {
-			if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
-			guard open[session.pid] === session, state == .online, !session.isCurrent, list[session.pid] != nil || !isCurrent else { return }
-			// A lost connection follows all sessions again by itself.
-			do { try await session.follow() } catch LinkError.disconnected {} catch { follow(session, after: 2) }
+			let failed: Bool
+			do {
+				try await session.follow()
+				failed = false
+			} catch LinkError.disconnected {
+				// The next connection's list follows it again.
+				failed = false
+			} catch { failed = true }
+			if failed { try? await Task.sleep(for: .seconds(2)) }
+			session.isFollowed = false
+			follow(session)
 		}
 	}
 
@@ -309,7 +360,7 @@ public final class Remote {
 			state = next
 			if next == .online {
 				problem = nil
-				for session in open.values { follow(session) }
+				// Sessions are followed again once the list of this connection has them.
 				// The computer knows no view of the connection before.
 				for screen in Array(screens.values) { screen.connected() }
 			} else {
@@ -343,12 +394,18 @@ public final class Remote {
 				deliverReports()
 			}
 			for session in open.values { followOn(session) }
+			deliverWaiting()
 			copy.save(sessions)
-		case .frame(let pid, let frame): open[pid]?.receive(frame)
+		// What comes after a snapshot is for the session being brought up to date as well.
+		case .frame(let pid, let frame): (open[pid] ?? warmed.flatMap { $0.pid == pid ? $0 : nil })?.receive(frame)
+		case .answered(let answered): answered()
 		case .closed(let pid):
 			guard let session = open[pid] else { return }
 			session.interrupted()
-			follow(session, after: 1)
+			Task {
+				try? await Task.sleep(for: .seconds(1))
+				follow(session)
+			}
 		}
 	}
 }

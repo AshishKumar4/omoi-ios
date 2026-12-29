@@ -100,7 +100,7 @@ private struct Key: DeviceKey {
 	// A copy that cannot be read while the phone is locked is not replaced, and comes first once it can be.
 	copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: [Pending(text: "before the lock", sent: true)]), of: "c")
 	await copy.flush()
-	let file = URL.applicationSupportDirectory.appending(path: "copy-\(pc.device)/c-c.json").path
+	let file = copy.file(of: "c").path
 	try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
 	try answer(session, in: "c", isAll: false)
 	session.lostConnection()
