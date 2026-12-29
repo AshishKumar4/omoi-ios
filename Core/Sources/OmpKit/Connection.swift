@@ -101,7 +101,7 @@ public actor Connection {
 		pause?.cancel()
 		guard let socket else {
 			// One that began before the phone slept or on another network may never get further.
-			if let attempt, attempt.since.duration(to: .now) > .seconds(seconds) { attempt.socket.close() }
+			if let attempt, attempt.since.duration(to: .now) > .seconds(3) { attempt.socket.close() }
 			return
 		}
 		// A ping over a dead network never ends by itself; closing the socket ends it.
@@ -148,7 +148,8 @@ public actor Connection {
 		let configuration = try await network()
 		try Task.checkCancellation()
 		let socket = try Socket(pc.endpoint, configuration: configuration)
-		attempt = (socket, .now)
+		let since = ContinuousClock.now
+		attempt = (socket, since)
 		// The system waits a minute for a network that takes nothing any more.
 		let limit = Task {
 			try await Task.sleep(for: .seconds(10))
@@ -156,7 +157,8 @@ public actor Connection {
 		}
 		defer {
 			limit.cancel()
-			attempt = nil
+			// After a stop, it may be that of the next start.
+			if attempt?.since == since { attempt = nil }
 		}
 		do {
 			try await withTaskCancellationHandler {
@@ -192,9 +194,11 @@ public actor Connection {
 	// MARK: Requests
 
 	/// Runs an RPC command in an open session.
-	/// - Parameter opens: opens the session first.
-	public func call<Command: WireCommand>(_ command: Command, in pid: Int, opens: Bool = false) async throws -> Command.Response {
-		let data = try await request(of: pid, opens: opens) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) }
+	/// - Parameters:
+	///   - conversation: the only one it is for; the terminal can show another one by the time it arrives.
+	///   - opens: opens the session first.
+	public func call<Command: WireCommand>(_ command: Command, in pid: Int, for conversation: String? = nil, opens: Bool = false) async throws -> Command.Response {
+		let data = try await request(of: pid, opens: opens) { SessionFrame(s: pid, f: Numbered(id: $0, command: command), c: conversation) }
 		let answer = try JSONDecoder().decode(SessionAnswer<Command.Response>.self, from: data).f
 		guard answer.success == true else { throw LinkError.refused(answer.error ?? "\(Command.name) failed") }
 		if let result = answer.data { return result }
@@ -309,6 +313,7 @@ public actor Connection {
 	private struct SessionFrame<Frame: Encodable & Sendable>: Encodable, Sendable {
 		var s: Int
 		var f: Frame
+		var c: String?
 	}
 
 	/// A command together with the id its answer carries.

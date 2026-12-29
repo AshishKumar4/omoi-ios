@@ -88,7 +88,7 @@ public final class Session {
 	public internal(set) var isCurrent = false
 	public internal(set) var hasEnded = false
 
-	private let connection: Connection
+	let connection: Connection
 	private let copy: LocalCopy
 	public private(set) var sessionId: String?
 	/// The last line of the transcript this phone knows of; more than its last entry when the PC keeps notes of its own.
@@ -338,12 +338,9 @@ public final class Session {
 			guard isCurrent, sessionId == conversation, outbox.contains(where: { $0.id == message.id }) else { continue }
 			inFlight = (message.id, true)
 			do {
-				_ = try await run(
-						Wire.Command.Prompt(
-							message: message.text,
-							images: message.images.isEmpty
-								? nil : message.images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") },
-							streamingBehavior: .steer))
+				let images = message.images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") }
+				_ = try await connection.call(
+					Wire.Command.Prompt(message: message.text, images: images.isEmpty ? nil : images, streamingBehavior: .steer), in: pid, for: conversation)
 				outbox.removeAll { $0.id == message.id }
 			} catch LinkError.refused(let reason) {
 				if let index = outbox.firstIndex(where: { $0.id == message.id }) {

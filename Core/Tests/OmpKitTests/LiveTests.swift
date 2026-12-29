@@ -111,6 +111,11 @@ private final class Valve: @unchecked Sendable {
 	let result = try #require(session.entries.first { $0.message?.toolName == "bash" })
 	#expect(try await session.whole(result.id).text.contains("checked"))
 
+	// The terminal can show another conversation by the time a message arrives.
+	await #expect(throws: LinkError.refused("Its terminal shows another conversation now")) {
+		_ = try await session.connection.call(Wire.Command.Prompt(message: "for another one"), in: session.pid, for: "another")
+	}
+
 	// After a lost connection nothing is missing and nothing is there twice.
 	await remote.stop()
 	try await wait("the loss") { !session.isCurrent }
@@ -123,6 +128,7 @@ private final class Valve: @unchecked Sendable {
 	try await wait("the message written offline") { session.outbox.isEmpty && session.entries.contains { $0.text == "written offline" } }
 	try await wait("its reply") { session.status.working == false && session.entries.last?.message?.role == "assistant" }
 	#expect(session.entries.count { $0.text == "written offline" } == 1)
+	#expect(!session.entries.contains { $0.text == "for another one" })
 	#expect(Set(session.entries.map(\.id)).count == session.entries.count)
 
 	// Resumed in another process, it goes on where it was, without being opened again.
