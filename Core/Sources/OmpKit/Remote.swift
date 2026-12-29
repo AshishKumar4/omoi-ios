@@ -58,6 +58,8 @@ public final class Remote {
 	/// The copies of conversations with something kept to send that no session sends yet. Each goes out once its
 	/// session is in the list, whenever that is, whether it is warmed or not.
 	@ObservationIgnored private var waiting: Set<String> = []
+	/// What was written for sessions that did not know their conversation yet, before the app ended: drafts now.
+	public private(set) var notes: [StartingNote]
 
 	/// - Parameter copy: names what this device keeps of the computer.
 	public init(name: String, copy id: String, connection: Connection, pc: PairedPC? = nil) {
@@ -67,6 +69,7 @@ public final class Remote {
 		copy = LocalCopy(id: id)
 		seen = copy.seen()
 		returns = copy.returns()
+		notes = copy.startingNotes()
 		show(copy.sessions())
 		let events = connection.events
 		listening = Task { [weak self] in
@@ -134,20 +137,20 @@ public final class Remote {
 	/// The session, opened on first use.
 	public func session(_ first: Int) -> Session {
 		let pid = current(first)
-		if let session = open[pid] {
-			session.isOnScreen = true
-			return session
-		}
-		if let session = warmed, session.pid == pid {
+		let session: Session
+		if let opened = open[pid] {
+			session = opened
+		} else if let warmed, warmed.pid == pid {
 			// It is being followed already.
-			session.isOnScreen = true
+			session = warmed
 			open[pid] = session
-			return session
+		} else {
+			session = made(pid, list[pid]?.sessionId)
+			open[pid] = session
+			follow(session)
 		}
-		let session = made(pid, list[pid]?.sessionId)
 		session.isOnScreen = true
-		open[pid] = session
-		follow(session)
+		claimDraft(session)
 		return session
 	}
 
@@ -230,8 +233,42 @@ public final class Remote {
 
 	private func made(_ pid: Int, _ sessionId: String?) -> Session {
 		let session = Session(pid: pid, sessionId: sessionId, connection: connection, copy: copy)
+		session.folder = list[pid]?.project
 		session.hasSent = { [weak self, weak session] in if let session { await self?.letGo(session) } }
 		return session
+	}
+
+	/// What was written in this process and folder before a restart goes to its composer, once it is opened and its
+	/// folder known.
+	private func claimDraft(_ session: Session) {
+		guard session.draft == nil, let folder = session.folder, let at = notes.firstIndex(where: { $0.pid == session.pid && $0.folder == folder }) else { return }
+		session.restore(notes.remove(at: at))
+	}
+
+	/// Drafts of before a restart whose session is not in the list any more: each can start a new session in its folder.
+	public var draftsForNewSessions: [StartingNote] {
+		guard isCurrent else { return [] }
+		return notes.filter { note in !list.values.contains { $0.pid == note.pid && $0.project == note.folder } }
+	}
+
+	/// Starts a session in a folder and writes it the first message once it can take it; answers its process.
+	public func startSession(in folder: String, saying message: String, images: [Data] = []) async throws -> Int {
+		let pid = try await ask(.start(in: folder), for: Started.self).pid
+		// It shows in the list once it can be opened.
+		for _ in 0..<100 {
+			if sessions.contains(where: { $0.pid == pid && $0.controllable }) {
+				session(pid).send(message, images: images)
+				return pid
+			}
+			try await Task.sleep(for: .milliseconds(200))
+		}
+		throw LinkError.refused("The session started, but it is not ready yet. Look for it in the list.")
+	}
+
+	/// A draft of before a restart that the user let go, or that started its new session.
+	public func discard(_ note: StartingNote) {
+		notes.removeAll { $0 == note }
+		copy.removeNote(of: note.pid)
 	}
 
 	/// Hands a report of iOS about a crash or a hang to the PC. It stays on the phone until the PC has it.
@@ -406,7 +443,12 @@ public final class Remote {
 				startedAt = nil
 				deliverReports()
 			}
-			for session in open.values { followOn(session) }
+			for session in open.values {
+				// A session opened before the list came learns its folder now.
+				if let folder = list[session.pid]?.project { session.folder = folder }
+				if session.isOnScreen { claimDraft(session) }
+				followOn(session)
+			}
 			deliverWaiting()
 			copy.save(sessions)
 		// What comes after a snapshot is for the session being brought up to date as well.

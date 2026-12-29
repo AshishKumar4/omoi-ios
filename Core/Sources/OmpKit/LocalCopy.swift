@@ -66,6 +66,23 @@ struct LocalCopy: Sendable {
 	/// The file a conversation is kept in.
 	func file(of sessionId: String) -> URL { file("c-\(sessionId)") }
 
+	/// Notes it, or lets it go once nothing is in it.
+	func note(_ note: StartingNote) {
+		let name = "starting-\(note.pid)"
+		guard !note.messages.isEmpty else { return removeNote(of: note.pid) }
+		keep(note, as: name)
+	}
+
+	func startingNotes() -> [StartingNote] {
+		let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+		return files.map { $0.deletingPathExtension().lastPathComponent }.filter { $0.hasPrefix("starting-") }.compactMap { read($0) }
+	}
+
+	func removeNote(of pid: Int) {
+		let file = file("starting-\(pid)")
+		Self.writes.async { try? FileManager.default.removeItem(at: file) }
+	}
+
 	/// - Parameter id: names the computer, in a way that stays the same from one start to the next.
 	init(id: String) {
 		#if os(macOS)
@@ -96,7 +113,8 @@ struct LocalCopy: Sendable {
 		return FileManager.default.fileExists(atPath: file.path) && (try? Data(contentsOf: file)) == nil
 	}
 
-	func save(_ conversation: Conversation, of sessionId: String) {
+	/// - Parameter settling: the process whose starting note this conversation holds now; it goes once this is written.
+	func save(_ conversation: Conversation, of sessionId: String, settling pid: Int? = nil) {
 		var short = conversation
 		if short.entries.count > Self.entries {
 			short.entries.removeFirst(short.entries.count - Self.entries)
@@ -109,6 +127,7 @@ struct LocalCopy: Sendable {
 				try write(short, as: name)
 				Self.failed.withLock { $0[file] = nil }
 				Self.unwritten.withLock { if $0[file]?.save == save { $0[file] = nil } }
+				if let pid { try? FileManager.default.removeItem(at: self.file("starting-\(pid)")) }
 			} catch {
 				// It stays what reads give, and the next save writes it again.
 				Self.failed.withLock { $0[file] = error.localizedDescription }
@@ -171,6 +190,17 @@ struct LocalCopy: Sendable {
 	}
 }
 
+/// What was written for a session that did not know its conversation yet: kept by its process and folder, it comes back
+/// after a restart only as a draft, since the process may hold another conversation by then.
+public struct StartingNote: Codable, Hashable, Sendable {
+	public var pid: Int
+	public var folder: String?
+	public var messages: [Pending]
+
+	/// What the user wrote, as one text.
+	public var text: String { messages.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n") }
+}
+
 /// A message the PC has not confirmed yet.
 public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	public var id = UUID()
@@ -180,8 +210,23 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	/// It went out, but the connection was lost before the answer.
 	var sent = false
 	public var problem: String?
-	/// Why it waits: the app could not write down that it goes out. It goes by itself once that works.
-	public internal(set) var unwritten: String?
+	/// Why it waits, and goes by itself once that is over.
+	public internal(set) var waits: Waits?
+
+	public enum Waits: Hashable, Sendable {
+		/// The app could not write down that it goes out.
+		case unwritten(String)
+		/// The session does not know its conversation yet, so nothing can be noted under it.
+		case starting
+
+		/// What the user reads after "Not sent yet:".
+		public var sentence: String {
+			switch self {
+			case .unwritten(let reason): "it could not be saved (\(reason)). It goes once it can."
+			case .starting: "this session is still starting."
+			}
+		}
+	}
 
 	/// Why it waits is only true while the app runs.
 	private enum CodingKeys: String, CodingKey { case id, text, images, sent, problem }

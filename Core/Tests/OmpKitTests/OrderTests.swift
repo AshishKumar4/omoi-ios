@@ -221,12 +221,73 @@ private final class Flag: Sendable {
 	let file = LocalCopy(id: name).file(of: "c")
 	try FileManager.default.createDirectory(at: file.appending(path: "in the way"), withIntermediateDirectories: true)
 	session.send("not written down")
-	try await until("the try") { session.outbox.first?.unwritten != nil }
+	try await until("the try") { session.outbox.first?.waits != nil }
 	#expect(link.prompts.isEmpty)
 	#expect(session.outbox.map(\.sent) == [false])
 	// It goes by itself once it can be written.
 	try FileManager.default.removeItem(at: file)
 	try await until("the message", seconds: 10) { link.prompts == ["not written down"] }
 	try await until("its end") { session.outbox.isEmpty }
+	await remote.forget()
+}
+
+private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#
+
+/// A session still starting does not know its conversation: what is written there waits, noted by its process and
+/// folder, and goes once the conversation is known and the message is noted under it.
+@Test @MainActor func aMessageToAStartingSessionWaitsUntilItCanBeNoted() async throws {
+	let name = "test-\(UUID().uuidString)"
+	let link = HandLink(first: [ready, starting]) { data in
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let pid = frame["s"] as? Int,
+			let command = frame["f"] as? [String: Any], let id = command["id"] as? String
+		else { return [] }
+		switch command["type"] as? String {
+		case "follow": return [#"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"follow","success":true,"data":{"entries":[],"reset":true,"hasMore":false,"status":{}}}}"#]
+		case "prompt": return [#"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"prompt","success":true}}"#]
+		default: return []
+		}
+	}
+	let remote = computer(link, copy: name)
+	await remote.start()
+	let session = remote.session(5)
+	try await until("the session") { session.isCurrent }
+	session.send("first words")
+	try await until("the wait") { session.outbox.first?.waits == .starting }
+	let copy = LocalCopy(id: name)
+	await copy.flush()
+	#expect(link.prompts.isEmpty)
+	#expect(copy.startingNotes().map { "\($0.pid) \($0.folder ?? "") \($0.text)" } == ["5 /a first words"])
+
+	// Its conversation is known now.
+	link.give([#"{"s":5,"f":{"type":"status","status":{"sessionId":"n1"}}}"#])
+	try await until("the message") { link.prompts == ["first words"] }
+	try await until("its end") { session.outbox.isEmpty }
+	await copy.flush()
+	#expect(copy.startingNotes().isEmpty)
+	await remote.forget()
+}
+
+/// After a restart, what was written for a starting session is a draft: in the composer of the session with that process
+/// and folder, or for a new session in its folder. It never goes out by itself: the process may hold another
+/// conversation by then.
+@Test @MainActor func whatWasWrittenBeforeARestartIsADraft() async throws {
+	let name = "test-\(UUID().uuidString)"
+	let copy = LocalCopy(id: name)
+	copy.note(StartingNote(pid: 5, folder: "/a", messages: [Pending(text: "kept words")]))
+	copy.note(StartingNote(pid: 6, folder: "/gone", messages: [Pending(text: "for a new one")]))
+	await copy.flush()
+	let link = HandLink(first: [ready, starting.replacing(#""pid":5,"#, with: #""pid":5,"sessionId":"x","#)], respond: answering([5: "x"]))
+	let remote = computer(link, copy: name)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let session = remote.session(5)
+	try await until("the session") { session.isCurrent }
+	#expect(session.draft?.text == "kept words" && session.outbox.isEmpty)
+	#expect(remote.draftsForNewSessions.map(\.text) == ["for a new one"])
+	#expect(session.takeDraft()?.text == "kept words" && session.draft == nil)
+	await copy.flush()
+	#expect(copy.startingNotes().map(\.pid) == [6])
+	try await Task.sleep(for: .milliseconds(300))
+	#expect(link.prompts.isEmpty)
 	await remote.forget()
 }

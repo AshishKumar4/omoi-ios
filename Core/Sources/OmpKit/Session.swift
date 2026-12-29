@@ -106,6 +106,13 @@ public final class Session {
 	@ObservationIgnored private var again: Task<Void, Never>?
 	/// The phone keeps a copy, which an empty conversation has to replace.
 	private var isKept = false
+	/// The folder it works in, as the list said: with its process, it names what was written before it knew its
+	/// conversation.
+	@ObservationIgnored var folder: String?
+	/// What was written here before a restart, while it did not know its conversation: only a draft now.
+	@ObservationIgnored private(set) var draft: StartingNote?
+	/// A starting note holds messages of this session that its conversation's copy does not yet.
+	@ObservationIgnored private var isNoted = false
 	/// The copy could not be read, so it must not be replaced by what is known without it.
 	private var isCopyClosed = false
 	/// Something waits to be sent that the PC has not refused.
@@ -149,9 +156,29 @@ public final class Session {
 	}
 
 	func save() {
-		guard let sessionId, !isCopyClosed, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
+		guard let sessionId else {
+			// Nothing to note it under yet but its process and folder: it is held, and comes back as a draft after a quit.
+			let waiting = outbox.filter { !$0.sent }
+			guard isNoted || !waiting.isEmpty else { return }
+			copy.note(StartingNote(pid: pid, folder: folder, messages: waiting))
+			isNoted = !waiting.isEmpty
+			return
+		}
+		guard !isCopyClosed, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
 		isKept = true
-		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox), of: sessionId)
+		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox), of: sessionId, settling: isNoted ? pid : nil)
+		isNoted = false
+	}
+
+	/// Shows what was written here before a restart as a draft, never as a message that goes out by itself.
+	func restore(_ note: StartingNote) { draft = note }
+
+	/// The draft of before a restart, for the composer; it is let go here.
+	public func takeDraft() -> (text: String, images: [Data])? {
+		guard let draft else { return nil }
+		self.draft = nil
+		copy.removeNote(of: draft.pid)
+		return (draft.text, draft.messages.flatMap(\.images))
 	}
 
 	func receive(_ frame: Wire.RpcNotification) {
@@ -163,7 +190,14 @@ public final class Session {
 			arrived([entry])
 			append([entry])
 			leaf = entry.id.split(separator: "#").first.map(String.init)
-		case .status(let frame): merge(frame.status)
+		case .status(let frame):
+			merge(frame.status)
+			// The conversation is known now: what waited for it is noted under it, and goes.
+			if let now = status.sessionId, now != sessionId {
+				change(to: now)
+				save()
+				if isCurrent { Task { await deliver() } }
+			}
 		case .live(let frame): live(frame)
 		case .tool(let frame):
 			var tool = tools[frame.toolCallId] ?? RunningTool()
@@ -337,8 +371,13 @@ public final class Session {
 			if !isSending { Task { await hasSent() } }
 		}
 		while isCurrent, let index = outbox.firstIndex(where: { $0.problem == nil && !$0.sent }) {
+			// Nothing is sent that could not be noted under its conversation first.
+			guard sessionId != nil else {
+				for index in outbox.indices where outbox[index].problem == nil && !outbox[index].sent { outbox[index].waits = .starting }
+				return
+			}
 			outbox[index].sent = true
-			outbox[index].unwritten = nil
+			outbox[index].waits = nil
 			let message = outbox[index]
 			let conversation = sessionId
 			inFlight = (message.id, false)
@@ -350,7 +389,7 @@ public final class Session {
 			} catch {
 				if let index = outbox.firstIndex(where: { $0.id == message.id }) {
 					outbox[index].sent = false
-					outbox[index].unwritten = error.localizedDescription
+					outbox[index].waits = .unwritten(error.localizedDescription)
 				}
 				// Nothing tells when writing works again: it is tried again in a while.
 				again = Task { [weak self] in
