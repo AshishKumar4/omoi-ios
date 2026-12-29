@@ -12,8 +12,8 @@ private struct Key: DeviceKey {
 }
 
 /// What the PC answers after a break: what came since, or its newest page when it cannot tell.
-@MainActor private func answer(_ session: Session, in conversation: String, came texts: [String] = [], isAll: Bool = true) throws {
-	let entries = texts.map { #"{"type":"message","id":"\#(UUID().uuidString)","message":{"role":"user","content":[{"type":"text","text":"\#($0)"}]}}"# }
+@MainActor private func answer(_ session: Session, in conversation: String, came texts: [String] = [], left: Int = 0, isAll: Bool = true) throws {
+	let entries = texts.map { #"{"type":"message","id":"\#(UUID().uuidString)","message":{"role":"user","content":[{"type":"text","text":"\#($0)","elided":\#(left)}]}}"# }
 	let frame = #"{"type":"snapshot","snapshot":{"entries":[\#(entries.joined(separator: ","))],"reset":\#(!isAll),"hasMore":false,"status":{"sessionId":"\#(conversation)"}}}"#
 	session.receive(try JSONDecoder().decode(Wire.RpcNotification.self, from: Data(frame.utf8)))
 }
@@ -48,6 +48,14 @@ private struct Key: DeviceKey {
 	try answer(session, in: "a", came: [quote + "first"], isAll: false)
 	#expect(session.outbox.count == 1 && session.outbox[0].problem != nil)
 	session.discard(session.outbox[0].id)
+	// The PC shortens a very long one, and says by how much.
+	try await breaks(sending: quote + "second")
+	try answer(session, in: "a", came: [quote], left: "another".utf16.count)
+	#expect(session.outbox.count == 1)
+	session.discard(session.outbox[0].id)
+	try await breaks(sending: quote + "second")
+	try answer(session, in: "a", came: [quote], left: "second".utf16.count)
+	#expect(session.outbox.isEmpty)
 	for (text, images) in [("/plan", []), ("", [Data([1])])] {
 		try await breaks(sending: text, images: images)
 		try answer(session, in: "a")
@@ -63,4 +71,20 @@ private struct Key: DeviceKey {
 	#expect(copy.conversation("a")?.outbox.map(\.text) == ["for a"])
 	try answer(session, in: "a", isAll: false)
 	#expect(session.outbox.map(\.text) == ["for a"])
+
+	// A copy that cannot be read while the phone is locked is not replaced, and comes first once it can be.
+	copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: [Pending(text: "before the lock", sent: true)]), of: "c")
+	await copy.flush()
+	let file = URL.applicationSupportDirectory.appending(path: "copy-\(pc.device)/c-c.json").path
+	try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
+	try answer(session, in: "c", isAll: false)
+	session.lostConnection()
+	session.send("while locked")
+	await copy.flush()
+	try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+	#expect(copy.conversation("c")?.outbox.map(\.text) == ["before the lock"])
+	session.openClosedCopy()
+	#expect(session.outbox.map(\.text) == ["before the lock", "while locked"])
+	#expect(session.outbox[0].problem != nil && session.outbox[1].problem == nil)
+	#expect(copy.conversation("c")?.outbox.count == 2)
 }

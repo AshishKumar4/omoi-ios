@@ -202,13 +202,24 @@ public final class Session {
 		openCopy()
 	}
 
+	/// Reads the copy that could not be read while the phone was locked.
+	func openClosedCopy() {
+		guard isCopyClosed else { return }
+		openCopy()
+		save()
+		Task { await deliver() }
+	}
+
 	/// What the phone kept of the conversation waits before what was written since.
 	private func openCopy() {
 		guard let sessionId else { return }
 		let kept = copy.conversation(sessionId)
 		isKept = kept != nil
 		isCopyClosed = kept == nil && copy.isClosed(sessionId)
-		outbox = (kept?.outbox ?? []) + outbox
+		var waiting = kept?.outbox ?? []
+		// What the PC tells now does not begin where that copy ends.
+		for index in waiting.indices where waiting[index].sent { waiting[index].doubt() }
+		outbox = waiting + outbox
 	}
 
 	private func append(_ received: [Entry]) {
@@ -286,13 +297,14 @@ public final class Session {
 
 	/// Drops messages that went out and are on the PC: among its entries, or in line there.
 	private func arrived(_ entries: [Entry], queued: [String] = []) {
-		var there = queued.map { (text: $0, isShortened: false) }
+		var there = queued.map { (text: $0, left: 0) }
 		for entry in entries where entry.message?.role == "user" {
-			there.append((entry.text, entry.blocks.contains { $0.type == "text" && $0.elided ?? 0 > 0 }))
+			// The PC counts what it left out in UTF-16.
+			there.append((entry.text, entry.blocks.reduce(0) { $0 + ($1.type == "text" ? $1.elided ?? 0 : 0) }))
 		}
 		there.removeAll { $0.text.isEmpty }
 		outbox.removeAll { message in
-			guard message.sent, let index = there.firstIndex(where: { $0.text == message.text || $0.isShortened && message.text.hasPrefix($0.text) }) else { return false }
+			guard message.sent, let index = there.firstIndex(where: { message.text.hasPrefix($0.text) && message.text.utf16.count == $0.text.utf16.count + $0.left }) else { return false }
 			there.remove(at: index)
 			return true
 		}
@@ -303,8 +315,7 @@ public final class Session {
 	/// owner decides.
 	private func settle(isAll: Bool) {
 		for index in outbox.indices where outbox[index].sent {
-			outbox[index].sent = false
-			if !isAll || outbox[index].text.isEmpty || outbox[index].text.hasPrefix("/") { outbox[index].problem = "The connection broke off while it was sent. It may have arrived." }
+			if !isAll || outbox[index].text.isEmpty || outbox[index].text.hasPrefix("/") { outbox[index].doubt() } else { outbox[index].sent = false }
 		}
 	}
 

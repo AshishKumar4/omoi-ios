@@ -67,7 +67,11 @@ public final class Remote {
 		copy.save(sessions)
 		await copy.flush()
 	}
-	public func check() async { await connection.check() }
+	/// The owner is back: what the lock kept closed can be read, and the connection may have died meanwhile.
+	public func check() async {
+		for session in Array(open.values) + [warmed].compactMap({ $0 }) { session.openClosedCopy() }
+		await connection.check()
+	}
 
 	/// The session, opened on first use.
 	public func session(_ first: Int) -> Session {

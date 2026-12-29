@@ -120,4 +120,10 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	/// It went out, but the connection was lost before the answer.
 	var sent = false
 	public var problem: String?
+
+	/// Nothing tells whether it has arrived, so the owner decides.
+	mutating func doubt() {
+		sent = false
+		problem = "The connection broke off while it was sent. It may have arrived."
+	}
 }
