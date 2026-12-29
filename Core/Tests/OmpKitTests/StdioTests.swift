@@ -89,11 +89,15 @@
 		// The user's own tmux keys.
 		let bindings = try await remote.ask(.bindings(of: started.id), for: Bindings.self)
 		#expect(bindings.prefix == "C-b" && bindings.keys.contains { $0.key == "%" && $0.command.hasPrefix("split-window -h") })
-		// Only with exactly its panes: one that is not among them stays.
-		await #expect(throws: LinkError.self) { _ = try await remote.ask(.close(started.id, panes: [])) }
+		// A key's command runs in tmux on the pane, as the prefix and % run it.
+		_ = try await remote.ask(.command("split-window -h", on: pane.id))
+		try await wait("the second pane") { remote.terminals.first { $0.id == started.id }?.panes.count == 2 }
+		let split = try #require(remote.terminals.first { $0.id == started.id })
+		// Only with exactly its panes: one that came meanwhile is not closed unasked.
+		await #expect(throws: LinkError.self) { _ = try await remote.ask(.close(started.id, panes: started.panes.map(\.id))) }
 		#expect(remote.terminals.contains { $0.id == started.id })
 
-		_ = try await remote.ask(.close(started.id, panes: started.panes.map(\.id)))
+		_ = try await remote.ask(.close(started.id, panes: split.panes.map(\.id)))
 		try await wait("the end of the view") { screen.ended != nil }
 		try await wait("the terminal gone from the list") { !remote.terminals.contains { $0.id == started.id } }
 		await remote.forget()
