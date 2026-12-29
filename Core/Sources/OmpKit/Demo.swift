@@ -12,6 +12,20 @@
 			self.usage = usage
 		}
 
+		/// Terminals as the computer lists them, and that it can tell them.
+		public func demo(terminals: [Terminal]) {
+			features.insert("terminals")
+			TerminalListChange(terminals: terminals).apply(to: &terminalList)
+			sortTerminals()
+		}
+
+		/// A computer that cannot be reached, and why.
+		public func demo(away reason: String) {
+			state = .refused(reason)
+			isCurrent = false
+			problem = reason
+		}
+
 		public func demo(_ pid: Int, entries: String, status: String, reply: Session.Reply?, tools: [String: String]) {
 			let connection = Connection(watching: []) { throw LinkError.disconnected }
 			let session = Session(pid: pid, sessionId: nil, connection: connection, copy: LocalCopy(id: "demo-\(name)"))

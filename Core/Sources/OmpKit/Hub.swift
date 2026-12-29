@@ -16,6 +16,8 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	public var sessionId: String?
 	/// What the owner calls it: the name of its tmux window.
 	public var name: String?
+	/// The terminal it runs on, such as `/dev/pts/7`; in tmux, that of one of its window's panes.
+	public var tty: String?
 	public var title: String?
 	public var project: String
 	public var cwd: String?
@@ -116,10 +118,31 @@ public struct HubRequest: Encodable, Sendable {
 	public var accepted: Bool?
 	public var signIn: String?
 	public var code: String?
+	/// What to do with a terminal: `start`, `rename`, `close`, `command`, `bindings`.
+	public var `do`: String?
+	public var terminal: String?
+	public var panes: [String]?
+	public var pane: String?
+	public var command: String?
+	/// The view whose history lines are asked for, `[from, to)`.
+	public var v: String?
+	public var from: Int?
+	public var to: Int?
 
 	public static let usage = HubRequest(op: "usage")
 	public static let recent = HubRequest(op: "recent")
 	public static let settings = HubRequest(op: "settings")
+	public static let terminals = HubRequest(op: "terminals")
+	public static let bindings = HubRequest(op: "terminal", do: "bindings")
+
+	/// A new tmux window in that folder; answers `{terminal}`.
+	public static func startTerminal(in cwd: String) -> Self { .init(op: "terminal", cwd: cwd, do: "start") }
+	public static func rename(_ terminal: String, to name: String) -> Self { .init(op: "terminal", name: name, do: "rename", terminal: terminal) }
+	/// Closes it only while it has exactly these panes: one that came meanwhile is not closed unasked.
+	public static func close(_ terminal: String, panes: [String]) -> Self { .init(op: "terminal", do: "close", terminal: terminal, panes: panes) }
+	/// One tmux command on that pane; the PC puts in the target.
+	public static func command(_ command: String, on pane: String) -> Self { .init(op: "terminal", do: "command", pane: pane, command: command) }
+	public static func lines(of view: String, from: Int, to: Int) -> Self { .init(op: "lines", v: view, from: from, to: to) }
 
 	public static func answer(_ pid: Int, _ response: JSONValue) -> Self { .init(op: "answer", pid: pid, response: response) }
 	public static func start(in cwd: String, resuming sessionId: String? = nil) -> Self {
@@ -256,6 +279,8 @@ public struct RecentWork: Codable, Hashable, Sendable {
 }
 
 public struct Started: Decodable, Sendable { public var pid: Int }
+
+public struct StartedTerminal: Decodable, Sendable { public var terminal: Terminal }
 
 public struct Setting: Codable, Hashable, Sendable, Identifiable {
 	public struct Credential: Codable, Hashable, Sendable { public var set: Bool }

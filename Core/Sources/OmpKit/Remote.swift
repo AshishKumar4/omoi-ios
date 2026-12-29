@@ -11,9 +11,11 @@ public final class Remote {
 	public let pc: PairedPC?
 	public internal(set) var state = Connection.State.connecting
 	/// Why it could not be reached the last time it was tried.
-	public private(set) var problem: String?
+	public internal(set) var problem: String?
 	/// What its hub can do beyond sessions, such as `terminals`.
-	public private(set) var features: Set<String> = []
+	public internal(set) var features: Set<String> = []
+	/// The user's home folder there, once it said so.
+	public internal(set) var home: String?
 	/// The list is the PC's current one, not only what the phone last saw.
 	public internal(set) var isCurrent = false { didSet { watchDelay() } }
 	/// It takes longer than anyone should notice; until then there is nothing to say about it.
@@ -25,11 +27,13 @@ public final class Remote {
 	public private(set) var theme: SessionListChange.Theme?
 	/// What is left of each account, as last asked.
 	public internal(set) var usage: Usage?
-	/// Its tmux windows, the most recently active first; only once they were asked for.
+	/// Its tmux windows, the most recently active first; only while they are followed.
 	public private(set) var terminals: [Terminal] = []
-	private var terminalList: [String: Terminal] = [:]
-	/// Who shows each view of a screen, by the name the view has on the wire.
-	@ObservationIgnored var screens: [String: @MainActor (ScreenStep) -> Void] = [:]
+	/// Asks for the terminals, now and after each new connection, once the computer can tell them.
+	public var followsTerminals = false { didSet { askTerminals() } }
+	var terminalList: [String: Terminal] = [:]
+	/// The screens open now, by the name each view has on the wire.
+	@ObservationIgnored var screens: [String: Screen] = [:]
 	private var list: [Int: HubSession] = [:]
 	var open: [Int: Session] = [:]
 	/// The session that opens with its agents, when one is on its way there.
@@ -215,6 +219,9 @@ public final class Remote {
 		}
 	}
 
+	/// A frame without an answer, such as what is typed into a screen.
+	func send(_ frame: some Encodable & Sendable) async throws { try await connection.send(frame) }
+
 	public func ask<Response: Decodable & Sendable>(_ request: HubRequest, for type: Response.Type = NoData.self) async throws -> Response {
 		#if DEBUG
 			if let answer = demoAnswer(request) { return try JSONDecoder().decode(Response.self, from: answer) }
@@ -240,6 +247,24 @@ public final class Remote {
 	public func refreshUsage() async {
 		if let fresh = try? await ask(.usage, for: Usage.self) { usage = fresh }
 	}
+
+	/// A path as the user knows it: under their home folder as `~/…`.
+	public func short(_ path: String) -> String {
+		guard let home, path == home || path.hasPrefix(home + "/") else { return path }
+		return "~" + path.dropFirst(home.count)
+	}
+
+	/// The whole list comes as the answer, and what differs after that by itself.
+	private func askTerminals() {
+		guard followsTerminals, features.contains("terminals"), state == .online else { return }
+		Task {
+			guard let all = try? await ask(.terminals, for: [Terminal].self) else { return }
+			TerminalListChange(terminals: all).apply(to: &terminalList)
+			sortTerminals()
+		}
+	}
+
+	func sortTerminals() { terminals = terminalList.values.sorted { ($0.activeAt, $0.id) > ($1.activeAt, $1.id) } }
 
 	private func current(_ pid: Int) -> Int {
 		var pid = pid
@@ -285,6 +310,8 @@ public final class Remote {
 			if next == .online {
 				problem = nil
 				for session in open.values { follow(session) }
+				// The computer knows no view of the connection before.
+				for screen in Array(screens.values) { screen.connected() }
 			} else {
 				isCurrent = false
 				for session in open.values { session.lostConnection() }
@@ -292,11 +319,13 @@ public final class Remote {
 		case .ready(let ready):
 			if let name = ready.name { self.name = name }
 			features = Set(ready.features ?? [])
+			home = ready.home
+			askTerminals()
 		case .problem(let reason): problem = reason
 		case .terminals(let change):
 			change.apply(to: &terminalList)
-			terminals = terminalList.values.sorted { ($0.activeAt, $0.id) > ($1.activeAt, $1.id) }
-		case .screen(let step): screens[step.v]?(step)
+			sortTerminals()
+		case .screen(let step): screens[step.v]?.apply(step)
 		case .sessions(let change):
 			if let theme = change.theme { self.theme = theme }
 			change.apply(to: &list)

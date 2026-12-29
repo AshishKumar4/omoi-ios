@@ -40,6 +40,10 @@ public struct TerminalListChange: Decodable, Hashable, Sendable {
 	public var changed: [Terminal]?
 	public var gone: [String]?
 
+	public init(terminals: [Terminal]? = nil, changed: [Terminal]? = nil, gone: [String]? = nil) {
+		(self.terminals, self.changed, self.gone) = (terminals, changed, gone)
+	}
+
 	public func apply(to list: inout [String: Terminal]) {
 		if let terminals { list = Dictionary(terminals.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }) }
 		for id in gone ?? [] { list[id] = nil }

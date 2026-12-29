@@ -42,6 +42,8 @@ public actor Connection {
 	public struct Ready: Decodable, Hashable, Sendable {
 		public var name: String?
 		public var features: [String]?
+		/// The user's home folder on that computer.
+		public var home: String?
 	}
 
 	public enum Event: Sendable {
@@ -333,7 +335,7 @@ public actor Connection {
 			}
 			return
 		}
-		if head.t == nil, head.v != nil {
+		if head.t == nil, head.n != nil {
 			emit.yield(.screen(try JSONDecoder().decode(ScreenStep.self, from: data)))
 			return
 		}
@@ -362,8 +364,8 @@ public actor Connection {
 		var id: String?
 		var pid: Int?
 		var message: String?
-		/// The view a step of a screen is for.
-		var v: String?
+		/// The number of a step of a screen. Its view `v` is a name, where the `v` of `ready` is a version.
+		var n: Int?
 	}
 
 	/// `success` is there on a session's answers only.
