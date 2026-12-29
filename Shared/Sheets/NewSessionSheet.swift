@@ -77,7 +77,7 @@ struct NewSessionSheet: View {
 		.scrollDismissesKeyboard(.interactively)
 		.task { await recent.load(.recent, from: remote) }
 		.alert("Folder on your PC", isPresented: $askingFolder) {
-			TextField("/home/you/project", text: $typedFolder).textInputAutocapitalization(.never).autocorrectionDisabled()
+			TextField("/home/you/project", text: $typedFolder).plainInput()
 			Button("Choose") { folder = typedFolder }.disabled(!typedFolder.hasPrefix("/"))
 			Button("Cancel", role: .cancel) {}
 		}

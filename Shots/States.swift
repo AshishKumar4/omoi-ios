@@ -1,0 +1,116 @@
+import AppKit
+import OmpKit
+import SwiftUI
+
+/// The states of the design, each a window of made-up computers.
+@MainActor enum Shots {
+	static func all() {
+		shoot("one") { one() }
+		shoot("asks") {
+			let (desk, workspace) = one()
+			workspace.open(item(desk, 1))
+			return (desk, workspace)
+		}
+		shoot("text") {
+			let (desk, workspace) = one(state: "text")
+			return (desk, workspace)
+		}
+		shoot("split") {
+			let (desk, workspace) = one()
+			workspace.split(.across)
+			workspace.open(item(desk, 5))
+			return (desk, workspace)
+		}
+		shoot("slim") {
+			let (desk, workspace) = one()
+			workspace.sidebar = .slim
+			return (desk, workspace)
+		}
+		shoot("find") {
+			let (desk, workspace) = one()
+			workspace.isFinding = true
+			return (desk, workspace)
+		}
+		shoot("empty") {
+			let desk = Desk(computers: [computer(.here, "think")])
+			return (desk, Workspace())
+		}
+		shoot("away") {
+			let computer = Computer(.ssh("buildbox"), remote: Remote(name: "buildbox", copy: "demo-away", connection: Connection(watching: []) { throw LinkError.disconnected }))
+			computer.remote.demo(away: "buildbox did not accept your SSH key.")
+			return (Desk(computers: [computer]), Workspace())
+		}
+		shoot("computers") {
+			let home = computer(.here, "chat")
+			let away = Computer(.ssh("buildbox"), remote: Remote(name: "buildbox", copy: "demo-away", connection: Connection(watching: []) { throw LinkError.disconnected }))
+			away.remote.demo(away: "buildbox does not answer. It may be asleep or offline.")
+			let desk = Desk(computers: [home, away])
+			let workspace = Workspace()
+			workspace.open(item(desk, 2))
+			return (desk, workspace)
+		}
+		shoot("narrow", size: CGSize(width: 900, height: 640)) { one() }
+		shoot("terminal") { terminal("@1") }
+		shoot("panes") { terminal("@2") }
+		shoot("keys") { terminal("@1") } then: { window in
+			// The user's prefix, as the hand types it: the keys show after half a second.
+			guard let screen = window.contentView?.firstDescendant(ScreenView.self),
+				let prefix = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{2}", charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 11)
+			else { return }
+			window.makeFirstResponder(screen)
+			screen.keyDown(with: prefix)
+		}
+		shoot("beside") {
+			let (desk, workspace) = terminal("@1")
+			workspace.split(.across)
+			workspace.open(.session(computer: desk.computers[0].id, conversation: nil, pid: 11))
+			return (desk, workspace)
+		}
+	}
+
+	/// A computer on the wire with terminals, one of them open.
+	private static func terminal(_ id: String) -> (Desk, Workspace) {
+		let remote = Remote(name: "studio", copy: "demo-studio", connection: Connection(watching: []) { Scripted.link() })
+		remote.demo(11, entries: "[\(said("c1", "user", "Make a repeated request unable to charge twice.")),\(said("c2", "assistant", "The new client sends the same key for every try of a charge, so a repeated request cannot charge twice. **87 tests pass**; one still fails, and I am on it."))]", status: #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"working":true}"#, reply: nil, tools: [:])
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		workspace.open(.terminal(computer: computer.id, id: id))
+		return (Desk(computers: [computer]), workspace)
+	}
+
+	/// One computer, its conversation of the media tests open.
+	private static func one(state: String = "chat") -> (Desk, Workspace) {
+		let desk = Desk(computers: [computer(.here, state)])
+		let workspace = Workspace()
+		workspace.open(item(desk, 2))
+		return (desk, workspace)
+	}
+
+	private static func computer(_ place: Place, _ state: String) -> Computer {
+		let remote = Demo.remote(state)
+		remote.demo(terminals: terminals)
+		// The question and the finished rename have a conversation of their own.
+		remote.demo(1, entries: "[\(said("u1", "user", "Retries charge twice when the provider times out. Fix it."))]", status: #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
+		remote.demo(5, entries: "[\(said("u5", "user", "Rename the billing module to payments.")),\(said("a5", "assistant", "Done. **14 files** changed, and every test passes.\\n\\n- `billing/` is `payments/` now\\n- the old imports still work for one release"))]", status: #"{"title":"Rename the billing module","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
+		return Computer(place, remote: remote)
+	}
+
+	private static func said(_ id: String, _ role: String, _ text: String) -> String {
+		#"{"type":"message","id":"\#(id)","timestamp":"\#(Date.now.addingTimeInterval(-600).ISO8601Format())","message":{"role":"\#(role)","content":[{"type":"text","text":"\#(text)"}]}}"#
+	}
+
+	private static func item(_ desk: Desk, _ pid: Int) -> Item {
+		let computer = desk.computers[0]
+		return .session(computer: computer.id, conversation: computer.remote.sessions.first { $0.pid == pid }?.sessionId, pid: pid)
+	}
+
+	private static var terminals: [Terminal] {
+		let now = Date.now.timeIntervalSince1970 * 1000
+		let json = """
+			[{"id":"@4","group":"work","index":4,"name":"logs","command":"journalctl -f","cwd":"/home/a/shop","activeAt":\(now - 42 * 60_000),"layout":"b25d,120x40,0,0,4","panes":[{"id":"%4","pid":4100,"tty":"/dev/pts/4","active":true}]},
+			{"id":"@5","group":"work","index":5,"name":"shell","cwd":"/home/a/work/shop","activeAt":\(now - 49 * 60_000),"layout":"b25e,120x40,0,0,5","panes":[{"id":"%5","pid":4200,"tty":"/dev/pts/5","active":true}]}]
+			"""
+		return (try? JSONDecoder().decode([Terminal].self, from: Data(json.utf8))) ?? []
+	}
+}

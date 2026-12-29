@@ -198,7 +198,7 @@ private struct ModelPicker: View {
 		SheetPage(title: "Model") {
 			HStack(spacing: 10) {
 				Image(systemName: "magnifyingglass").foregroundStyle(Color.faint)
-				TextField("Any model you have", text: $search).textInputAutocapitalization(.never).autocorrectionDisabled()
+				TextField("Any model you have", text: $search).plainInput()
 			}
 			.font(.reading).padding(.horizontal, 16).frame(height: 46).background(Color.card, in: .capsule)
 			if let problem { Text(problem).font(.meta).foregroundStyle(Color.bad) }

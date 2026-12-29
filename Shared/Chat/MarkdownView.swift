@@ -123,7 +123,7 @@ private struct CodeBlock: View {
 				Text(language.isEmpty ? "text" : language).font(.mono(11.5, .semibold)).foregroundStyle(Color.faint)
 				Spacer()
 				Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "square.on.square") {
-					UIPasteboard.general.string = code
+					Platform.copy(code)
 					copied = true
 				}
 				.font(.text(12, .semibold)).foregroundStyle(copied ? Color.good : .faint).labelStyle(TightLabel()).buttonStyle(.plain)

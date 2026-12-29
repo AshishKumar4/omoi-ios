@@ -62,10 +62,17 @@ private struct Held: ViewModifier {
 	@Environment(\.row) private var row
 
 	func body(content: Content) -> some View {
-		content
-			.contentShape(.rect)
-			.onLongPressGesture(minimumDuration: 0.35, perform: open)
-			.accessibilityAction(named: "Select text", open)
+		#if os(iOS)
+			content
+				.contentShape(.rect)
+				.onLongPressGesture(minimumDuration: 0.35, perform: open)
+				.accessibilityAction(named: "Select text", open)
+		#else
+			content.contextMenu {
+				Button("Copy") { Platform.copy(text) }
+				Button("Select and Comment…", action: open)
+			}
+		#endif
 	}
 
 	private func open() { read.open(Passage(text: text, isPlain: isPlain, block: block, source: source, row: row)) }
@@ -255,7 +262,7 @@ private struct ReaderSheet: View {
 	}
 
 	private func copy() {
-		UIPasteboard.general.string = page.part(selection)
+		Platform.copy(page.part(selection))
 		copies += 1
 	}
 
@@ -310,7 +317,7 @@ private struct ReaderSheet: View {
 		let page = NSMutableAttributedString()
 		var ranges: [NSRange] = []
 		let size = 16.5
-		func add(_ styled: AttributedString, _ font: UIFont, _ color: Color = .ink, spacing: CGFloat = 4.5, indent: CGFloat = 0, hanging: CGFloat = 0, gap: CGFloat = 12, breaks: NSLineBreakMode = .byWordWrapping) {
+		func add(_ styled: AttributedString, _ font: PlatformFont, _ color: Color = .ink, spacing: CGFloat = 4.5, indent: CGFloat = 0, hanging: CGFloat = 0, gap: CGFloat = 12, breaks: NSLineBreakMode = .byWordWrapping) {
 			if page.length > 0 { page.append(NSAttributedString(string: "\n")) }
 			let start = page.length
 			page.append(Self.lettering(styled, font: font, color: color))
@@ -338,7 +345,7 @@ private struct ReaderSheet: View {
 				case .item(let depth, let marker, let text):
 					add(AttributedString("\(marker)\t") + MarkdownView.inline(text), .text(size), spacing: 3.5, indent: CGFloat(depth) * 18 + 2, hanging: marker == "•" ? 16 : 28, gap: gap)
 					isAfterItem = true
-				case .quote(let text): add(MarkdownView.inline(text), .text(size).with(.traitItalic), .quiet, spacing: 3.5, indent: 14)
+				case .quote(let text): add(MarkdownView.inline(text), .text(size).italic, .quiet, spacing: 3.5, indent: 14)
 				case .code(let language, let code, let isNested): add(code.painted(as: Language(language)), .mono(12.5), spacing: 2.5, indent: isNested ? 28 : 8, breaks: .byCharWrapping)
 				case .table(let rows, _): add(rows.map { MarkdownView.inline($0.joined(separator: "  |  ")) }.reduce(into: AttributedString()) { $0 += ($0.characters.isEmpty ? "" : "\n") + $1 }, .text(size - 2))
 				case .rule: ranges.append(NSRange(location: page.length, length: 0))
@@ -357,14 +364,14 @@ private struct ReaderSheet: View {
 	func part(_ range: NSRange) -> String { range.length > 0 ? (text.string as NSString).substring(with: range) : text.string }
 
 	/// The styles of the conversation, for a text view.
-	private static func lettering(_ styled: AttributedString, font: UIFont, color: Color) -> NSAttributedString {
+	private static func lettering(_ styled: AttributedString, font: PlatformFont, color: Color) -> NSAttributedString {
 		let result = NSMutableAttributedString()
 		for run in styled.runs {
 			let intent = run.inlinePresentationIntent ?? []
-			var face = intent.contains(.code) ? UIFont.mono(14) : font
-			if intent.contains(.stronglyEmphasized) { face = face.with(.traitBold) }
-			if intent.contains(.emphasized) { face = face.with(.traitItalic) }
-			var attributes: [NSAttributedString.Key: Any] = [.font: face, .foregroundColor: UIColor(run.swiftUI.foregroundColor ?? color)]
+			var face = intent.contains(.code) ? PlatformFont.mono(14) : font
+			if intent.contains(.stronglyEmphasized) { face = face.bold }
+			if intent.contains(.emphasized) { face = face.italic }
+			var attributes: [NSAttributedString.Key: Any] = [.font: face, .foregroundColor: PlatformColor(run.swiftUI.foregroundColor ?? color)]
 			if let link = run.link { attributes[.link] = link }
 			result.append(NSAttributedString(string: String(styled[run.range].characters), attributes: attributes))
 		}
@@ -372,99 +379,7 @@ private struct ReaderSheet: View {
 	}
 }
 
-@MainActor extension UIFont {
-	fileprivate static func text(_ size: CGFloat, _ weight: Weight = .regular) -> UIFont { .systemFont(ofSize: size * Look.shared.size, weight: weight) }
-	fileprivate static func mono(_ size: CGFloat) -> UIFont { .monospacedSystemFont(ofSize: size * Look.shared.size, weight: .regular) }
-	fileprivate func with(_ trait: UIFontDescriptor.SymbolicTraits) -> UIFont {
-		fontDescriptor.withSymbolicTraits(fontDescriptor.symbolicTraits.union(trait)).map { UIFont(descriptor: $0, size: 0) } ?? self
-	}
-}
-
-/// The text with the selection of the system: SwiftUI's own stays inside one paragraph and does not tell what it holds.
-private struct SelectableText: UIViewRepresentable {
-	let text: NSAttributedString
-	let notes: [Note]
-	/// What the comment being written is about: the system hides the selection while the keyboard is with the comment.
-	let shows: NSRange?
-	@Binding var selection: NSRange
-	let comment: () -> Void
-	let open: (Note.ID) -> Void
-
-	func makeUIView(context: Context) -> Paper {
-		let view = Paper()
-		view.attributedText = text
-		view.isEditable = false
-		view.backgroundColor = .clear
-		view.tintColor = UIColor(Color.accent)
-		view.linkTextAttributes = [.underlineStyle: NSUnderlineStyle.single.rawValue]
-		view.textContainerInset = UIEdgeInsets(top: 10, left: 17, bottom: 24, right: 17)
-		view.accessibilityIdentifier = "reader"
-		view.start = selection
-		view.delegate = context.coordinator
-		return view
-	}
-
-	func updateUIView(_ view: Paper, context: Context) {
-		context.coordinator.parent = self
-		if view.start == nil, view.selectedRange != selection { view.selectedRange = selection }
-		view.mark(notes, writing: shows)
-	}
-
-	func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-	final class Paper: UITextView {
-		/// Selected once the page has its place.
-		var start: NSRange?
-		private var marked: [Note] = []
-		private var writing: NSRange?
-
-		override func layoutSubviews() {
-			super.layoutSubviews()
-			guard let range = start, window != nil, bounds.height > 0 else { return }
-			start = nil
-			becomeFirstResponder()
-			selectedRange = range
-			guard let from = position(from: beginningOfDocument, offset: range.location) else { return }
-			// A little text above it says where one is.
-			let highest = max(0, contentSize.height - bounds.height)
-			setContentOffset(CGPoint(x: 0, y: min(highest, max(0, caretRect(for: from).minY - bounds.height / 5))), animated: false)
-		}
-
-		func mark(_ notes: [Note], writing: NSRange?) {
-			guard notes != marked || writing != self.writing else { return }
-			(marked, self.writing) = (notes, writing)
-			let all = NSRange(location: 0, length: textStorage.length)
-			textStorage.beginEditing()
-			textStorage.removeAttribute(.backgroundColor, range: all)
-			textStorage.removeAttribute(.textItemTag, range: all)
-			for note in notes {
-				guard let range = note.range, NSMaxRange(range) <= textStorage.length else { continue }
-				textStorage.addAttributes([.backgroundColor: UIColor(Color.attention.opacity(0.28)), .textItemTag: note.id.uuidString], range: range)
-			}
-			if let writing, writing.length > 0 { textStorage.addAttribute(.backgroundColor, value: UIColor(Color.accent.opacity(0.35)), range: writing) }
-			textStorage.endEditing()
-		}
-	}
-
-	final class Coordinator: NSObject, UITextViewDelegate {
-		var parent: SelectableText
-		init(parent: SelectableText) { self.parent = parent }
-
-		func textViewDidChangeSelection(_ view: UITextView) {
-			if parent.selection != view.selectedRange { parent.selection = view.selectedRange }
-		}
-
-		func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-			UIMenu(children: [UIAction(title: "Comment") { [weak self] _ in self?.parent.comment() }] + suggestedActions)
-		}
-
-		func textView(_ view: UITextView, primaryActionFor item: UITextItem, defaultAction: UIAction) -> UIAction? {
-			guard case .tag(let tag) = item.content, let id = UUID(uuidString: tag) else { return defaultAction }
-			return UIAction { [weak self] _ in self?.parent.open(id) }
-		}
-
-		func textView(_ view: UITextView, menuConfigurationFor item: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
-			if case .tag = item.content { nil } else { UITextItem.MenuConfiguration(menu: defaultMenu) }
-		}
-	}
+@MainActor extension PlatformFont {
+	fileprivate static func text(_ size: CGFloat, _ weight: Weight = .regular) -> PlatformFont { .systemFont(ofSize: size * Look.shared.size, weight: weight) }
+	fileprivate static func mono(_ size: CGFloat) -> PlatformFont { .monospacedSystemFont(ofSize: size * Look.shared.size, weight: .regular) }
 }

@@ -1,4 +1,4 @@
-# Omoi for iPhone
+# Omoi for iPhone and Mac
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="design/omoi-banner-light.svg">
@@ -17,6 +17,14 @@ You can:
 - change settings
 
 The app talks only to your PC, over your own Tailscale network. [How it connects and what protects it](design/DESIGN.md#how-it-connects) is in the design document.
+
+## On the Mac
+
+The Mac app shows the sessions and terminals of each computer it reaches, in one window: the sidebar at the left, and one or more parts beside it. A part shows a conversation, drawn as on the iPhone, or a terminal, drawn from the screen the computer keeps. My tmux prefix and keys work in its terminals.
+
+It reaches this Mac with `omp remote stdio`, any other computer with `ssh -T <host> omp remote stdio` through my own ssh, and a PC paired as the iPhone pairs. [Its design](design/DESK.md) says more.
+
+To build it, run `scripts/desk.sh build` on the PC. Then open `~/omp-build/omoi-mac/derived/Build/Products/Release/Omoi.app` on the Mac, and add computers in its settings. It needs macOS 26.
 
 ## Where it stands
 
@@ -77,13 +85,18 @@ I write the code on Linux and build it on a Mac over SSH, under the host name `o
 | `scripts/design-test.sh` | Tap through the app with made-up sessions |
 | `scripts/live-test.sh core` | Test the connection against a real `omp remote` |
 | `scripts/live-test.sh app` | Test the whole app against a real session |
+| `scripts/desk.sh build` | Build the Mac app |
+| `scripts/desk.sh shots` | Draw pictures of the Mac app's windows offscreen, with made-up computers |
+| `scripts/desk.sh live` | Test the connection, the sessions and the terminals against a real `omp remote stdio` |
 
 The live tests need a test copy of OMP with a scripted model, which is not in this repository.
 
 ## What is where
 
-- `App/` has the screens, in SwiftUI.
-- `Core/` has pairing, the connection, the sessions and the copy kept on the phone. It has no user interface.
+- `App/` has the screens of the iPhone, in SwiftUI.
+- `Mac/` has the Mac app, and `Shots/` the tool that draws its pictures.
+- `Shared/` has what both apps show: the rows of a conversation, Markdown, the themes and the marks.
+- `Core/` has pairing, the connection, the sessions, the terminals and their screens, and the copy kept on the device. It has no user interface.
 - `Tailnet/` puts the app on your Tailscale network.
 - `design/` has the design and its targets.
 

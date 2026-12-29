@@ -209,7 +209,7 @@ private struct SettingRow: View {
 		}
 		.alert(name, isPresented: $editing) {
 			TextField("Value", text: $text)
-			Button("Save") { Task { await save(setting, setting.type == "number" ? Double(text).map(JSONValue.number) ?? .string(text) : .string(text)) } }
+			Button("Save") { Task { await save(setting, setting.value(of: text)) } }
 			Button("Cancel", role: .cancel) {}
 		}
 	}
@@ -229,7 +229,7 @@ private struct SettingRow: View {
 			LabeledContent { Text(credential.set ? "Set" : "Not set") } label: { title }
 		} else if setting.type == "boolean" {
 			Toggle(isOn: Binding(get: { setting.value?.bool ?? false }, set: { on in Task { await save(setting, .bool(on)) } })) { title }.tint(.good)
-		} else if let choices = setting.choices, !choices.isEmpty, setting.type != "array", setting.type != "record" {
+		} else if setting.takesOneChoice, let choices = setting.choices {
 			NavigationLink { ChoicePage(setting: setting, choices: choices, chosen: shown, save: save) } label: {
 				LabeledContent { Text(choices.first { $0.value == shown }?.label ?? (shown.isEmpty ? "Default" : shown)).foregroundStyle(Color.quiet).lineLimit(1) } label: { title }
 			}
@@ -246,14 +246,7 @@ private struct SettingRow: View {
 		}
 	}
 
-	private var shown: String {
-		switch setting.value {
-		case .string(let text): text
-		case .number(let number): number.formatted(.number.grouping(.never))
-		case .bool(let on): on ? "true" : "false"
-		default: ""
-		}
-	}
+	private var shown: String { setting.shownValue }
 }
 
 /// The values a setting can have, and what each does.
@@ -269,7 +262,7 @@ private struct ChoicePage: View {
 				ForEach(choices) { choice in
 					Button {
 						chosen = choice.value
-						Task { await save(setting, setting.type == "number" ? Double(choice.value).map(JSONValue.number) ?? .string(choice.value) : .string(choice.value)) }
+						Task { await save(setting, setting.value(of: choice.value)) }
 					} label: {
 						HStack(alignment: .top, spacing: 12) {
 							VStack(alignment: .leading, spacing: 3) {

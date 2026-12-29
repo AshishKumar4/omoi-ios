@@ -368,7 +368,7 @@ private struct StepDetail: View {
 			HStack(spacing: 16) {
 				if isLoading { ProgressView().controlSize(.small) }
 				if step.result != nil, step.kind != .agent, step.kind != .todo { Button("Full screen") { showsAll = true } }
-				if let body = step.body { Button("Copy") { UIPasteboard.general.string = body } }
+				if let body = step.body { Button("Copy") { Platform.copy(body) } }
 			}
 			.font(.text(13, .semibold)).foregroundStyle(Color.faint).buttonStyle(.plain)
 		}

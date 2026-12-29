@@ -2,11 +2,6 @@ import OmpKit
 import OmpRpc
 import SwiftUI
 
-extension Remote {
-	/// How many agents work now, in all sessions.
-	var runningAgents: Int { sessions.reduce(0) { $0 + $1.runningAgents } }
-}
-
 /// The Dynamic Island itself, drawn wider while agents work on the PC: two of their faces on one side of it, how many
 /// they are on the other. A tap opens them. Without agents the island is just the island.
 struct IslandWings: View {

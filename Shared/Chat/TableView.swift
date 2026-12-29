@@ -12,9 +12,14 @@ struct TableView: View {
 	private enum Shape { case grid([CGFloat]), entries, scroll([CGFloat]) }
 
 	private static let side: CGFloat = 10
+	/// The room it has before it is measured.
 	private static var usualRoom: CGFloat {
-		let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.width }.first ?? 402
-		return screen - Stage.side * 2
+		#if os(iOS)
+			let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.width }.first ?? 402
+			return screen - Stage.side * 2
+		#else
+			return 640
+		#endif
 	}
 
 	private var columns: Int { rows.map(\.count).max() ?? 0 }
@@ -35,7 +40,7 @@ struct TableView: View {
 	// MARK: Shape
 
 	private var shape: Shape {
-		let font = UIFont.systemFont(ofSize: (size - 2) * Look.shared.size, weight: .medium)
+		let font = PlatformFont.systemFont(ofSize: (size - 2) * Look.shared.size, weight: .medium)
 		func width(_ text: some StringProtocol) -> CGFloat { ceil((String(text) as NSString).size(withAttributes: [.font: font]).width) }
 		var whole = [CGFloat](repeating: 0, count: columns)
 		var least = whole

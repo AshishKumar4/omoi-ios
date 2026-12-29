@@ -29,16 +29,12 @@ struct Theme: Decodable, Identifiable {
 		self.colors = colors
 	}
 
-	subscript(_ tint: Tint) -> Color { Color(uiColor: Self.color(colors[tint.rawValue])) }
+	subscript(_ tint: Tint) -> Color { Color(platform: Platform.color(colors[tint.rawValue])) }
 
 	/// `dark-tokyo-night` is Tokyo Night.
 	var title: String {
 		let words = name.split(separator: "-").filter { ($0 != "dark" && $0 != "light") || name.count < 6 }
 		return words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
-	}
-
-	fileprivate static func color(_ rgb: UInt32) -> UIColor {
-		UIColor(red: CGFloat(rgb >> 16 & 0xFF) / 255, green: CGFloat(rgb >> 8 & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
 	}
 
 	static let all: [Theme] = {
@@ -94,11 +90,7 @@ struct Theme: Decodable, Identifiable {
 
 	private func mixColors() {
 		let (dark, light) = (darkTheme.colors, lightTheme.colors)
-		colors = Tint.allCases.map { tint in
-			let (night, day) = (Theme.color(dark[tint.rawValue]), Theme.color(light[tint.rawValue]))
-			// SwiftUI resolves colors off the main thread too.
-			return Color(uiColor: UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? night : day })
-		}
+		colors = Tint.allCases.map { Platform.color(night: Platform.color(dark[$0.rawValue]), day: Platform.color(light[$0.rawValue])) }
 	}
 
 	subscript(_ tint: Tint) -> Color { colors[tint.rawValue] }

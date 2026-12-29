@@ -1,0 +1,392 @@
+import OmpKit
+import SwiftUI
+
+/// Always at the left, on a ground of its own: the computers when there are several, then what needs the user, what
+/// works, what is ready, and the terminals.
+struct Sidebar: View {
+	let desk: Desk
+	let workspace: Workspace
+	@State private var hasScrolledPastNeeds = false
+	@State private var position = ScrollPosition(edge: .top)
+	@FocusState private var hasKeyboard: Bool
+	/// The row the keys move over while the sidebar has them.
+	@State private var cursor: Item?
+	@Environment(\.accessibilityReduceMotion) private var still
+
+	private var isSlim: Bool { workspace.sidebar == .slim }
+
+	var body: some View {
+		let lineup = Lineup(desk.computers)
+		VStack(spacing: 0) {
+			head
+			ScrollView {
+				VStack(alignment: .leading, spacing: 2) {
+					if !isSlim { newSession.padding(.bottom, 6) }
+					if desk.computers.count > 1 { computers }
+					section("Needs you", .attention, lineup.needsYou).id("needs")
+						.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { hasScrolledPastNeeds = !lineup.needsYou.isEmpty && $0 < 8 }
+					section("Working", .accent, lineup.working)
+					section("Ready", .quiet, lineup.ready)
+					section("Terminals", .quiet, lineup.terminals)
+				}
+				.padding(.horizontal, isSlim ? 8 : 10)
+				.padding(.bottom, 16)
+			}
+			.scrollPosition($position)
+			.scrollIndicators(.never)
+			// What needs the user is never out of sight without a word.
+			.overlay(alignment: .top) { if hasScrolledPastNeeds { needsMore(lineup.needsYou.count) } }
+			.focusable()
+			.focused($hasKeyboard)
+			.focusEffectDisabled()
+			.onKeyPress(.downArrow) { move(1, in: lineup) }
+			.onKeyPress(.upArrow) { move(-1, in: lineup) }
+			.onKeyPress(.return) { enter() }
+			.onChange(of: hasKeyboard) {
+				if hasKeyboard, cursor == nil { cursor = workspace.focused?.item ?? lineup.all.first?.item }
+				if !hasKeyboard { workspace.preview = nil }
+			}
+			.onChange(of: workspace.sidebarAsked) { hasKeyboard = true }
+			if !isSlim { UsageFooter(computer: desk.computers.first) }
+		}
+		.frame(maxHeight: .infinity, alignment: .top)
+		.background(Color.card)
+		.accessibilityElement(children: .contain)
+		.accessibilityLabel("Sidebar")
+	}
+
+	// MARK: Parts
+
+	/// Beside the buttons of the window: the computer, or the mark when there are several.
+	private var head: some View {
+		HStack(spacing: 8) {
+			Spacer(minLength: 0)
+			if !isSlim, desk.computers.count == 1, let computer = desk.computers.first {
+				Text(computer.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.quiet).lineLimit(1)
+				ConditionDot(condition: computer.condition)
+			}
+		}
+		.padding(.leading, 78)
+		.padding(.trailing, 14)
+		.frame(height: 40)
+		.frame(maxWidth: .infinity)
+		.accessibilityElement(children: .combine)
+	}
+
+	private var newSession: some View {
+		Button { workspace.asking = .newSession(computer: workspace.focusedComputer(in: desk)) } label: {
+			HStack(spacing: 8) {
+				Image(systemName: "plus").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.accent).frame(width: 22)
+				Text("New session").font(.system(size: 13)).foregroundStyle(Color.ink)
+				Spacer(minLength: 0)
+				Text("⌘N").font(.system(size: 11)).foregroundStyle(Color.faint)
+			}
+			.padding(.horizontal, 8)
+			.frame(height: 30)
+			.background(Color.raised.opacity(0.7), in: .rect(cornerRadius: 8, style: .continuous))
+			.contentShape(.rect)
+		}
+		.buttonStyle(.plain)
+		.disabled(desk.computers.allSatisfy { !$0.remote.isCurrent })
+	}
+
+	private var computers: some View {
+		VStack(alignment: .leading, spacing: 2) {
+			if !isSlim { title("Computers", nil, .quiet) }
+			ForEach(desk.computers) { ComputerRow(computer: $0, isSlim: isSlim) }
+		}
+	}
+
+	@ViewBuilder private func section(_ name: String, _ color: Color, _ entries: [Lineup.Entry]) -> some View {
+		if !entries.isEmpty {
+			VStack(alignment: .leading, spacing: 2) {
+				if isSlim { Spacer().frame(height: 10) } else { title(name, entries.count, color) }
+				ForEach(entries) { entry in
+					EntryRow(entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: desk.computers.count > 1)
+						.onTapGesture { workspace.open(entry.item) }
+						.contextMenu { menu(for: entry) }
+				}
+			}
+		}
+	}
+
+	private func title(_ name: String, _ count: Int?, _ color: Color) -> some View {
+		HStack(spacing: 6) {
+			Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.quiet)
+			if let count { Text("\(count)").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(color) }
+		}
+		.padding(.horizontal, 8)
+		.padding(.top, 14)
+		.padding(.bottom, 3)
+		.accessibilityElement(children: .combine)
+		.accessibilityAddTraits(.isHeader)
+	}
+
+	private func needsMore(_ count: Int) -> some View {
+		Button {
+			withAnimation(still ? nil : .smooth(duration: 0.3)) { position.scrollTo(edge: .top) }
+		} label: {
+			Label(count == 1 ? "1 needs you" : "\(count) need you", systemImage: "arrow.up")
+				.font(.system(size: 11.5, weight: .semibold))
+				.foregroundStyle(Color.inverse)
+				.padding(.horizontal, 10)
+				.frame(height: 22)
+				.background(Color.attention, in: .capsule)
+		}
+		.buttonStyle(.plain)
+		.padding(.top, 4)
+	}
+
+	@ViewBuilder private func menu(for entry: Lineup.Entry) -> some View {
+		Button("Open") { workspace.open(entry.item) }
+		Button("Open Beside") {
+			workspace.split(.across)
+			workspace.open(entry.item)
+		}
+		if case .session(let session) = entry.kind {
+			if entry.computer.terminal(of: session) != nil { Button("Show Its Terminal") { workspace.open(entry.item, terminal: true) } }
+			if session.status == .working, session.controllable {
+				Button("Stop") { Task { try? await entry.computer.remote.interrupt(session.pid) } }
+			}
+			if entry.computer.remote.isNew(session) { Button("Mark as Seen") { entry.computer.remote.look(at: session.pid) } }
+		}
+	}
+
+	/// Where the row's item is open: in the part with the keyboard, in another part, or nowhere.
+	private func place(of entry: Lineup.Entry) -> EntryRow.Place {
+		let parts = workspace.parts.filter { $0.item.map(entry.matches) == true }
+		if parts.contains(where: { $0.id == workspace.focus }) { return .focused }
+		return parts.isEmpty ? .closed : .open
+	}
+
+	// MARK: Keys
+
+	private func move(_ step: Int, in lineup: Lineup) -> KeyPress.Result {
+		let all = lineup.all
+		guard !all.isEmpty else { return .ignored }
+		let index = cursor.flatMap { item in all.firstIndex { $0.matches(item) } }
+		let next = index.map { min(max($0 + step, 0), all.count - 1) } ?? 0
+		cursor = all[next].item
+		workspace.preview = cursor
+		return .handled
+	}
+
+	private func enter() -> KeyPress.Result {
+		guard let cursor else { return .ignored }
+		workspace.open(cursor)
+		hasKeyboard = false
+		return .handled
+	}
+}
+
+/// Live, reconnecting, or away.
+struct ConditionDot: View {
+	let condition: Computer.Condition
+
+	var body: some View {
+		Circle()
+			.fill(color)
+			.frame(width: 7, height: 7)
+			.accessibilityLabel(label)
+			.help(label)
+	}
+
+	private var color: Color {
+		switch condition {
+		case .live: .good
+		case .reconnecting: .attention
+		case .away: .bad
+		}
+	}
+
+	private var label: String {
+		switch condition {
+		case .live: "Live"
+		case .reconnecting: "Reconnecting"
+		case .away(let reason): reason.map { "Away: \($0)" } ?? "Away"
+		}
+	}
+}
+
+private struct ComputerRow: View {
+	let computer: Computer
+	let isSlim: Bool
+
+	var body: some View {
+		HStack(spacing: 8) {
+			Image(systemName: computer.place == .here ? "laptopcomputer" : "server.rack").font(.system(size: 12)).foregroundStyle(Color.quiet).frame(width: 22)
+			if !isSlim {
+				VStack(alignment: .leading, spacing: 1) {
+					Text(computer.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.ink)
+					if case .away(let reason) = computer.condition {
+						Text(reason ?? "Away").font(.system(size: 11.5)).foregroundStyle(Color.quiet).lineLimit(2)
+						Button("Try again") { Task { await computer.retry() } }.font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.accent).buttonStyle(.plain)
+					}
+				}
+				Spacer(minLength: 0)
+			}
+			ConditionDot(condition: computer.condition)
+		}
+		.padding(.horizontal, 8)
+		.padding(.vertical, 5)
+		.accessibilityElement(children: .combine)
+	}
+}
+
+/// A row: a tile with the first letter in its color, the name, a sign, its age, and one quiet line below.
+struct EntryRow: View {
+	enum Place { case closed, open, focused }
+
+	let entry: Lineup.Entry
+	let place: Place
+	var hasCursor = false
+	var isSlim = false
+	var showsComputer = false
+	@State private var isHovered = false
+
+	var body: some View {
+		let color = Color.own(entry.name)
+		Group {
+			if isSlim { tile.overlay(alignment: .topTrailing) { sign.offset(x: 5, y: -4) } } else { full }
+		}
+		.padding(.horizontal, isSlim ? 6 : 8)
+		.padding(.vertical, isSlim ? 5 : 6)
+		.background(ground(color), in: .rect(cornerRadius: 8, style: .continuous))
+		.overlay { if hasCursor { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.accent, lineWidth: 1.2) } }
+		.contentShape(.rect)
+		.onHover { isHovered = $0 }
+		.help(isSlim ? "\(entry.name): \(line)" : "")
+		.accessibilityElement(children: .ignore)
+		.accessibilityLabel(accessibilityText)
+		.accessibilityAddTraits(.isButton)
+		.accessibilityAddTraits(place == .focused ? .isSelected : [])
+	}
+
+	private var full: some View {
+		HStack(alignment: .top, spacing: 9) {
+			tile
+			VStack(alignment: .leading, spacing: 2) {
+				HStack(alignment: .firstTextBaseline, spacing: 5) {
+					Text(entry.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(isAsking ? Color.attention : .ink).lineLimit(1)
+					if case .terminal(let terminal) = entry.kind, let command = terminal.command, command != entry.name {
+						Text(command).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.faint).lineLimit(1)
+					}
+					sign
+					Spacer(minLength: 4)
+					Elapsed(since: since).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.faint)
+				}
+				if case .session = entry.kind {
+					Text(line).font(.system(size: 12)).foregroundStyle(isAsking ? Color.attention.opacity(0.9) : isNew ? .ink : .quiet).lineLimit(1)
+				}
+			}
+		}
+	}
+
+	private var tile: some View {
+		switch entry.kind {
+		case .session(let session): SessionSign(label: session.label, size: 22)
+		case .terminal(let terminal): SessionSign(label: OmpKit.Title(nil, name: terminal.title, folder: terminal.folder), size: 22)
+		}
+	}
+
+	@ViewBuilder private var sign: some View {
+		if case .session(let session) = entry.kind {
+			if session.status == .asking {
+				Text("?").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.attention)
+			} else if session.problem != nil {
+				Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(Color.bad)
+			} else if session.status == .working {
+				Pulse(size: 6)
+			} else if isNew {
+				Circle().fill(Color.accent).frame(width: 7, height: 7)
+			}
+		}
+	}
+
+	private var isAsking: Bool { if case .session(let session) = entry.kind { session.status == .asking } else { false } }
+	private var isNew: Bool { if case .session(let session) = entry.kind { entry.computer.remote.isNew(session) } else { false } }
+
+	private var since: Double {
+		switch entry.kind {
+		case .session(let session): session.since
+		case .terminal(let terminal): terminal.activeAt
+		}
+	}
+
+	/// The question, what it does now, or what it is about.
+	private var line: String {
+		guard case .session(let session) = entry.kind else { return "" }
+		let text: String =
+			if session.status == .asking { session.question?.title ?? session.asks ?? "It waits for an answer" } else if let problem = session.problem { problem } else if session.status == .working {
+				session.line ?? "Working"
+			} else { session.label.topic ?? session.line ?? session.folder }
+		return showsComputer ? "\(entry.computer.name) · \(text)" : text
+	}
+
+	private func ground(_ color: Color) -> Color {
+		if isAsking { return Color.attention.opacity(place == .focused ? 0.26 : 0.13) }
+		switch place {
+		case .focused: return color.opacity(0.2)
+		case .open: return color.opacity(0.1)
+		case .closed: return isHovered ? Color.ink.opacity(0.05) : .clear
+		}
+	}
+
+	private var accessibilityText: String {
+		var parts = [entry.name]
+		if case .session(let session) = entry.kind {
+			parts.append(session.status == .asking ? "asks" : session.problem != nil ? "stopped" : session.status == .working ? "working" : isNew ? "finished, new" : "ready")
+		} else {
+			parts.append("terminal")
+		}
+		if !line.isEmpty { parts.append(line) }
+		return parts.joined(separator: ", ")
+	}
+}
+
+/// What is left of the account the sessions use, as two short bars.
+private struct UsageFooter: View {
+	let computer: Computer?
+
+	var body: some View {
+		let limits = account?.limits.filter { $0.left != nil }.prefix(2) ?? []
+		VStack(spacing: 6) {
+			ForEach(Array(limits.enumerated()), id: \.offset) { _, limit in
+				HStack(spacing: 8) {
+					Text(Self.short(limit.label)).frame(width: 40, alignment: .leading)
+					Bar(left: limit.left ?? 0).frame(height: 4)
+					if let resets = limit.resetsAt { Text(Self.until(resets)).frame(width: 52, alignment: .trailing) }
+				}
+				.font(.system(size: 11).monospacedDigit())
+				.foregroundStyle(Color.quiet)
+				.accessibilityElement(children: .ignore)
+				.accessibilityLabel("\(limit.label): \(Int(limit.left ?? 0)) percent left")
+			}
+		}
+		.padding(.horizontal, 18)
+		.padding(.vertical, limits.isEmpty ? 0 : 14)
+		.task(id: computer?.remote.isCurrent) { if computer?.remote.isCurrent == true { await computer?.remote.refreshUsage() } }
+	}
+
+	/// The account sessions use now: the one with the least left of those not set aside.
+	private var account: Usage.Account? {
+		(computer?.remote.usage?.accounts ?? []).filter { !$0.held && $0.problem == nil && !$0.limits.isEmpty }.min { ($0.left ?? 100) < ($1.left ?? 100) }
+	}
+
+	static func short(_ label: String) -> String {
+		label.replacing("hours", with: "h").replacing("Week", with: "week").replacing("7 Day", with: "week")
+	}
+
+	static func until(_ milliseconds: Double) -> String {
+		let seconds = Int(milliseconds / 1000 - Date.now.timeIntervalSince1970)
+		if seconds > 86400 { return Date(timeIntervalSince1970: milliseconds / 1000).formatted(.dateTime.weekday(.abbreviated)) }
+		return Elapsed.text(max(0, seconds))
+	}
+}
+
+extension Workspace {
+	/// The computer of what has the keyboard, or the first one that is live.
+	func focusedComputer(in desk: Desk) -> String {
+		focused?.item?.computer ?? desk.computers.first { $0.remote.isCurrent }?.id ?? desk.computers.first?.id ?? Place.here.id
+	}
+}

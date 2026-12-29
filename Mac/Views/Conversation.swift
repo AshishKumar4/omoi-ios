@@ -1,0 +1,158 @@
+import OmpKit
+import OmpRpc
+import SwiftUI
+
+/// A session as a conversation, drawn with the iPhone's rows: what was said and done, what goes on now, and the line to
+/// write in.
+struct ConversationPane: View {
+	let computer: Computer
+	let session: Session
+	let workspace: Workspace
+	/// This part has the keyboard.
+	let isFocused: Bool
+	@State private var isAtEnd = true
+	@State private var jump = 0
+
+	private var row: HubSession? { computer.remote.sessions.first { $0.pid == session.pid } }
+	private var label: OmpKit.Title { OmpKit.Title(session.status.title ?? row?.title, name: row?.name, folder: row?.folder ?? "Session") }
+	private var canWrite: Bool { !session.hasEnded && row?.controllable != false }
+
+	var body: some View {
+		VStack(spacing: 0) {
+			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.asking = .agents(computer: computer.id, pid: session.pid, first: $0) }
+				.readsTexts(in: session.sessionId ?? "\(session.pid)") { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
+				.overlay(alignment: .bottom) { toTheEnd }
+				.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView().controlSize(.small) } } }
+			foot
+				.frame(maxWidth: Transcript.column)
+				.padding(.horizontal, Transcript.side)
+				.padding(.bottom, 14)
+				.padding(.top, 6)
+		}
+		.background(Color.page)
+		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
+	}
+
+	private var fresh: some View {
+		VStack(spacing: 12) {
+			OmoiMark().scaleEffect(0.75)
+			Text("What should it do?").font(.system(size: 20, weight: .bold))
+			Text(row?.folder ?? "").font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.faint)
+		}
+	}
+
+	@ViewBuilder private var foot: some View {
+		VStack(spacing: 8) {
+			if session.hasEnded {
+				Text("Not running on \(computer.name). It goes on here once you resume it.").font(.system(size: 12.5)).foregroundStyle(Color.quiet)
+			} else {
+				Dock(session: session) { place in
+					switch place {
+					case .changes: workspace.asking = .changes(computer: computer.id, pid: session.pid)
+					case .todos: workspace.asking = .todos(computer: computer.id, pid: session.pid)
+					case .agents(let first): workspace.asking = .agents(computer: computer.id, pid: session.pid, first: first)
+					default: workspace.asking = .controls(computer: computer.id, pid: session.pid)
+					}
+				}
+				if let row, let question = row.question { QuestionCard(computer: computer, pid: row.pid, question: question, isFocused: isFocused) }
+				if row?.controllable == false {
+					Label("Read only. Restart omp in this window to write to it from here.", systemImage: "eye").font(.system(size: 12.5)).foregroundStyle(Color.quiet)
+				} else {
+					Composer(session: session, computer: computer.id, name: label.name, isFocused: isFocused && row?.question == nil) {
+						workspace.asking = .controls(computer: computer.id, pid: session.pid)
+					}
+				}
+			}
+		}
+	}
+
+	@ViewBuilder private var toTheEnd: some View {
+		if !isAtEnd {
+			Button { jump += 1 } label: {
+				Label(session.status.working == true ? "Live" : "Latest", systemImage: "arrow.down")
+					.font(.system(size: 12, weight: .semibold))
+					.foregroundStyle(Color.accent)
+					.padding(.horizontal, 12)
+					.frame(height: 28)
+					.glassEffect(.regular.interactive(), in: .capsule)
+			}
+			.buttonStyle(.plain)
+			.padding(.bottom, 10)
+			.accessibilityLabel("To the latest")
+		}
+	}
+}
+
+/// The rows of a conversation, top to bottom, as a Mac scrolls them: what is read stays where it is while more comes,
+/// and the end is followed while it is in sight.
+struct Transcript: View {
+	let session: Session
+	@Binding var isAtEnd: Bool
+	/// Each change goes to the end.
+	let jump: Int
+	let openAgent: (String) -> Void
+	@State private var position = ScrollPosition(edge: .bottom)
+	@State private var turned: Set<String> = []
+	@State private var isLoading = false
+	@Environment(\.accessibilityReduceMotion) private var still
+	private let look = Look.shared
+
+	/// The widest a column of text is still easy to read.
+	static let column: CGFloat = 860
+	static let side: CGFloat = 28
+
+	private nonisolated struct Place: Equatable, Sendable {
+		var height: CGFloat
+		var isAtEnd: Bool
+	}
+
+	var body: some View {
+		let isWorking = session.status.working == true
+		let rows = Row.rows(of: session.turns, isWorking: isWorking, foldsAll: look.detail == .answers) { (look.detail == .everything) != turned.contains($0.id) }
+		let context = RowContext(whole: { [session] in try await session.whole($0) }, toggle: { turn in _ = turned.remove(turn.id) ?? turned.insert(turn.id).memberAfterInsert }, openAgent: openAgent)
+		ScrollView {
+			VStack(alignment: .leading, spacing: 13) {
+				if session.hasMore { older(first: rows.first?.id) }
+				ForEach(rows) { RowView(row: $0, context: context) }
+				LiveTail(session: session, isAtEnd: isAtEnd)
+			}
+			.frame(maxWidth: Self.column, alignment: .leading)
+			.padding(.horizontal, Self.side)
+			.padding(.top, 22)
+			.padding(.bottom, 12)
+			.frame(maxWidth: .infinity)
+			.scrollTargetLayout()
+		}
+		.scrollPosition($position)
+		.defaultScrollAnchor(.bottom, for: .initialOffset)
+		.scrollIndicators(.automatic)
+		.environment(\.reveal, still ? Reveal(run: { _, change in change() }) : Reveal())
+		.onScrollGeometryChange(for: Place.self) { @Sendable geometry in
+			Place(height: geometry.contentSize.height, isAtEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40)
+		} action: { old, new in
+			// More came: the end is followed if it was in sight; anything else stays where the reader left it.
+			if new.height != old.height, old.isAtEnd { return goToEnd(animated: false) }
+			if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
+		}
+		.onChange(of: jump) { goToEnd(animated: true) }
+	}
+
+	private func goToEnd(animated: Bool) {
+		isAtEnd = true
+		withAnimation(animated && !still ? .smooth(duration: 0.25) : nil) { position.scrollTo(edge: .bottom) }
+	}
+
+	/// Earlier entries come above the first one; the one that was first stays in its place.
+	private func older(first: String?) -> some View {
+		ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 8)
+			.onAppear {
+				guard !isLoading else { return }
+				isLoading = true
+				Task {
+					try? await session.loadOlder()
+					if let first { position.scrollTo(id: first, anchor: .top) }
+					isLoading = false
+				}
+			}
+	}
+}

@@ -2,10 +2,6 @@ import OmpKit
 import OmpRpc
 import SwiftUI
 
-extension Wire.FollowAgent {
-	var isRunning: Bool { status == .running || status == .pending }
-}
-
 /// The agents that work on the PC: those of the session on screen with what each one thinks and does, and which other
 /// sessions have some.
 struct AgentsScreen: View {
