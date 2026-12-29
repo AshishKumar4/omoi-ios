@@ -112,6 +112,7 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 		addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
 		isAccessibilityElement = true
 		accessibilityLabel = "Terminal"
+		accessibilityIdentifier = "screen"
 		accessibilityTraits = [.allowsDirectInteraction, .updatesFrequently]
 	}
 
@@ -174,6 +175,7 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 		if contentSize != size { contentSize = size }
 		follow()
 		canvas.setNeedsDisplay()
+		accessibilityValue = screen.shownText
 		UIAccessibility.post(notification: .layoutChanged, argument: nil)
 	}
 
