@@ -4,9 +4,8 @@
 
 	/// Sessions without a PC, to look at the design.
 	extension Remote {
-		public convenience init(demo sessions: [HubSession], usage: Usage) {
-			let pc = PairedPC(endpoint: Endpoint(host: "demo", port: 1, fingerprint: ""), device: "demo", name: "workstation")
-			self.init(pc, key: DemoKey())
+		public convenience init(demo sessions: [HubSession], usage: Usage, name: String = "workstation") {
+			self.init(name: name, copy: "demo-\(name)", connection: Connection(watching: []) { throw LinkError.disconnected })
 			state = .online
 			isCurrent = true
 			self.sessions = sessions
@@ -14,8 +13,8 @@
 		}
 
 		public func demo(_ pid: Int, entries: String, status: String, reply: Session.Reply?, tools: [String: String]) {
-			let connection = Connection(to: pc, key: DemoKey())
-			let session = Session(pid: pid, sessionId: nil, connection: connection, copy: LocalCopy(of: pc))
+			let connection = Connection(watching: []) { throw LinkError.disconnected }
+			let session = Session(pid: pid, sessionId: nil, connection: connection, copy: LocalCopy(id: "demo-\(name)"))
 			let decoder = JSONDecoder()
 			session.entries = try! decoder.decode([Entry].self, from: Data(entries.utf8))
 			session.status = try! decoder.decode(Wire.FollowStatus.self, from: Data(status.utf8))
@@ -52,10 +51,5 @@
 				session.reply = nil
 			}
 		}
-	}
-
-	private struct DemoKey: DeviceKey {
-		var publicKey: Data { Data() }
-		func sign(_: Data) throws -> Data { Data() }
 	}
 #endif

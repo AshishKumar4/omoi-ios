@@ -2,21 +2,56 @@ import Foundation
 import Network
 import OmpRpc
 
-/// The one connection to the PC. It connects by itself, again after every loss, and carries the session list and all
-/// open sessions.
+/// What carries the hub's frames: one JSON text each way, whichever way the computer is reached.
+public protocol Link: Sendable {
+	/// Makes it ready for the hub's frames: the greeting and proof of a paired PC, the start of a process.
+	func open() async throws
+	func send(_ json: Data) async throws
+	func receive() async throws -> Data
+	/// Whether the other end still answers in time. One that does not is closed.
+	func answers(within seconds: Double) async -> Bool
+	func close()
+}
+
+/// Makes a link that is not open yet. Asked before every connection, since a network can need work first.
+public typealias Opening = @Sendable () async throws -> any Link
+
+/// The one connection to a computer. It connects by itself, again after every loss, and carries the session list, the
+/// terminals and all open sessions and screens.
 public actor Connection {
 	public enum State: Hashable, Sendable {
 		case connecting
 		case online
 		/// Tries again by itself.
 		case offline
-		/// The PC does not know this phone any more.
+		/// The PC does not know this phone any more, or the computer cannot be reached until the user does something.
 		case refused(String)
+	}
+
+	/// What gives a link that stays silent reason for doubt.
+	public struct Watch: OptionSet, Sendable {
+		public let rawValue: Int
+		public init(rawValue: Int) { self.rawValue = rawValue }
+		/// The way out of this device changed.
+		public static let route = Watch(rawValue: 1)
+		/// Nothing came for a while, or an answer is late.
+		public static let silence = Watch(rawValue: 2)
+	}
+
+	/// The first frame of the hub: its name, and what it can do beyond sessions.
+	public struct Ready: Decodable, Hashable, Sendable {
+		public var name: String?
+		public var features: [String]?
 	}
 
 	public enum Event: Sendable {
 		case state(State)
+		case ready(Ready)
+		/// Why the last try failed, in words for the user.
+		case problem(String)
 		case sessions(SessionListChange)
+		case terminals(TerminalListChange)
+		case screen(ScreenStep)
 		case frame(pid: Int, Wire.RpcNotification)
 		/// The session ended, or could not be opened.
 		case closed(pid: Int)
@@ -24,12 +59,11 @@ public actor Connection {
 
 	public nonisolated let events: AsyncStream<Event>
 	private let emit: AsyncStream<Event>.Continuation
-	private let pc: PairedPC
-	private let key: any DeviceKey
-	private let network: NetworkPath
-	private var socket: Socket?
+	private let opening: Opening
+	private let watches: Watch
+	private var link: (any Link)?
 	/// The connection that is being made.
-	private var attempt: (socket: Socket, since: ContinuousClock.Instant)?
+	private var attempt: (link: any Link, since: ContinuousClock.Instant)?
 	/// The way out of the phone: the interface it uses first, and the routers behind it.
 	private struct Route: Equatable {
 		let leadsOut: Bool
@@ -58,42 +92,51 @@ public actor Connection {
 	private var heard = ContinuousClock.now
 	private var watching: Task<Void, Never>?
 
-	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
-		self.pc = pc
-		self.key = key
-		self.network = network
+	public init(watching watches: Watch, opening: @escaping Opening) {
+		self.watches = watches
+		self.opening = opening
 		(events, emit) = AsyncStream.makeStream()
+	}
+
+	/// A paired PC over its TLS WebSocket.
+	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
+		self.init(watching: [.route, .silence]) { PairedLink(pc: pc, key: key, socket: try Socket(pc.endpoint, configuration: try await network())) }
 	}
 
 	public func start() {
 		guard running == nil else { return }
 		running = Task { await run() }
-		watching = Task { await watch() }
+		if !watches.isEmpty { watching = Task { await watch() } }
 	}
 
 	/// The network under the app can go away without a word: the tunnel stays, and nothing comes through it. So a silent
 	/// PC is asked whether it is there, at once when the phone changes networks.
 	private func watch() async {
+		let watches = watches
 		await withTaskGroup(of: Void.self) { group in
-			group.addTask {
-				// A monitor that was stopped tells nothing more, so each start has its own.
-				let paths = NWPathMonitor()
-				await withTaskCancellationHandler {
-					// iOS tells of every change, such as of the signal, about every three seconds. Only another way out of the
-					// phone, or one after none, can have ended a connection without a word.
-					var known: Route?
-					for await path in paths {
-						let route = Route(path)
-						if let known, route != known, route.leadsOut { await self.check(within: 3) }
-						known = route
-					}
-				} onCancel: { paths.cancel() }
+			if watches.contains(.route) {
+				group.addTask {
+					// A monitor that was stopped tells nothing more, so each start has its own.
+					let paths = NWPathMonitor()
+					await withTaskCancellationHandler {
+						// iOS tells of every change, such as of the signal, about every three seconds. Only another way out of the
+						// phone, or one after none, can have ended a connection without a word.
+						var known: Route?
+						for await path in paths {
+							let route = Route(path)
+							if let known, route != known, route.leadsOut { await self.check(within: 3) }
+							known = route
+						}
+					} onCancel: { paths.cancel() }
+				}
 			}
-			group.addTask {
-				while !Task.isCancelled {
-					try? await Task.sleep(for: .seconds(2))
-					// Over a relay, a packet after a pause was seen to take up to 5 seconds.
-					if await self.isInDoubt { await self.check(within: 6) }
+			if watches.contains(.silence) {
+				group.addTask {
+					while !Task.isCancelled {
+						try? await Task.sleep(for: .seconds(2))
+						// Over a relay, a packet after a pause was seen to take up to 5 seconds.
+						if await self.isInDoubt { await self.check(within: 6) }
+					}
 				}
 			}
 		}
@@ -102,7 +145,7 @@ public actor Connection {
 	/// Nothing comes from the PC, or something was asked and no answer comes: what the PC tells by itself does not show
 	/// that it still hears the phone.
 	private var isInDoubt: Bool {
-		socket != nil && (heard.duration(to: .now) > .seconds(8) || waiting.values.contains { $0.since.duration(to: .now) > .seconds(3) })
+		link != nil && (heard.duration(to: .now) > .seconds(8) || waiting.values.contains { $0.since.duration(to: .now) > .seconds(3) })
 	}
 
 	/// Ends the connection, as when the app goes to the background.
@@ -119,12 +162,12 @@ public actor Connection {
 	/// The phone woke up or changed networks: find out now whether the connection still works.
 	public func check(within seconds: Double = 1.5) async {
 		pause?.cancel()
-		guard let socket else {
+		guard let link else {
 			// One that began before the phone slept or on another network may never get further.
-			if let attempt, attempt.since.duration(to: .now) > .seconds(3) { attempt.socket.close() }
+			if let attempt, attempt.since.duration(to: .now) > .seconds(3) { attempt.link.close() }
 			return
 		}
-		if await socket.answers(within: seconds) { heard = .now }
+		if await link.answers(within: seconds) { heard = .now }
 	}
 
 	private func run() async {
@@ -138,9 +181,10 @@ public actor Connection {
 				failures = 0
 				while !Task.isCancelled { try await receive() }
 			} catch {
-				// Stopped: the socket may already be that of the next start.
+				// Stopped: the link may already be that of the next start.
 				if Task.isCancelled { return }
 				drop()
+				if let reason = (error as? LocalizedError)?.errorDescription { emit.yield(.problem(reason)) }
 				if case LinkError.refused(let message) = error {
 					set(.refused(message))
 					running = nil
@@ -159,15 +203,17 @@ public actor Connection {
 	}
 
 	private func connect() async throws {
-		let configuration = try await network()
-		try Task.checkCancellation()
-		let socket = try Socket(pc.endpoint, configuration: configuration)
+		let link = try await opening()
+		if Task.isCancelled {
+			link.close()
+			throw CancellationError()
+		}
 		let since = ContinuousClock.now
-		attempt = (socket, since)
+		attempt = (link, since)
 		// The system waits a minute for a network that takes nothing any more.
 		let limit = Task {
 			try await Task.sleep(for: .seconds(10))
-			socket.close()
+			link.close()
 		}
 		defer {
 			limit.cancel()
@@ -175,18 +221,15 @@ public actor Connection {
 			if attempt?.since == since { attempt = nil }
 		}
 		do {
-			try await withTaskCancellationHandler {
-				guard let nonce = try await Greeting.first(from: socket).nonce else { throw LinkError.protocolMismatch }
-				try await socket.send(Proof(pc, key: key, nonce: nonce))
-			} onCancel: { socket.close() }
+			try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() }
 			try Task.checkCancellation()
 		} catch {
-			socket.close()
+			link.close()
 			throw error
 		}
 		// Only now can others send: the PC refuses a phone whose first message is not the proof. What follows the proof is
 		// handled once it is accepted, so there is no need to wait for that.
-		self.socket = socket
+		self.link = link
 		heard = .now
 		set(.online)
 	}
@@ -198,8 +241,8 @@ public actor Connection {
 	}
 
 	private func drop() {
-		socket?.close()
-		socket = nil
+		link?.close()
+		link = nil
 		let unanswered = waiting.values
 		waiting = [:]
 		for request in unanswered { request.finish(.failure(LinkError.disconnected)) }
@@ -231,8 +274,13 @@ public actor Connection {
 
 	/// Sends a frame that has no answer, such as the reply to a question.
 	public func send(_ frame: JSONValue, to pid: Int) async throws {
-		guard let socket else { throw LinkError.disconnected }
-		try await socket.send(SessionFrame(s: pid, f: frame))
+		try await send(SessionFrame(s: pid, f: frame))
+	}
+
+	/// Sends a frame to the hub that has no answer, such as what is typed into a screen.
+	public func send(_ frame: some Encodable & Sendable) async throws {
+		guard let link else { throw LinkError.disconnected }
+		try await link.send(JSONEncoder().encode(frame))
 	}
 
 	public func close(_ pid: Int) async {
@@ -246,12 +294,11 @@ public actor Connection {
 	}
 
 	private func door(_ op: String, _ pid: Int) async throws {
-		guard let socket else { throw LinkError.disconnected }
-		try await socket.send(HubRequest(op: op, pid: pid))
+		try await send(HubRequest(op: op, pid: pid))
 	}
 
 	private func request(of pid: Int? = nil, opens: Bool = false, _ message: (String) -> some Encodable & Sendable) async throws -> Data {
-		guard let socket else { throw LinkError.disconnected }
+		guard let link else { throw LinkError.disconnected }
 		calls += 1
 		let id = "c\(calls)"
 		let frame = message(id)
@@ -260,8 +307,8 @@ public actor Connection {
 			Task {
 				do {
 					// Nobody waits for it any more once the session was closed.
-					if opens, waiting[id] != nil { try await socket.send(HubRequest(op: "open", pid: pid)) }
-					if waiting[id] != nil { try await socket.send(frame) }
+					if opens, waiting[id] != nil { try await link.send(JSONEncoder().encode(HubRequest(op: "open", pid: pid))) }
+					if waiting[id] != nil { try await link.send(JSONEncoder().encode(frame)) }
 				} catch { answer(id, .failure(LinkError.disconnected)) }
 			}
 		}
@@ -274,8 +321,8 @@ public actor Connection {
 	// MARK: Frames
 
 	private func receive() async throws {
-		guard let socket else { throw LinkError.disconnected }
-		let data = try await socket.receive()
+		guard let link else { throw LinkError.disconnected }
+		let data = try await link.receive()
 		heard = .now
 		let head = try JSONDecoder().decode(Head.self, from: data)
 		if let pid = head.s {
@@ -286,8 +333,14 @@ public actor Connection {
 			}
 			return
 		}
+		if head.t == nil, head.v != nil {
+			emit.yield(.screen(try JSONDecoder().decode(ScreenStep.self, from: data)))
+			return
+		}
 		switch head.t {
+		case "ready": emit.yield(.ready(try JSONDecoder().decode(Ready.self, from: data)))
 		case "sessions": emit.yield(.sessions(try JSONDecoder().decode(SessionListChange.self, from: data)))
+		case "terminals": emit.yield(.terminals(try JSONDecoder().decode(TerminalListChange.self, from: data)))
 		case "result": if let id = head.id { answer(id, .success(data)) }
 		case "closed":
 			guard let pid = head.pid else { break }
@@ -309,6 +362,8 @@ public actor Connection {
 		var id: String?
 		var pid: Int?
 		var message: String?
+		/// The view a step of a screen is for.
+		var v: String?
 	}
 
 	/// `success` is there on a session's answers only.

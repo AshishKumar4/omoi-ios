@@ -51,7 +51,7 @@ struct SettingsScreen: View {
 				HStack(spacing: 13) {
 					Image("Mark").resizable().frame(width: 34, height: 34)
 					VStack(alignment: .leading, spacing: 2) {
-						Text(remote.pc.name).font(.text(17, .bold))
+						Text(remote.name).font(.text(17, .bold))
 						Text(remote.isLate ? "Reconnecting" : "Connected").font(.text(13.5)).foregroundStyle(remote.isLate ? Color.attention : .good)
 					}
 				}
@@ -67,7 +67,7 @@ struct SettingsScreen: View {
 			Section { Waiting(fetched: settings).listRowBackground(Color.clear) }
 		} else {
 			Section("Changed most often") { ForEach(Self.often.compactMap { id in shown.first { $0.id == id } }) { SettingRow(setting: $0, isBrief: true, save: save) } }
-			Section("omp on \(remote.pc.name)") {
+			Section("omp on \(remote.name)") {
 				let changed = shown.filter { $0.changed == true }
 				if !changed.isEmpty {
 					NavigationLink { SettingsPage(title: "Changed by you", settings: changed, isMixed: true, save: save) } label: { SettingsLine(icon: "pencil", tint: .warning, title: "Changed by you", note: "Not what omp comes with", count: changed.count) }.listRowBackground(Color.card)
@@ -305,7 +305,7 @@ private struct PCPage: View {
 		List {
 			Section {
 				LabeledContent("Now", value: remote.isLate ? "Reconnecting" : "Connected")
-				LabeledContent("Address", value: remote.pc.endpoint.host)
+				LabeledContent("Address", value: remote.pc?.endpoint.host ?? "")
 				if let last = remote.returns.last {
 					let usual = remote.returns.sorted()[remote.returns.count / 2]
 					LabeledContent("Back after opening", value: "\(last.formatted(.number.precision(.fractionLength(1)))) s, mostly \(usual.formatted(.number.precision(.fractionLength(1)))) s")
@@ -319,9 +319,9 @@ private struct PCPage: View {
 		}
 		.font(.text(15.5))
 		.settingsLook()
-		.navigationTitle(remote.pc.name)
+		.navigationTitle(remote.name)
 		.navigationBarTitleDisplayMode(.inline)
-		.confirmationDialog("Disconnect \(remote.pc.name)?", isPresented: $asks, titleVisibility: .visible) {
+		.confirmationDialog("Disconnect \(remote.name)?", isPresented: $asks, titleVisibility: .visible) {
 			Button("Disconnect", role: .destructive) { Task { await model.forget() } }
 		}
 	}

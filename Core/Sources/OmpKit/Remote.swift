@@ -2,11 +2,18 @@ import Foundation
 import Observation
 import OmpRpc
 
-/// The PC and all its sessions, as the app shows them.
+/// A computer and all its sessions and terminals, as the app shows them.
 @MainActor @Observable
 public final class Remote {
-	public let pc: PairedPC
+	/// What the computer calls itself, once it said so.
+	public private(set) var name: String
+	/// The paired PC behind it, when it is one.
+	public let pc: PairedPC?
 	public internal(set) var state = Connection.State.connecting
+	/// Why it could not be reached the last time it was tried.
+	public private(set) var problem: String?
+	/// What its hub can do beyond sessions, such as `terminals`.
+	public private(set) var features: Set<String> = []
 	/// The list is the PC's current one, not only what the phone last saw.
 	public internal(set) var isCurrent = false { didSet { watchDelay() } }
 	/// It takes longer than anyone should notice; until then there is nothing to say about it.
@@ -18,6 +25,11 @@ public final class Remote {
 	public private(set) var theme: SessionListChange.Theme?
 	/// What is left of each account, as last asked.
 	public internal(set) var usage: Usage?
+	/// Its tmux windows, the most recently active first; only once they were asked for.
+	public private(set) var terminals: [Terminal] = []
+	private var terminalList: [String: Terminal] = [:]
+	/// Who shows each view of a screen, by the name the view has on the wire.
+	@ObservationIgnored var screens: [String: @MainActor (ScreenStep) -> Void] = [:]
 	private var list: [Int: HubSession] = [:]
 	var open: [Int: Session] = [:]
 	/// The session that opens with its agents, when one is on its way there.
@@ -40,10 +52,12 @@ public final class Remote {
 	@ObservationIgnored private var reporting: Task<Void, Never>?
 	@ObservationIgnored private var warmed: Session?
 
-	public init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
+	/// - Parameter copy: names what this device keeps of the computer.
+	public init(name: String, copy id: String, connection: Connection, pc: PairedPC? = nil) {
+		self.name = name
 		self.pc = pc
-		connection = Connection(to: pc, key: key, network: network)
-		copy = LocalCopy(of: pc)
+		self.connection = connection
+		copy = LocalCopy(id: id)
 		seen = copy.seen()
 		returns = copy.returns()
 		show(copy.sessions())
@@ -51,6 +65,10 @@ public final class Remote {
 		listening = Task { [weak self] in
 			for await event in events { self?.receive(event) }
 		}
+	}
+
+	public convenience init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
+		self.init(name: pc.name, copy: pc.device, connection: Connection(to: pc, key: key, network: network), pc: pc)
 	}
 
 	deinit { listening?.cancel() }
@@ -265,11 +283,20 @@ public final class Remote {
 		case .state(let next):
 			state = next
 			if next == .online {
+				problem = nil
 				for session in open.values { follow(session) }
 			} else {
 				isCurrent = false
 				for session in open.values { session.lostConnection() }
 			}
+		case .ready(let ready):
+			if let name = ready.name { self.name = name }
+			features = Set(ready.features ?? [])
+		case .problem(let reason): problem = reason
+		case .terminals(let change):
+			change.apply(to: &terminalList)
+			terminals = terminalList.values.sorted { ($0.activeAt, $0.id) > ($1.activeAt, $1.id) }
+		case .screen(let step): screens[step.v]?(step)
 		case .sessions(let change):
 			if let theme = change.theme { self.theme = theme }
 			change.apply(to: &list)
