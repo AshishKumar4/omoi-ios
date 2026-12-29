@@ -107,6 +107,7 @@ final class AppModel {
 	}
 
 	func phase(_ phase: ScenePhase) async {
+		if phase == .active { await tailnet?.remind() }
 		guard let remote else { return }
 		switch phase {
 		case .active:

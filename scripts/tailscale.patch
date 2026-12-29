@@ -1,9 +1,9 @@
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..56307d9
+index 0000000..2b6ebef
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,195 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -41,6 +41,14 @@ index 0000000..56307d9
 +type proxy struct {
 +	ln   net.Listener
 +	cred string
++	// ctx ends with the proxy, and with it the dials on their way.
++	ctx    context.Context
++	cancel context.CancelFunc
++}
++
++func (p *proxy) close() {
++	p.cancel()
++	p.ln.Close()
 +}
 +
 +// answers reports whether the proxy still takes connections. After iOS
@@ -69,29 +77,34 @@ index 0000000..56307d9
 +		if s.proxy.answers() {
 +			return s.proxy, nil
 +		}
-+		s.proxy.ln.Close()
++		s.proxy.close()
 +		s.proxy = nil
++		// The sockets to the other nodes went the same way.
++		s.s.Sys().MagicSock.Get().Rebind()
 +	}
 +	ln, err := net.Listen("tcp", "127.0.0.1:0")
 +	if err != nil {
 +		return nil, err
 +	}
 +	p := &proxy{ln: ln, cred: crand.Text()}
++	p.ctx, p.cancel = context.WithCancel(context.Background())
 +	socks := &socks5.Server{
 +		Logf:     s.logf,
 +		Username: "tsnet",
 +		Password: p.cred,
-+		Dialer:   s.dial,
++		Dialer: func(_ context.Context, network, addr string) (net.Conn, error) {
++			return s.dial(p.ctx, network, addr)
++		},
 +	}
 +	go func() { s.logf("proxy: %v", socks.Serve(ln)) }()
 +	s.proxy = p
 +	return p, nil
 +}
 +
-+// dial connects to addr on the tailnet. The server's own limit is too short,
-+// see dialPatience.
-+func (s *server) dial(_ context.Context, network, addr string) (net.Conn, error) {
-+	ctx, cancel := context.WithTimeout(context.Background(), dialPatience)
++// dial connects to addr on the tailnet. It gets no context of the SOCKS5
++// server, whose limit is too short, see dialPatience.
++func (s *server) dial(ctx context.Context, network, addr string) (net.Conn, error) {
++	ctx, cancel := context.WithTimeout(ctx, dialPatience)
 +	defer cancel()
 +	if to, err := netip.ParseAddrPort(addr); err == nil {
 +		s.reach(ctx, to.Addr())
@@ -135,8 +148,25 @@ index 0000000..56307d9
 +	s.proxyMu.Lock()
 +	defer s.proxyMu.Unlock()
 +	if s.proxy != nil {
-+		s.proxy.ln.Close()
++		s.proxy.close()
 +		s.proxy = nil
++	}
++}
++
++// closePatience is how long closing a node may take. The last thing it waits
++// for on iOS is the route monitor, whose read ends only with the next change
++// of a route: minutes on a quiet network. All else is closed by then.
++const closePatience = 3 * time.Second
++
++func (s *server) close() error {
++	s.closeProxy()
++	closed := make(chan error, 1)
++	go func() { closed <- s.s.Close() }()
++	select {
++	case err := <-closed:
++		return err
++	case <-time.After(closePatience):
++		return nil
 +	}
 +}
 +
@@ -171,7 +201,7 @@ index 0000000..56307d9
 +}
 diff --git a/proxy_test.go b/proxy_test.go
 new file mode 100644
-index 0000000..901c74b
+index 0000000..f1ea929
 --- /dev/null
 +++ b/proxy_test.go
 @@ -0,0 +1,174 @@
@@ -268,7 +298,7 @@ index 0000000..901c74b
 +	defer cancel()
 +	start := func(name string) *server {
 +		s := &server{s: &tsnet.Server{Dir: t.TempDir(), Hostname: name, ControlURL: control.HTTPTestServer.URL, Logf: logger.Discard}}
-+		t.Cleanup(func() { s.closeProxy(); s.s.Close() })
++		t.Cleanup(func() { s.close() })
 +		if _, err := s.s.Up(ctx); err != nil {
 +			t.Fatal(err)
 +		}
@@ -442,7 +472,7 @@ index 420d67e..bb2f57a 100644
  	return TsnetStatusJSON(sd, json_out);
  }
 diff --git a/tailscale.go b/tailscale.go
-index 33e8d0c..414335c 100644
+index 33e8d0c..2392857 100644
 --- a/tailscale.go
 +++ b/tailscale.go
 @@ -43,6 +43,9 @@ type server struct {
@@ -455,14 +485,15 @@ index 33e8d0c..414335c 100644
  }
  
  func getServer(sd C.int) *server {
-@@ -158,6 +161,7 @@ func TsnetClose(sd C.int) C.int {
+@@ -158,7 +161,7 @@ func TsnetClose(sd C.int) C.int {
  		// Server was never started, nothing to close.
  		return 0
  	}
-+	s.closeProxy()
- 	if err := s.s.Close(); err != nil {
+-	if err := s.s.Close(); err != nil {
++	if err := s.close(); err != nil {
  		s.s.Logf("tailscale_close: failed with %v", err)
  		return -1
+ 	}
 diff --git a/tailscale.h b/tailscale.h
 index 19bc04d..c11d3c1 100644
 --- a/tailscale.h

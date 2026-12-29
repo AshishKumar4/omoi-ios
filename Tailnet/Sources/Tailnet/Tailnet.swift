@@ -26,6 +26,8 @@ public actor Tailnet {
 	private let askToJoin: @Sendable (URL?) async -> Void
 	private var node: TailscaleNode?
 	private var starting: Task<URLSessionConfiguration, any Error>?
+	/// The page the user was asked to open and has not finished.
+	private var page: URL?
 
 	private static var logger: (any LogSink)? {
 		#if DEBUG
@@ -61,8 +63,16 @@ public actor Tailnet {
 		return try await task.value
 	}
 
+	/// Shows the page again that the user closed before this phone was let in.
+	public func remind() async {
+		if let page { await askToJoin(page) }
+	}
+
 	/// Leaves the network and forgets the key of this phone on it.
 	public func leave() async {
+		starting?.cancel()
+		_ = try? await starting?.value
+		await ask(nil)
 		try? await close()
 		try? FileManager.default.removeItem(at: Self.folder)
 	}
@@ -73,27 +83,39 @@ public actor Tailnet {
 		try await node.close()
 	}
 
+	private func ask(_ page: URL?) async {
+		guard page != self.page else { return }
+		self.page = page
+		await askToJoin(page)
+	}
+
+	private func status(of node: TailscaleNode) async throws -> Status {
+		try JSONDecoder().decode(Status.self, from: await node.statusJSON())
+	}
+
 	private func join() async throws -> URLSessionConfiguration {
+		// A node that runs stays, also through the app's sleep. Any other starts anew: after a sleep it may wait for a
+		// change of the network it can no longer see, and only a start asks the user for a new key.
+		if let node, (try? await status(of: node))?.BackendState != "Running" {
+			await ask(nil)
+			try? await close()
+		}
 		let node = try node ?? start()
 		self.node = node
 
-		var asked: String?
-		let start = ContinuousClock.now
+		let began = ContinuousClock.now
 		var last = ""
 		while true {
 			try Task.checkCancellation()
-			let status = try JSONDecoder().decode(Status.self, from: await node.statusJSON())
-			if status.BackendState != last { log("\(status.BackendState) after \(ContinuousClock.now - start)") }
+			let status = try await status(of: node)
+			if status.BackendState != last { log("\(status.BackendState) after \(ContinuousClock.now - began)") }
 			last = status.BackendState
 			if status.BackendState == "Running" { break }
-			if asked == nil, ContinuousClock.now - start > Self.patience { throw Failure.tooSlow(status.BackendState) }
-			if let link = status.AuthURL, !link.isEmpty, link != asked, let url = URL(string: link) {
-				asked = link
-				await askToJoin(url)
-			}
-			try await Task.sleep(for: .milliseconds(asked == nil ? 50 : 500))
+			if page == nil, ContinuousClock.now - began > Self.patience { throw Failure.tooSlow(status.BackendState) }
+			if let link = status.AuthURL, let url = URL(string: link) { await ask(url) }
+			try await Task.sleep(for: .milliseconds(page == nil ? 50 : 500))
 		}
-		if asked != nil { await askToJoin(nil) }
+		await ask(nil)
 		let configuration = URLSessionConfiguration.ephemeral
 		// Asked for each time: iOS takes the proxy away while the app sleeps, and the node then opens another.
 		configuration.proxyConfigurations = [try await node.proxy()]
