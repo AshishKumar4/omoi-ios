@@ -4,7 +4,7 @@ import Synchronization
 
 /// A made-up computer on the wire: it answers as `omp remote stdio` does, with terminals and the steps of their screens,
 /// so that the pictures go through the same decoding, routing and drawing as a real one.
-final class ScriptedLink: Link, Sendable {
+nonisolated final class ScriptedLink: Link, Sendable {
 	private struct Queue {
 		var frames: [Data] = []
 		var waiting: CheckedContinuation<Data?, Never>?
@@ -71,8 +71,8 @@ final class ScriptedLink: Link, Sendable {
 }
 
 /// What the made-up computer shows: its sessions, terminals and screens.
-enum Scripted {
-	static let bindings = #"{"prefix":"C-b","repeatTime":500,"keys":[{"key":"c","command":"new-window -c \"$HOME\"","repeat":false},{"key":"%","command":"split-window -h","repeat":false},{"key":"\"","command":"split-window","repeat":false},{"key":"Left","command":"select-pane -L","repeat":true},{"key":"z","command":"resize-pane -Z","repeat":false},{"key":"x","command":"confirm-before -p \"kill-pane #P? (y/n)\" kill-pane","repeat":false},{"key":",","command":"command-prompt -I \"#W\" { rename-window \"%%\" }","repeat":false},{"key":"n","command":"next-window","repeat":false},{"key":"p","command":"previous-window","repeat":false},{"key":"0","command":"select-window -t :=0","repeat":false},{"key":"w","command":"choose-tree -Zw","repeat":false},{"key":"[","command":"copy-mode","repeat":false},{"key":"d","command":"detach-client","repeat":false},{"key":"o","command":"select-pane -t :.+","repeat":false}]}"#
+nonisolated enum Scripted {
+	static let bindings = ##"{"prefix":"C-b","repeatTime":500,"keys":[{"key":"c","command":"new-window -c \"$HOME\"","repeat":false},{"key":"%","command":"split-window -h","repeat":false},{"key":"\"","command":"split-window","repeat":false},{"key":"Left","command":"select-pane -L","repeat":true},{"key":"z","command":"resize-pane -Z","repeat":false},{"key":"x","command":"confirm-before -p \"kill-pane #P? (y/n)\" kill-pane","repeat":false},{"key":",","command":"command-prompt -I \"#W\" { rename-window \"%%\" }","repeat":false},{"key":"n","command":"next-window","repeat":false},{"key":"p","command":"previous-window","repeat":false},{"key":"0","command":"select-window -t :=0","repeat":false},{"key":"w","command":"choose-tree -Zw","repeat":false},{"key":"[","command":"copy-mode","repeat":false},{"key":"d","command":"detach-client","repeat":false},{"key":"o","command":"select-pane -t :.+","repeat":false}]}"##
 
 	static func link() -> ScriptedLink {
 		let now = Date.now.timeIntervalSince1970 * 1000
@@ -81,9 +81,9 @@ enum Scripted {
 			"""
 		let terminals = """
 			{"t":"terminals","terminals":[\
-			{"id":"@1","group":"work","index":1,"name":"logs","command":"journalctl -f","cwd":"/home/a/shop","activeAt":\(now - 60_000),"layout":"a1b2,100x30,0,0,1","panes":[{"id":"%1","pid":101,"tty":"/dev/pts/1","active":true}]},\
-			{"id":"@2","group":"work","index":2,"name":"build","cwd":"/home/a/shop","activeAt":\(now - 300_000),"layout":"c3d4,100x30,0,0{50x30,0,0,2,49x30,51,0,3}","panes":[{"id":"%2","pid":102,"tty":"/dev/pts/2","active":true},{"id":"%3","pid":103,"tty":"/dev/pts/3","active":false}]},\
-			{"id":"@3","group":"work","index":3,"name":"checkout","cwd":"/home/a/shop","activeAt":\(now - 120_000),"layout":"e5f6,100x30,0,0,11","panes":[{"id":"%11","pid":111,"tty":"/dev/pts/11","active":true}]}]}
+			{"id":"@1","server":"default.100","group":"work","index":1,"name":"logs","command":"journalctl -f","cwd":"/home/a/shop","activeAt":\(now - 60_000),"layout":"a1b2,100x30,0,0,1","panes":[{"id":"%1","pid":101,"tty":"/dev/pts/1","active":true}]},\
+			{"id":"@2","server":"default.100","group":"work","index":2,"name":"build","cwd":"/home/a/shop","activeAt":\(now - 300_000),"layout":"c3d4,100x30,0,0{50x30,0,0,2,49x30,51,0,3}","panes":[{"id":"%2","pid":102,"tty":"/dev/pts/2","active":true},{"id":"%3","pid":103,"tty":"/dev/pts/3","active":false}]},\
+			{"id":"@3","server":"default.100","group":"work","index":3,"name":"checkout","cwd":"/home/a/shop","activeAt":\(now - 120_000),"layout":"e5f6,100x30,0,0,11","panes":[{"id":"%11","pid":111,"tty":"/dev/pts/11","active":true}]}]}
 			"""
 		let ready = #"{"t":"ready","name":"studio","v":1,"features":["terminals"],"home":"/home/a"}"#
 		return ScriptedLink(first: [ready, sessions, terminals], screens: ["%1": log(), "%2": shell(), "%3": top(), "%11": shell()])

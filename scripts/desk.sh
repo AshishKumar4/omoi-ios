@@ -13,7 +13,7 @@ export MAC_DIR=$base/omoi
 "$here/mac.sh" sync
 # Its own home, so that what the tools keep stays in the build folder.
 home="CFFIXED_USER_HOME=\$HOME/$base/home"
-build() { ssh omp-mac "set -o pipefail; mkdir -p $base/home; cd $MAC_DIR && xcodebuild -project OMP.xcodeproj -scheme $1 -configuration $2 -destination platform=macOS -derivedDataPath ../derived -quiet build 2>&1 | grep -vE '^\s*$|appintentsmetadataprocessor|Metadata extraction skipped' || true"; }
+build() { ssh omp-mac "set -o pipefail; mkdir -p $base/home; cd $MAC_DIR && xcodebuild -project OMP.xcodeproj -scheme $1 -configuration $2 -destination platform=macOS,arch=arm64 -derivedDataPath ../derived -quiet build 2>&1 | { grep -vE '^\s*$|appintentsmetadataprocessor|Metadata extraction skipped' || true; }"; }
 case ${1:-build} in
 build) build Omoi "${CONFIG:-Release}" ;;
 shots)

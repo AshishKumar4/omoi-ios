@@ -34,6 +34,8 @@ struct TerminalHost: NSViewRepresentable {
 	let sizes: Bool
 	let state: Model
 	let size: CGFloat
+	/// Changes when the part is to take the keyboard back: the pane with it becomes the first responder again.
+	let asked: Int
 	let keys: (ScreenInput, Terminal.Pane) -> Bool
 
 	func makeNSView(context _: Context) -> TerminalWindowView {
@@ -45,7 +47,7 @@ struct TerminalHost: NSViewRepresentable {
 	func updateNSView(_ view: TerminalWindowView, context _: Context) {
 		// Colors come from the theme, and are drawn again when it changes.
 		_ = (Look.shared.darkTheme.name, Look.shared.lightTheme.name)
-		view.update(terminal: terminal, first: first, isFocused: isFocused, size: size, keys: keys)
+		view.update(terminal: terminal, first: first, isFocused: isFocused, size: size, asked: asked, keys: keys)
 	}
 
 	static func dismantleNSView(_ view: TerminalWindowView, coordinator _: ()) { view.closeAll() }
@@ -62,6 +64,7 @@ final class TerminalWindowView: NSView {
 	private var keyboard: String?
 	private var zoomed: String?
 	private var isActive = false
+	private var asked = 0
 	private var fontSize: CGFloat = 13
 	private var keys: ((ScreenInput, Terminal.Pane) -> Bool)?
 	private let sizes: Bool
@@ -79,11 +82,18 @@ final class TerminalWindowView: NSView {
 
 	override var isFlipped: Bool { true }
 
-	func update(terminal: Terminal, first: Terminal.Pane, isFocused: Bool, size: CGFloat, keys: @escaping (ScreenInput, Terminal.Pane) -> Bool) {
+	func update(terminal: Terminal, first: Terminal.Pane, isFocused: Bool, size: CGFloat, asked: Int, keys: @escaping (ScreenInput, Terminal.Pane) -> Bool) {
 		self.keys = keys
 		let before = self.terminal
+		let (keyboardBefore, wasFocused, askedBefore) = (keyboard, isActive, self.asked)
+		self.asked = asked
 		self.terminal = terminal
-		if keyboard.map({ id in !terminal.panes.contains { $0.id == id } }) ?? true { keyboard = terminal.panes.contains { $0.id == first.id } ? first.id : terminal.activePane?.id }
+		if keyboard.map({ id in !terminal.panes.contains { $0.id == id } }) ?? true {
+			keyboard = terminal.panes.contains { $0.id == first.id } ? first.id : terminal.activePane?.id
+		} else if let before, let active = terminal.activePane?.id, active != before.activePane?.id {
+			// tmux moved its active pane, after a split or the user's keys for it: the keyboard goes along, as in tmux.
+			keyboard = active
+		}
 		for pane in terminal.panes {
 			if let entry = panes[pane.id] {
 				// It runs something else now: the view shows that, once the list knows it.
@@ -102,11 +112,19 @@ final class TerminalWindowView: NSView {
 		fontSize = size
 		isActive = isFocused
 		for (id, entry) in panes { entry.view.isActive = isFocused && id == keyboard }
-		if isFocused, let keyboard, let view = panes[keyboard]?.view, window?.firstResponder !== view { window?.makeFirstResponder(view) }
+		// It takes the keyboard when it is given to it, not at every update: the find bar beside it keeps what it has.
+		let isGiven = !wasFocused || asked != askedBefore || keyboard != keyboardBefore
+		if isFocused, isGiven, let keyboard, let view = panes[keyboard]?.view, window?.firstResponder !== view { window?.makeFirstResponder(view) }
 		if before?.layout != terminal.layout || before == nil { needsLayout = true }
 		for entry in panes.values { entry.view.needsDisplay = true }
 		needsDisplay = true
 		report()
+	}
+
+	/// The first update can come before the window: the pane with the keyboard takes it once there is one.
+	override func viewDidMoveToWindow() {
+		super.viewDidMoveToWindow()
+		if isActive, let keyboard, let view = panes[keyboard]?.view { window?.makeFirstResponder(view) }
 	}
 
 	private func add(_ pane: Terminal.Pane) {

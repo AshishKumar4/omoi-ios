@@ -10,6 +10,8 @@ struct NewSessionSheet: View {
 	@State private var task = ""
 	@State private var folder: String?
 	@State private var starting: String?
+	/// Closed by the user: a session that starts after that opens nowhere.
+	@State private var isClosed = false
 	@State private var problem: String?
 	@State private var askingFolder = false
 	@State private var typedFolder = ""
@@ -76,6 +78,7 @@ struct NewSessionSheet: View {
 		}
 		.scrollDismissesKeyboard(.interactively)
 		.task { await recent.load(.recent, from: remote) }
+		.onDisappear { isClosed = true }
 		.alert("Folder on your PC", isPresented: $askingFolder) {
 			TextField("/home/you/project", text: $typedFolder).plainInput()
 			Button("Choose") { folder = typedFolder }.disabled(!typedFolder.hasPrefix("/"))
@@ -95,6 +98,8 @@ struct NewSessionSheet: View {
 			for _ in 0..<100 {
 				if remote.sessions.contains(where: { $0.pid == pid && $0.controllable }) {
 					if !message.allSatisfy(\.isWhitespace) { remote.session(pid).send(message) }
+					// Closed meanwhile: the user has moved on, and it waits in the list.
+					guard !isClosed else { return }
 					dismiss()
 					return opened(pid)
 				}

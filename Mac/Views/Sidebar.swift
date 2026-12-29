@@ -139,10 +139,7 @@ struct Sidebar: View {
 
 	@ViewBuilder private func menu(for entry: Lineup.Entry) -> some View {
 		Button("Open") { workspace.open(entry.item) }
-		Button("Open Beside") {
-			workspace.split(.across)
-			workspace.open(entry.item)
-		}
+		Button("Open Beside") { workspace.openBeside(entry.item) }
 		if case .session(let session) = entry.kind {
 			if entry.computer.terminal(of: session) != nil { Button("Show Its Terminal") { workspace.open(entry.item, terminal: true) } }
 			if session.status == .working, session.controllable {
@@ -175,6 +172,7 @@ struct Sidebar: View {
 		guard let cursor else { return .ignored }
 		workspace.open(cursor)
 		hasKeyboard = false
+		workspace.giveKeyboard()
 		return .handled
 	}
 }

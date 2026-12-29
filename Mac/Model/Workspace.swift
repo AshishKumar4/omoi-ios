@@ -78,7 +78,13 @@ indirect enum Arrangement: Codable, Hashable {
 @MainActor @Observable final class Workspace {
 	enum SidebarLook: String, Codable { case full, slim, hidden }
 
-	private(set) var layout: Arrangement
+	private(set) var layout: Arrangement {
+		didSet {
+			// The keyboard and the zoom are always on a part that is there: what the menus act on is what shows as focused.
+			if !parts.contains(where: { $0.id == focus }) { focus = parts[0].id }
+			if let zoomed, !parts.contains(where: { $0.id == zoomed }) { self.zoomed = nil }
+		}
+	}
 	var focus: UUID
 	/// Only this part shows, until it is asked for again.
 	var zoomed: UUID?
@@ -87,7 +93,10 @@ indirect enum Arrangement: Codable, Hashable {
 	/// What the keys move over in the sidebar, shown in the part with the keyboard as it is: looking changes nothing.
 	var preview: Item?
 	/// Find and go to anything.
-	var isFinding = false
+	var isFinding = false { didSet { if !isFinding { giveKeyboard() } } }
+	/// Each ask gives the keyboard back to the part that has it, after the sidebar or the palette had it: also when
+	/// nothing changed in that part, which therefore would not take it by itself.
+	private(set) var keyboardAsked = 0
 	/// Each ask finds in the history of the terminal with the keyboard.
 	var findsInTerminal = 0
 	/// Each ask gives the sidebar the keyboard.
@@ -113,7 +122,7 @@ indirect enum Arrangement: Codable, Hashable {
 	}
 
 	var parts: [Part] { layout.parts }
-	var focused: Part? { parts.first { $0.id == focus } ?? parts.first }
+	var focused: Part? { parts.first { $0.id == focus } }
 
 	/// Opens it in the part with the keyboard, or brings forward the part that shows it already.
 	func open(_ item: Item, terminal: Bool = false) {
@@ -140,6 +149,13 @@ indirect enum Arrangement: Codable, Hashable {
 			(part.item, part.showsTerminal) = (item, false)
 			return .part(part)
 		}
+	}
+
+	/// In a new part beside the one with the keyboard; one that shows it already only takes the keyboard.
+	func openBeside(_ item: Item) {
+		if parts.contains(where: { $0.item == item && !$0.showsTerminal }) { return open(item) }
+		split(.across)
+		open(item)
 	}
 
 	func split(_ axis: Arrangement.Axis) {
@@ -199,6 +215,8 @@ indirect enum Arrangement: Codable, Hashable {
 
 	func toggleSidebar() { sidebar = sidebar == .hidden ? .full : .hidden }
 
+	func giveKeyboard() { keyboardAsked += 1 }
+
 	/// The sidebar takes the keyboard, as tmux's detach goes back to the list.
 	func askSidebar() {
 		if sidebar == .hidden { sidebar = .full }
@@ -241,9 +259,9 @@ indirect enum Arrangement: Codable, Hashable {
 	var saved: Saved { Saved(layout: layout, focus: focus, zoomed: zoomed, sidebar: sidebar, sidebarWidth: sidebarWidth) }
 
 	func restore(_ saved: Saved) {
-		layout = saved.layout
 		focus = saved.focus
 		zoomed = saved.zoomed
+		layout = saved.layout
 		sidebar = saved.sidebar
 		sidebarWidth = saved.sidebarWidth
 	}

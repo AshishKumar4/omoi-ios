@@ -58,7 +58,7 @@ private struct ComputersTab: View {
 						ConditionDot(condition: computer.condition)
 						VStack(alignment: .leading, spacing: 2) {
 							Text(computer.name)
-							Text(where(computer.place)).font(.caption).foregroundStyle(.secondary)
+							Text(address(of: computer.place)).font(.caption).foregroundStyle(.secondary)
 						}
 						Spacer()
 						if case .away = computer.condition { Button("Try again") { Task { await computer.retry() } } }
@@ -101,7 +101,7 @@ private struct ComputersTab: View {
 		.sheet(isPresented: $isPairing) { PairSheet(desk: desk) }
 	}
 
-	private func `where`(_ place: Place) -> String {
+	private func address(of place: Place) -> String {
 		switch place {
 		case .here: "This Mac"
 		case .ssh(let host): "ssh \(host)"

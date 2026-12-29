@@ -21,6 +21,7 @@ struct Composer: View {
 	@State private var isTargeted = false
 	@FocusState private var hasKeyboard: Bool
 	@Environment(\.takesKeyboard) private var takesKeyboard
+	@Environment(\.keyboardAsked) private var keyboardAsked
 
 	private struct Picture: Identifiable {
 		let id = UUID()
@@ -127,6 +128,7 @@ struct Composer: View {
 		.onDisappear { keep(for: session.sessionId) }
 		.onChange(of: isFocused) { hasKeyboard = isFocused }
 		.onChange(of: hasKeyboard) { if hasKeyboard { takesKeyboard() } }
+		.onChange(of: keyboardAsked) { if isFocused { hasKeyboard = true } }
 		.task(id: session.isCurrent) {
 			if session.isCurrent, commands.isEmpty { commands = (try? await session.run(Wire.Command.GetAvailableCommands()).commands) ?? [] }
 		}

@@ -87,12 +87,17 @@ private struct Asked: View {
 		switch asking {
 		case .newSession(let id):
 			if let computer = desk.computer(id) {
-				NewSessionSheet(remote: computer.remote) { pid in
-					workspace.open(.session(computer: id, conversation: computer.remote.sessions.first { $0.pid == pid }?.sessionId, pid: pid))
+				// It opens where it was asked for, if that part still shows what it showed then.
+				NewSessionSheet(remote: computer.remote) { [part = workspace.focus, shown = workspace.focused?.item] pid in
+					workspace.open(.session(computer: id, conversation: computer.remote.sessions.first { $0.pid == pid }?.sessionId, pid: pid), in: part, replacing: shown)
 				}
 			}
 		case .newTerminal(let id):
-			if let computer = desk.computer(id) { NewTerminalSheet(computer: computer) { workspace.open(.terminal(computer: id, id: $0.id)) } }
+			if let computer = desk.computer(id) {
+				NewTerminalSheet(computer: computer) { [part = workspace.focus, shown = workspace.focused?.item] terminal in
+					workspace.open(.terminal(computer: id, id: terminal.id), in: part, replacing: shown)
+				}
+			}
 		case .controls(let id, let pid):
 			if let computer = desk.computer(id) { ControlsSheet(remote: computer.remote, session: computer.remote.session(pid)) }
 		case .changes(let id, let pid):

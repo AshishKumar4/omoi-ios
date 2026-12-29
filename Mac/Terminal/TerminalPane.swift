@@ -22,9 +22,10 @@ struct TerminalPane: View {
 	@State private var ending: Ending?
 	@State private var finding: String?
 	@Environment(\.takesKeyboard) private var takesKeyboard
+	@Environment(\.keyboardAsked) private var keyboardAsked
 
 	var body: some View {
-		TerminalHost(computer: computer, terminal: terminal, first: pane, isFocused: isFocused && !looks, sizes: !looks, state: host, size: 13 * Look.shared.size) { input, pane in
+		TerminalHost(computer: computer, terminal: terminal, first: pane, isFocused: isFocused && !looks, sizes: !looks, state: host, size: 13 * Look.shared.size, asked: keyboardAsked) { input, pane in
 			keys.take(input, run: { act($0, on: pane) }, otherwise: { host.send($0, to: pane) })
 		}
 		.background(Color.page)

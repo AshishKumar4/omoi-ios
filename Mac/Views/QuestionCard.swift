@@ -1,4 +1,5 @@
 import OmpKit
+import OmpRpc
 import SwiftUI
 
 /// What a session asks, answered where it is asked: a choice takes its number, Return sends.
@@ -17,6 +18,7 @@ struct QuestionCard: View {
 	@State private var height: CGFloat = 0
 	@FocusState private var hasKeyboard: Bool
 	@Environment(\.takesKeyboard) private var takesKeyboard
+	@Environment(\.keyboardAsked) private var keyboardAsked
 
 	/// The most the question takes of the part; the rest of it scrolls.
 	private static let most: CGFloat = 380
@@ -72,6 +74,7 @@ struct QuestionCard: View {
 		.onAppear { hasKeyboard = isFocused }
 		.onChange(of: isFocused) { hasKeyboard = isFocused }
 		.onChange(of: hasKeyboard) { if hasKeyboard { takesKeyboard() } }
+		.onChange(of: keyboardAsked) { if isFocused { hasKeyboard = true } }
 		.onChange(of: question.id, initial: true) {
 			// Another question took its place: it starts with what that one presets.
 			choices = question.preset

@@ -8,7 +8,7 @@ struct Parts: View {
 
 	var body: some View {
 		if let zoomed = workspace.zoomed, let part = workspace.parts.first(where: { $0.id == zoomed }) {
-			PartView(part: part, desk: desk, workspace: workspace)
+			PartPane(part: part, desk: desk, workspace: workspace)
 		} else {
 			LayoutView(layout: workspace.layout, path: [], desk: desk, workspace: workspace)
 		}
@@ -27,7 +27,7 @@ private struct LayoutView: View {
 
 	var body: some View {
 		switch layout {
-		case .part(let part): PartView(part: part, desk: desk, workspace: workspace)
+		case .part(let part): PartPane(part: part, desk: desk, workspace: workspace)
 		case .split(let axis, let first, let second, let share):
 			GeometryReader { space in
 				let across = axis == .across
@@ -74,7 +74,7 @@ private struct Edge: View {
 }
 
 /// One part: a conversation, a terminal, or what to open there.
-struct PartView: View {
+struct PartPane: View {
 	let part: Part
 	let desk: Desk
 	let workspace: Workspace
@@ -97,6 +97,7 @@ struct PartView: View {
 			}
 			// Whatever takes the keyboard in a part makes it the part with the keyboard: one fact for the menus and the keys.
 			.environment(\.takesKeyboard, PartKeyboard { if workspace.focus != part.id { workspace.focus = part.id } })
+			.environment(\.keyboardAsked, isFocused ? workspace.keyboardAsked : 0)
 			// A click on what the sidebar's keys look at opens it, and goes no further: it was not open when it came.
 			.simultaneousGesture(TapGesture().onEnded { if let preview { workspace.open(preview) } else { workspace.focus = part.id } })
 			.accessibilityElement(children: .contain)
@@ -115,6 +116,7 @@ struct PartView: View {
 				if let session = computer.session(for: item) {
 					if part.showsTerminal, preview == nil, case let (terminal, pane)? = computer.terminal(of: session) {
 						TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: false)
+							.id(terminal.id)
 					} else {
 						OpenSession(computer: computer, pid: session.pid, workspace: workspace, isFocused: isFocused)
 					}
@@ -212,4 +214,6 @@ struct PartKeyboard {
 
 extension EnvironmentValues {
 	@Entry var takesKeyboard = PartKeyboard()
+	/// Changes each time the part with the keyboard is to take it back.
+	@Entry var keyboardAsked = 0
 }
