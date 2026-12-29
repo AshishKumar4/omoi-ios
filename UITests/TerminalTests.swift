@@ -58,7 +58,8 @@ final class TerminalTests: XCTestCase {
 		XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: Self.patience), .completed, "the PC can start one")
 		new.tap()
 		XCTAssertTrue(screen.waitForExistence(timeout: Self.patience), "the terminal")
-		XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the keyboard is up at once")
+		// The screen has the keyboard: the software one shows unless the simulator has a hardware one.
+		XCTAssertTrue(app.buttons["Hide the keyboard"].waitForExistence(timeout: 10), "the keyboard is up at once")
 		shows("$", "a prompt")
 		app.typeText("echo hello-\(run)\n")
 		shows("\nhello-\(run)", "what it printed")
@@ -92,7 +93,7 @@ final class TerminalTests: XCTestCase {
 
 		// The keyboard down: the row stays, for a hardware keyboard too.
 		key("Hide the keyboard")
-		XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard went down")
+		XCTAssertTrue(app.buttons["Show the keyboard"].waitForExistence(timeout: 5), "the keyboard went down")
 		shot("t4-keyboard-down")
 		key("Show the keyboard")
 
