@@ -26,10 +26,45 @@ struct LocalCopy: Sendable {
 	private let folder: URL
 	/// One write after another: an older state never lands on a newer one.
 	private static let writes = DispatchQueue(label: "omp.local-copy", qos: .utility)
+	/// What was saved last of each conversation and is not on disk yet, or could not be written. It is what reads give.
 	private static let unwritten = Mutex<[URL: (save: UUID, conversation: Conversation)]>([:])
+	/// Why the last write of a conversation failed, for as long as no later one worked: its file holds an older state.
+	private static let failed = Mutex<[URL: String]>([:])
 
-	/// Returns once everything saved so far is on disk. Someone waits for it, so what is saved before goes as fast.
+	/// Returns once everything saved so far was written, or could not be. Someone waits for it, so what is saved
+	/// before goes as fast.
 	func flush() async { await withCheckedContinuation { done in Self.writes.async(qos: .userInitiated, flags: .enforceQoS) { done.resume() } } }
+
+	/// Returns once the conversation as saved so far is on disk; throws why it is not.
+	func flush(_ sessionId: String) async throws {
+		await flush()
+		if let reason = Self.failed.withLock({ $0[file(of: sessionId)] }) { throw NotWritten(reason: reason) }
+	}
+
+	struct NotWritten: LocalizedError {
+		var reason: String
+		var errorDescription: String? { reason }
+	}
+
+	/// The conversations with something kept to send, written down or not yet, each by the name of its file.
+	@concurrent func waiting() async -> Set<String> {
+		struct Outbox: Decodable { var outbox: [Pending] }
+		let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+		var waiting = Set(files.filter { file in
+			guard file.lastPathComponent.hasPrefix("c-"), let data = try? Data(contentsOf: file) else { return false }
+			return (try? JSONDecoder().decode(Outbox.self, from: data))?.outbox.isEmpty == false
+		}.map(\.lastPathComponent))
+		for (file, (_, conversation)) in Self.unwritten.withLock({ $0 }) where file.deletingLastPathComponent() == folder {
+			if conversation.outbox.isEmpty { waiting.remove(file.lastPathComponent) } else { waiting.insert(file.lastPathComponent) }
+		}
+		return waiting
+	}
+
+	/// The name of the file a conversation is kept in.
+	func name(of sessionId: String) -> String { file(of: sessionId).lastPathComponent }
+
+	/// The file a conversation is kept in.
+	func file(of sessionId: String) -> URL { file("c-\(sessionId)") }
 
 	/// - Parameter id: names the computer, in a way that stays the same from one start to the next.
 	init(id: String) {
@@ -45,16 +80,15 @@ struct LocalCopy: Sendable {
 	init(of pc: PairedPC) { self.init(id: pc.device) }
 
 	func sessions() -> [HubSession] { read("sessions") ?? [] }
-	func save(_ sessions: [HubSession]) { Self.writes.async { write(sessions, as: "sessions") } }
+	func save(_ sessions: [HubSession]) { keep(sessions, as: "sessions") }
 	func seen() -> [String: Double] { read("seen") ?? [:] }
-	func save(seen: [String: Double]) { Self.writes.async { write(seen, as: "seen") } }
+	func save(seen: [String: Double]) { keep(seen, as: "seen") }
 	/// Seconds from opening the app until the PC's list was here, the last ones.
 	func returns() -> [Double] { read("returns") ?? [] }
-	func save(returns: [Double]) { Self.writes.async { write(returns, as: "returns") } }
+	func save(returns: [Double]) { keep(returns, as: "returns") }
 	/// As it was saved last, also while that is still being written.
 	func conversation(_ sessionId: String) -> Conversation? {
-		let name = "c-\(sessionId)"
-		return Self.unwritten.withLock { $0[file(name)]?.conversation } ?? read(name)
+		Self.unwritten.withLock { $0[file(of: sessionId)]?.conversation } ?? read("c-\(sessionId)")
 	}
 	/// There is a copy, and it cannot be read now: iOS keeps the files closed while the phone is locked.
 	func isClosed(_ sessionId: String) -> Bool {
@@ -68,18 +102,23 @@ struct LocalCopy: Sendable {
 			short.entries.removeFirst(short.entries.count - Self.entries)
 			short.hasMore = true
 		}
-		let name = "c-\(sessionId)"
-		let save = UUID()
-		Self.unwritten.withLock { [short] in $0[file(name)] = (save, short) }
+		let (name, file, save) = ("c-\(sessionId)", file(of: sessionId), UUID())
+		Self.unwritten.withLock { [short] in $0[file] = (save, short) }
 		Self.writes.async { [short] in
-			write(short, as: name)
-			Self.unwritten.withLock { if $0[file(name)]?.save == save { $0[file(name)] = nil } }
+			do {
+				try write(short, as: name)
+				Self.failed.withLock { $0[file] = nil }
+				Self.unwritten.withLock { if $0[file]?.save == save { $0[file] = nil } }
+			} catch {
+				// It stays what reads give, and the next save writes it again.
+				Self.failed.withLock { $0[file] = error.localizedDescription }
+			}
 			prune()
 		}
 	}
 
 	/// Reports on crashes belong to this PC like all else here, and go with it.
-	func keep(report: String) { Self.writes.async { write(report, as: "report-\(UUID().uuidString)") } }
+	func keep(report: String) { keep(report, as: "report-\(UUID().uuidString)") }
 	func reports() -> [(name: String, text: String)] {
 		let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
 		return files.map { $0.deletingPathExtension().lastPathComponent }.filter { $0.hasPrefix("report-") }.compactMap { name in read(name).map { (name, $0) } }
@@ -97,14 +136,23 @@ struct LocalCopy: Sendable {
 		(try? Data(contentsOf: file(name))).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
 	}
 
-	private func write(_ value: some Encodable, as name: String) {
-		var folder = folder
-		try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-		var values = URLResourceValues()
-		values.isExcludedFromBackup = true
-		try? folder.setResourceValues(values)
-		guard let data = try? JSONEncoder().encode(value) else { return }
-		do { try data.write(to: file(name), options: Self.protection) } catch { Logger(subsystem: "omp", category: "copy").error("Not saved: \(error)") }
+	/// Writes what is only kept to open faster: without it, the app asks the computer again.
+	private func keep(_ value: some Encodable & Sendable, as name: String) {
+		Self.writes.async {
+			do { try write(value, as: name) } catch { Logger(subsystem: "omp", category: "copy").error("Not saved: \(error)") }
+		}
+	}
+
+	private func write(_ value: some Encodable, as name: String) throws {
+		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		#if canImport(Darwin)
+			// It is in no backup; Linux has none to keep it out of.
+			var folder = folder
+			var values = URLResourceValues()
+			values.isExcludedFromBackup = true
+			try folder.setResourceValues(values)
+		#endif
+		try JSONEncoder().encode(value).write(to: file(name), options: Self.protection)
 	}
 
 	private func prune() {
@@ -113,8 +161,11 @@ struct LocalCopy: Sendable {
 			.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
 			.sorted { $0.1 > $1.1 }.dropFirst(Self.conversations)
 		for (file, _) in old {
-			// What was written and not sent yet is nowhere else, so one that cannot be read stays.
-			guard let data = try? Data(contentsOf: file), let kept = try? JSONDecoder().decode(Conversation.self, from: data), kept.outbox.isEmpty else { continue }
+			// What was written and not sent yet is nowhere else, so one that cannot be read stays, and so does one whose
+			// newest state is not written yet.
+			guard Self.unwritten.withLock({ $0[file] == nil }), let data = try? Data(contentsOf: file),
+				let kept = try? JSONDecoder().decode(Conversation.self, from: data), kept.outbox.isEmpty
+			else { continue }
 			try? FileManager.default.removeItem(at: file)
 		}
 	}
@@ -129,6 +180,11 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	/// It went out, but the connection was lost before the answer.
 	var sent = false
 	public var problem: String?
+	/// Why it waits: the app could not write down that it goes out. It goes by itself once that works.
+	public internal(set) var unwritten: String?
+
+	/// Why it waits is only true while the app runs.
+	private enum CodingKeys: String, CodingKey { case id, text, images, sent, problem }
 
 	/// Nothing tells whether it has arrived, so the owner decides.
 	mutating func doubt() {

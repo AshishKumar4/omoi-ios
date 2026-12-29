@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Network
 import OmpRpc
 
@@ -57,6 +58,28 @@ public actor Connection {
 		case frame(pid: Int, Wire.RpcNotification)
 		/// The session ended, or could not be opened.
 		case closed(pid: Int)
+		/// The answer to a request that is state, such as a follow's snapshot: applied where the events are handled,
+		/// after every frame that came before it and before every one after it.
+		case answered(Answered)
+	}
+
+	/// An answer to apply in its place among the events, and the request that waits until it is applied.
+	public final class Answered: Sendable {
+		private let apply: @MainActor @Sendable () -> Void
+		private let waiting: Mutex<CheckedContinuation<Void, any Error>?>
+
+		init(_ apply: @escaping @MainActor @Sendable () -> Void, for waiting: CheckedContinuation<Void, any Error>) {
+			self.apply = apply
+			self.waiting = Mutex(waiting)
+		}
+
+		@MainActor public func callAsFunction() {
+			apply()
+			waiting.withLock { $0.take() }?.resume()
+		}
+
+		/// Nobody handles the events any more: the request has no answer.
+		deinit { waiting.withLock { $0.take() }?.resume(throwing: LinkError.disconnected) }
 	}
 
 	public nonisolated let events: AsyncStream<Event>
@@ -169,6 +192,9 @@ public actor Connection {
 			if let attempt, attempt.since.duration(to: .now) > .seconds(3) { attempt.link.close() }
 			return
 		}
+		// While the app runs, a silence ends long before this: it slept, and iOS took the connection away meanwhile.
+		// Asking it first would only cost the time until no answer comes.
+		if watches.contains(.silence), heard.duration(to: .now) > .seconds(60) { return link.close() }
 		if await link.answers(within: seconds) { heard = .now }
 	}
 
@@ -255,7 +281,35 @@ public actor Connection {
 	/// Runs an RPC command in an open session.
 	/// - Parameter opens: opens the session first.
 	public func call<Command: WireCommand>(_ command: Command, in pid: Int, opens: Bool = false) async throws -> Command.Response {
-		let data = try await request(of: pid, opens: opens) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) }
+		try Self.answer(of: Command.self, in: try await request(of: pid, opens: opens) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) })
+	}
+
+	/// Runs an RPC command whose answer is state of the session, such as a follow: `apply` gets it in its place among
+	/// the session's frames, where the events are handled, so that it undoes nothing that came after it.
+	public func call<Command: WireCommand>(
+		_ command: Command, in pid: Int, opens: Bool = false, applying apply: @escaping @MainActor @Sendable (Command.Response) -> Void
+	) async throws {
+		try await inOrder(apply, decoding: { try Self.answer(of: Command.self, in: $0) }) { finish in
+			send(of: pid, opens: opens, { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) }, finish: finish)
+		}
+	}
+
+	public func ask<Response: Decodable & Sendable>(_ request: HubRequest, for _: Response.Type = NoData.self) async throws -> Response {
+		try Self.answer(of: Response.self, in: try await self.request { Numbered(id: $0, command: request) })
+	}
+
+	/// Asks the computer for state that frames change later, such as the terminals: `apply` gets the answer in its place
+	/// among the frames.
+	public func ask<Response: Decodable & Sendable>(
+		_ request: HubRequest, for _: Response.Type, applying apply: @escaping @MainActor @Sendable (Response) -> Void
+	) async throws {
+		try await inOrder(apply, decoding: { try Self.answer(of: Response.self, in: $0) }) { finish in
+			send(of: nil, opens: false, { Numbered(id: $0, command: request) }, finish: finish)
+		}
+	}
+
+	/// What a session answered a command.
+	private static func answer<Command: WireCommand>(of _: Command.Type, in data: Data) throws -> Command.Response {
 		let answer = try JSONDecoder().decode(SessionAnswer<Command.Response>.self, from: data).f
 		guard answer.success == true else { throw LinkError.refused(answer.error ?? "\(Command.name) failed") }
 		if let result = answer.data { return result }
@@ -266,12 +320,29 @@ public actor Connection {
 		throw LinkError.protocolMismatch
 	}
 
-	public func ask<Response: Decodable & Sendable>(_ request: HubRequest, for _: Response.Type = NoData.self) async throws -> Response {
-		let data = try await self.request { Numbered(id: $0, command: request) }
+	/// What the computer itself answered a request.
+	private static func answer<Response: Decodable>(of _: Response.Type, in data: Data) throws -> Response {
 		let answer = try JSONDecoder().decode(Answer<Response>.self, from: data)
 		if let error = answer.error { throw LinkError.refused(error) }
 		guard let result = answer.data else { throw LinkError.protocolMismatch }
 		return result
+	}
+
+	/// Sends a request whose answer goes into the events in its place, as they are received, and returns once it was
+	/// applied there. A refusal or a lost connection has nothing to apply, and ends the wait at once.
+	private func inOrder<Response: Sendable>(
+		_ apply: @escaping @MainActor @Sendable (Response) -> Void, decoding decode: @escaping @Sendable (Data) throws -> Response,
+		_ send: (@escaping @Sendable (Result<Data, any Error>) -> Void) -> Void
+	) async throws {
+		let emit = emit
+		try await withCheckedThrowingContinuation { (waiting: CheckedContinuation<Void, any Error>) in
+			send { result in
+				switch result.flatMap({ data in Result { try decode(data) } }) {
+				case .success(let response): emit.yield(.answered(Answered({ apply(response) }, for: waiting)))
+				case .failure(let error): waiting.resume(throwing: error)
+				}
+			}
+		}
 	}
 
 	/// Sends a frame that has no answer, such as the reply to a question.
@@ -300,19 +371,25 @@ public actor Connection {
 	}
 
 	private func request(of pid: Int? = nil, opens: Bool = false, _ message: (String) -> some Encodable & Sendable) async throws -> Data {
-		guard let link else { throw LinkError.disconnected }
+		guard link != nil else { throw LinkError.disconnected }
+		return try await withCheckedThrowingContinuation { continuation in send(of: pid, opens: opens, message) { continuation.resume(with: $0) } }
+	}
+
+	/// Sends a request; `finish` gets its answer, or why there is none.
+	private func send(
+		of pid: Int?, opens: Bool, _ message: (String) -> some Encodable & Sendable, finish: @escaping @Sendable (Result<Data, any Error>) -> Void
+	) {
+		guard let link else { return finish(.failure(LinkError.disconnected)) }
 		calls += 1
 		let id = "c\(calls)"
 		let frame = message(id)
-		return try await withCheckedThrowingContinuation { continuation in
-			waiting[id] = Waiting(pid: pid) { continuation.resume(with: $0) }
-			Task {
-				do {
-					// Nobody waits for it any more once the session was closed.
-					if opens, waiting[id] != nil { try await link.send(JSONEncoder().encode(HubRequest(op: "open", pid: pid))) }
-					if waiting[id] != nil { try await link.send(JSONEncoder().encode(frame)) }
-				} catch { answer(id, .failure(LinkError.disconnected)) }
-			}
+		waiting[id] = Waiting(pid: pid, finish: finish)
+		Task {
+			do {
+				// Nobody waits for it any more once the session was closed.
+				if opens, waiting[id] != nil { try await link.send(JSONEncoder().encode(HubRequest(op: "open", pid: pid))) }
+				if waiting[id] != nil { try await link.send(JSONEncoder().encode(frame)) }
+			} catch { answer(id, .failure(LinkError.disconnected)) }
 		}
 	}
 

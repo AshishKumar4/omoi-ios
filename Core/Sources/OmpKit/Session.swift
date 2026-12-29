@@ -100,6 +100,10 @@ public final class Session {
 	var isOnScreen = false
 	/// Called once nothing waits to be sent any more.
 	var hasSent: () async -> Void = {}
+	/// A follow of it is on its way.
+	@ObservationIgnored var isFollowed = false
+	/// The next try of a message that could not be written down.
+	@ObservationIgnored private var again: Task<Void, Never>?
 	/// The phone keeps a copy, which an empty conversation has to replace.
 	private var isKept = false
 	/// The copy could not be read, so it must not be replaced by what is known without it.
@@ -126,7 +130,10 @@ public final class Session {
 
 	/// Opens the session, or continues after a lost connection with what is new since then.
 	func follow() async throws {
-		apply(try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf), in: pid, opens: true))
+		// The snapshot is applied in its place among the frames: a frame sent after it is never undone by it.
+		try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf), in: pid, opens: true) { [weak self] snapshot in
+			self?.apply(snapshot)
+		}
 	}
 
 	func lostConnection() {
@@ -323,18 +330,35 @@ public final class Session {
 
 	private func deliver() async {
 		guard inFlight == nil else { return }
+		again?.cancel()
+		again = nil
 		defer {
 			inFlight = nil
 			if !isSending { Task { await hasSent() } }
 		}
 		while isCurrent, let index = outbox.firstIndex(where: { $0.problem == nil && !$0.sent }) {
 			outbox[index].sent = true
+			outbox[index].unwritten = nil
 			let message = outbox[index]
 			let conversation = sessionId
 			inFlight = (message.id, false)
-			// Written down first: should the app end now, it does not go out again unasked.
+			// Written down first: should the app end now, it does not go out again unasked. What could not be written
+			// is not sent: a copy that still has it unsent would send it again after a restart.
 			save()
-			await copy.flush()
+			do {
+				if let conversation { try await copy.flush(conversation) }
+			} catch {
+				if let index = outbox.firstIndex(where: { $0.id == message.id }) {
+					outbox[index].sent = false
+					outbox[index].unwritten = error.localizedDescription
+				}
+				// Nothing tells when writing works again: it is tried again in a while.
+				again = Task { [weak self] in
+					try? await Task.sleep(for: .seconds(5))
+					if !Task.isCancelled { await self?.deliver() }
+				}
+				return
+			}
 			guard isCurrent, sessionId == conversation, outbox.contains(where: { $0.id == message.id }) else { continue }
 			inFlight = (message.id, true)
 			do {
