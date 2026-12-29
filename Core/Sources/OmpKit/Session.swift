@@ -95,7 +95,8 @@ public final class Session {
 	private var leaf: String?
 	private var fields: [String: JSONValue] = [:]
 	private var loadingOlder = false
-	private var delivering = false
+	/// The message that is being sent now; until it `isOut` it is only being written down.
+	private var inFlight: (id: Pending.ID, isOut: Bool)?
 	var isOnScreen = false
 	/// Called once nothing waits to be sent any more.
 	var hasSent: () async -> Void = {}
@@ -304,7 +305,7 @@ public final class Session {
 		}
 		there.removeAll { $0.text.isEmpty }
 		outbox.removeAll { message in
-			guard message.sent, let index = there.firstIndex(where: { message.text.utf16.starts(with: $0.text.utf16) && message.text.utf16.count == $0.text.utf16.count + $0.left }) else { return false }
+			guard message.sent, message.id != inFlight?.id || inFlight?.isOut == true, let index = there.firstIndex(where: { message.text.utf16.starts(with: $0.text.utf16) && message.text.utf16.count == $0.text.utf16.count + $0.left }) else { return false }
 			there.remove(at: index)
 			return true
 		}
@@ -314,26 +315,28 @@ public final class Session {
 	/// the PC did not tell all that came since, or when it leaves no trace to find, as a command or only photos. Then the
 	/// owner decides.
 	private func settle(isAll: Bool) {
-		for index in outbox.indices where outbox[index].sent {
+		// The PC also tells all of it when no connection was lost, and the answer to this one still comes then.
+		for index in outbox.indices where outbox[index].sent && outbox[index].id != inFlight?.id {
 			if !isAll || outbox[index].text.isEmpty || outbox[index].text.hasPrefix("/") { outbox[index].doubt() } else { outbox[index].sent = false }
 		}
 	}
 
 	private func deliver() async {
-		guard !delivering else { return }
-		delivering = true
+		guard inFlight == nil else { return }
 		defer {
-			delivering = false
+			inFlight = nil
 			if !isSending { Task { await hasSent() } }
 		}
 		while isCurrent, let index = outbox.firstIndex(where: { $0.problem == nil && !$0.sent }) {
 			outbox[index].sent = true
 			let message = outbox[index]
 			let conversation = sessionId
+			inFlight = (message.id, false)
 			// Written down first: should the app end now, it does not go out again unasked.
 			save()
 			await copy.flush()
-			guard isCurrent, sessionId == conversation, outbox.contains(where: { $0.id == message.id && $0.sent }) else { continue }
+			guard isCurrent, sessionId == conversation, outbox.contains(where: { $0.id == message.id }) else { continue }
+			inFlight = (message.id, true)
 			do {
 				_ = try await run(
 						Wire.Command.Prompt(

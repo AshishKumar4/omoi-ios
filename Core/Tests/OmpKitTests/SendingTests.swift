@@ -24,14 +24,30 @@ private struct Key: DeviceKey {
 	let copy = LocalCopy(of: pc)
 	defer { copy.remove() }
 	let session = Session(pid: 1, sessionId: "a", connection: Connection(to: pc, key: Key()), copy: copy)
+	func isSent() async throws {
+		let end = Date.now.addingTimeInterval(5)
+		while session.outbox.last?.sent != true {
+			try #require(Date.now < end, "it goes out")
+			await Task.yield()
+		}
+	}
 	func breaks(sending text: String, images: [Data] = []) async throws {
 		session.send(text, images: images)
-		while session.outbox.last?.sent != true { try await Task.sleep(for: .milliseconds(5)) }
+		try await isSent()
 		await copy.flush()
 		try await Task.sleep(for: .milliseconds(50))
 		session.lostConnection()
 	}
 	try answer(session, in: "a")
+
+	// The PC tells all of it again while a message is on its way, and no connection was lost.
+	for number in 0..<200 { copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: []), of: "busy-\(number)") }
+	session.send("on its way")
+	try await isSent()
+	try answer(session, in: "a", isAll: false)
+	try #require(session.outbox[0].sent && session.outbox[0].problem == nil)
+	await copy.flush()
+	session.discard(session.outbox[0].id)
 
 	// It arrived; or it did not, and goes out again by itself.
 	try await breaks(sending: "one")
