@@ -74,21 +74,7 @@ public actor Tailnet {
 	}
 
 	private func join() async throws -> URLSessionConfiguration {
-		// iOS takes the local proxy away while the app sleeps, and it does not come back: start again then.
-		if let node {
-			let answers = try await isAnswering(node.loopback())
-			log("the proxy answers: \(answers)")
-			if answers { return try await session(through: node) }
-			try? await close()
-		}
-		var folder = Self.folder
-		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-		var values = URLResourceValues()
-		values.isExcludedFromBackup = true
-		try folder.setResourceValues(values)
-		let node = try TailscaleNode(
-			config: Configuration(hostName: name, path: folder.path(percentEncoded: false), authKey: nil, controlURL: kDefaultControlURL),
-			logger: Self.logger)
+		let node = try node ?? start()
 		self.node = node
 
 		var asked: String?
@@ -108,47 +94,21 @@ public actor Tailnet {
 			try await Task.sleep(for: .milliseconds(asked == nil ? 50 : 500))
 		}
 		if asked != nil { await askToJoin(nil) }
-		return try await session(through: node)
-	}
-
-	private func session(through node: TailscaleNode) async throws -> URLSessionConfiguration {
 		let configuration = URLSessionConfiguration.ephemeral
-		let proxy = try await configuration.proxyVia(node)
-		log("proxy at \(proxy.address)")
+		// Asked for each time: iOS takes the proxy away while the app sleeps, and the node then opens another.
+		configuration.proxyConfigurations = [try await node.proxy()]
 		return configuration
 	}
 
-	private func isAnswering(_ proxy: TailscaleNode.LoopbackConfig) async -> Bool {
-		guard let ip = proxy.ip, let port = proxy.port.flatMap({ NWEndpoint.Port(rawValue: UInt16($0)) }) else { return false }
-		let connection = NWConnection(host: NWEndpoint.Host(ip), port: port, using: .tcp)
-		defer { connection.cancel() }
-		return await withCheckedContinuation { answer in
-			let once = Once { answer.resume(returning: $0) }
-			connection.stateUpdateHandler = { state in
-				switch state {
-				case .ready: once(true)
-				case .failed, .waiting, .cancelled: once(false)
-				default: break
-				}
-			}
-			connection.start(queue: .global())
-		}
-	}
-}
-
-/// Passes on the first call only.
-private final class Once: @unchecked Sendable {
-	private let lock = NSLock()
-	private var action: (@Sendable (Bool) -> Void)?
-
-	init(_ action: @escaping @Sendable (Bool) -> Void) { self.action = action }
-
-	func callAsFunction(_ value: Bool) {
-		lock.lock()
-		let action = action
-		self.action = nil
-		lock.unlock()
-		action?(value)
+	private func start() throws -> TailscaleNode {
+		var folder = Self.folder
+		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		var values = URLResourceValues()
+		values.isExcludedFromBackup = true
+		try folder.setResourceValues(values)
+		return try TailscaleNode(
+			config: Configuration(hostName: name, path: folder.path(percentEncoded: false), authKey: nil, controlURL: kDefaultControlURL),
+			logger: Self.logger)
 	}
 }
 
