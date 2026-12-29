@@ -1,0 +1,48 @@
+import Foundation
+import Testing
+
+@testable import OmpKit
+
+/// Steps of a screen in the shapes of the contract: cells of one code point or of several, wide cells, styles before
+/// their use, lines that scroll into history, history that tmux numbers anew, and the end.
+@Test @MainActor func stepsDrawTheScreenAndItsHistory() throws {
+	let remote = Remote(name: "test", copy: "screen-test-\(UUID().uuidString)", connection: Connection(watching: []) { throw LinkError.disconnected })
+	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
+	let screen = Screen(pane, in: remote, sizes: true)
+	var changes: [Screen.Change] = []
+	screen.onChange = { changes.append($0) }
+	screen.open(columns: 10, rows: 3)
+	let view = try #require(screen.view)
+	func step(_ json: String) throws {
+		let step = try JSONDecoder().decode(ScreenStep.self, from: Data(json.replacing("VIEW", with: view).utf8))
+		#expect(remote.screens[view] === screen)
+		screen.apply(step)
+	}
+
+	try step(##"{"v":"VIEW","n":1,"size":[10,3],"styles":{"1":{"f":1,"a":"bu","l":3},"2":{"w":2,"b":"#102030"}},"rows":[[0,["ab",1,"cd"]],[1,[["e\u0301","x"],0,"界",2]],[2,["wrapped on"],true]],"cursor":[2,10,6,true],"modes":{"mouse":"drag"},"lines":[0,0]}"##)
+	#expect(screen.columns == 10 && screen.rows == 3 && changes.last?.all == true)
+	#expect(screen.lines[0].text == "abcd" && screen.lines[0].runs.map(\.style) == [1, 0])
+	#expect(screen.lines[1].runs[0].cells == 2 && screen.lines[1].runs[0].clusters == [2, 1] && screen.lines[1].runs[1].cells == 1)
+	#expect(screen.styles[1]?.traits == [.bold, .underline] && screen.styles[1]?.underlineShape == 3 && screen.styles[1]?.foreground == .index(1))
+	#expect(screen.styles[2]?.width == 2 && screen.styles[2]?.background == .rgb(0x102030))
+	#expect(screen.lines[2].wrapped && screen.cursor == ScreenStep.Cursor(y: 2, x: 10, shape: 6, visible: true) && screen.modes.mouse == .drag)
+
+	// One line up: on the normal screen the first one is history now, by its number.
+	let first = screen.lines[0]
+	try step(#"{"v":"VIEW","n":2,"scroll":1,"rows":[[2,["new"]]],"lines":[0,1]}"#)
+	#expect(screen.history[0] == first && screen.lines[0].text == "e\u{301}x界" && screen.lines[2].text == "new" && screen.top == 1)
+	#expect(changes.last?.scrolled == 1 && changes.last?.rows == [2])
+
+	// tmux wrapped its history anew: what was kept below the oldest line is gone.
+	try step(#"{"v":"VIEW","n":3,"lines":[5,6],"sizes":false}"#)
+	#expect(screen.history.isEmpty && screen.first == 5 && screen.top == 6 && !screen.sizes)
+
+	// On the alternate screen lines that scroll away do not become history.
+	try step(#"{"v":"VIEW","n":4,"modes":{"alternate":true},"scroll":2}"#)
+	#expect(screen.history.isEmpty && screen.modes.mouse == nil && screen.lines[0].text == "new")
+
+	try step(#"{"v":"VIEW","n":5,"end":"closed"}"#)
+	#expect(screen.ended == "closed" && screen.view == nil && remote.screens[view] == nil)
+	screen.send([.text("too late")])
+}
+

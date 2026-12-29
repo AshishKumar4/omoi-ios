@@ -33,7 +33,13 @@ struct LocalCopy: Sendable {
 
 	/// - Parameter id: names the computer, in a way that stays the same from one start to the next.
 	init(id: String) {
-		folder = URL.applicationSupportDirectory.appending(path: "copy-\(id)", directoryHint: .isDirectory)
+		#if os(macOS)
+			// Without a sandbox the folder is that of every app of the user.
+			let base = URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "Omoi", directoryHint: .isDirectory)
+		#else
+			let base = URL.applicationSupportDirectory
+		#endif
+		folder = base.appending(path: "copy-\(id)", directoryHint: .isDirectory)
 	}
 
 	init(of pc: PairedPC) { self.init(id: pc.device) }
