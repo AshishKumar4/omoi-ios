@@ -21,6 +21,8 @@ struct HomeStage: View {
 	@State private var ending: HubSession?
 	@State private var problem: String?
 	@State private var starting = false
+	/// A folder being typed for a new terminal.
+	@State private var typedFolder: String?
 	/// What closes a terminal from the list asks first, and names what runs.
 	@State private var closing: TerminalControl
 	/// The folder the last terminal started here was in.
@@ -112,6 +114,13 @@ struct HomeStage: View {
 			}
 			.sheet(item: $question) { QuestionSheet(remote: remote, pid: $0.id) }
 			.asks(for: closing)
+			.alert("A terminal in", isPresented: Binding(get: { typedFolder != nil }, set: { if !$0 { typedFolder = nil } })) {
+				TextField("/home/you/project", text: Binding(get: { typedFolder ?? "" }, set: { typedFolder = $0 })).plainInput()
+				Button("Start") { start(in: typedFolder.map(expanded)) }
+				Button("Cancel", role: .cancel) {}
+			} message: {
+				Text("A folder on your PC.")
+			}
 			.confirmationDialog("End \(ending?.label.name ?? "this session")?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible, presenting: ending) { session in
 				Button("End session", role: .destructive) { act { _ = try await remote.ask(.end(session.pid, showing: session.sessionId)) } }
 			} message: { _ in Text("It saves first. You can go on with it later from Start something new.") }
@@ -149,6 +158,7 @@ struct HomeStage: View {
 				ForEach(recentFolders, id: \.self) { path in
 					Button(remote.short(path), systemImage: "folder") { start(in: path) }
 				}
+				Button("Another Folder…", systemImage: "folder.badge.plus") { typedFolder = remote.home ?? "" }
 			}
 			.accessibilityLabel("New terminal in \(remote.short(folder.isEmpty ? remote.home ?? "" : folder))")
 		}
@@ -164,6 +174,12 @@ struct HomeStage: View {
 		var seen: Set<String> = []
 		let all = [remote.home].compactMap(\.self) + remote.terminals.map(\.cwd) + remote.sessions.map(\.project)
 		return all.filter { seen.insert($0).inserted }.prefix(8).map(\.self)
+	}
+
+	/// `~/work` as the PC knows it.
+	private func expanded(_ path: String) -> String {
+		guard let home = remote.home, path == "~" || path.hasPrefix("~/") else { return path }
+		return home + path.dropFirst()
 	}
 
 	private func start(in folder: String?) {
