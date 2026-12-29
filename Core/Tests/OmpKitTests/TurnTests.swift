@@ -103,11 +103,12 @@ private func turns(_ lines: String) throws -> [Turn] { Turn.turns(of: try JSONDe
 		#"""
 		{"type":"message","id":"1","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_0","name":"bash","arguments":{"command":"one"}}]}},
 		{"type":"message","id":"2","message":{"role":"toolResult","toolCallId":"call_0","content":[{"type":"text","text":"first"}]}},
+		{"type":"message","id":"2b","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_0","name":"bash","arguments":{"command":"stopped"}}]}},
 		{"type":"message","id":"3","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_0","name":"bash","arguments":{"command":"two"}}]}},
 		{"type":"message","id":"4","message":{"role":"toolResult","toolCallId":"call_0","content":[{"type":"text","text":"second"}]}},
 		{"type":"message","id":"5","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_0","name":"bash","arguments":{"command":"three"}}]}}
 		"""#)
 	let steps = turns.flatMap(\.steps)
-	#expect(steps.map(\.output) == ["first", "second", ""] && steps.map(\.isRunning) == [false, false, true])
-	#expect(Set(steps.map(\.id)).count == 3)
+	#expect(steps.map(\.output) == ["first", "", "second", ""] && steps.map(\.isRunning) == [false, true, false, true])
+	#expect(Set(steps.map(\.id)).count == 4)
 }

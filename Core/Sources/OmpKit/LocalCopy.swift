@@ -54,6 +54,14 @@ struct LocalCopy: Sendable {
 		}
 	}
 
+	/// Reports on crashes belong to this PC like all else here, and go with it.
+	func keep(report: String) { Self.writes.async { write(report, as: "report-\(UUID().uuidString)") } }
+	func reports() -> [(name: String, text: String)] {
+		let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+		return files.map { $0.deletingPathExtension().lastPathComponent }.filter { $0.hasPrefix("report-") }.compactMap { name in read(name).map { (name, $0) } }
+	}
+	func removeReport(_ name: String) { Self.writes.async { try? FileManager.default.removeItem(at: file(name)) } }
+
 	func remove() { Self.writes.sync { try? FileManager.default.removeItem(at: folder) } }
 
 	private func file(_ name: String) -> URL {
@@ -80,7 +88,11 @@ struct LocalCopy: Sendable {
 		let old = files.filter { $0.lastPathComponent.hasPrefix("c-") }
 			.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
 			.sorted { $0.1 > $1.1 }.dropFirst(Self.conversations)
-		for (file, _) in old { try? FileManager.default.removeItem(at: file) }
+		for (file, _) in old {
+			// What was written and not sent yet is nowhere else.
+			let kept = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Conversation.self, from: $0) }
+			if kept?.outbox.isEmpty != false { try? FileManager.default.removeItem(at: file) }
+		}
 	}
 }
 

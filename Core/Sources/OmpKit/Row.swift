@@ -84,9 +84,13 @@ public enum Row: Identifiable, Sendable {
 	}
 
 	private static func add(_ item: Turn.Work, to rows: inout [Row]) {
-		if case .work(let first, let items)? = rows.last, !item.standsAlone, !items[0].standsAlone { rows[rows.count - 1] = .work(id: first, items + [item]) } else {
-			rows.append(.work(id: "\(item.id).work", [item]))
+		guard case .work(let first, var items)? = rows.last, !item.standsAlone, !items[0].standsAlone else {
+			return rows.append(.work(id: "\(item.id).work", [item]))
 		}
+		// Taken out first, the list is not copied for each item.
+		rows.removeLast()
+		items.append(item)
+		rows.append(.work(id: first, items))
 	}
 }
 

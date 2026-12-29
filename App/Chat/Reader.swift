@@ -105,7 +105,12 @@ private struct Reading: ViewModifier {
 		{ $0.isPlain == passage.isPlain && ($0.row == nil || $0.row == passage.row) && passage.text.hasPrefix($0.text) }
 	}
 
-	static func notes(on passage: Passage, in conversation: String) -> [Note] { all[conversation]?.first(where: isOf(passage))?.notes ?? [] }
+	/// A reply that was still being written is a row now: from here on the notes are on that one.
+	static func notes(on passage: Passage, in conversation: String) -> [Note] {
+		let notes = all[conversation]?.first(where: isOf(passage))?.notes ?? []
+		keep(notes, on: passage, in: conversation)
+		return notes
+	}
 
 	static func keep(_ notes: [Note], on passage: Passage, in conversation: String) {
 		all[conversation, default: []].removeAll(where: isOf(passage))
@@ -248,10 +253,12 @@ private struct ReaderSheet: View {
 	private func deliver(_ send: @escaping @MainActor (String) async throws -> Void) {
 		if !isBlank { add() }
 		(isSending, problem) = (true, nil)
+		let sent = notes
 		Task {
 			do {
 				try await send(feedback)
-				keep([])
+				// The page can be closed and opened again meanwhile, and has new ones then.
+				keep(Draft.notes(on: passage, in: conversation).filter { !sent.contains($0) })
 				dismiss()
 			} catch { problem = error.localizedDescription }
 			isSending = false
@@ -264,6 +271,7 @@ private struct ReaderSheet: View {
 	}
 
 	private func edit(_ note: Note) {
+		if note.id == editing { return isWriting = true }
 		// What was being written is not lost to another note.
 		if !isBlank { add() }
 		editing = note.id

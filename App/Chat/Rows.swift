@@ -198,7 +198,10 @@ private struct ItemRow: View {
 	@State private var isOpen = false
 	@Environment(\.reveal) private var reveal
 
-	var body: some View {
+	// One row can hold many texts that are the same.
+	var body: some View { content.environment(\.row, item.id) }
+
+	@ViewBuilder private var content: some View {
 		switch item {
 		case .step(let step) where step.kind == .ask: AskedRow(step: step)
 		case .step(let step): line(icon: step.kind.icon, color: step.kind.color, title: step.title, step: step) { StepDetail(step: step, context: context) }
@@ -358,7 +361,7 @@ private struct StepDetail: View {
 			case .message: MarkdownView(text: step.body ?? "", size: 15).equatable()
 			case .web where step.facts.sources != nil: sources(step.facts.sources ?? [])
 			default:
-				if let body = step.body ?? (step.subject.isEmpty ? nil : step.subject) { Text(body.painted(as: step.language)).font(.code).lineSpacing(2.5).foregroundStyle(Color.ink).lineLimit(24).opensToRead(body, isPlain: true, from: "the \(step.kind == .run ? "command" : "code")") }
+				if let body = step.body ?? (step.subject.isEmpty ? nil : step.subject) { Text(body.start(of: 4000, lines: 24).painted(as: step.language)).font(.code).lineSpacing(2.5).foregroundStyle(Color.ink).lineLimit(24).opensToRead(body, isPlain: true, from: "the \(step.kind == .run ? "command" : "code")") }
 				let output = [step.output, step.outputTail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n…\n")
 				if !output.isEmpty { Output(text: output) }
 			}

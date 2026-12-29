@@ -96,8 +96,11 @@ public final class Session {
 	private var fields: [String: JSONValue] = [:]
 	private var loadingOlder = false
 	private var delivering = false
-	/// Called once nothing waits to be sent any more, when the owner has left the session before that.
-	var left: (() -> Void)?
+	var isOnScreen = false
+	/// Called once nothing waits to be sent any more.
+	var hasSent: () async -> Void = {}
+	/// The phone keeps a copy, which an empty conversation has to replace.
+	private var isKept = false
 	/// Something waits to be sent that the PC has not refused.
 	var isSending: Bool { outbox.contains { $0.problem == nil } }
 
@@ -112,14 +115,14 @@ public final class Session {
 		hasMore = kept?.hasMore ?? false
 		leaf = kept?.leaf
 		outbox = kept?.outbox ?? []
+		isKept = kept != nil
 	}
 
 	// MARK: Following
 
 	/// Opens the session, or continues after a lost connection with what is new since then.
 	func follow() async throws {
-		try await connection.open(pid)
-		apply(try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf), in: pid))
+		apply(try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf), in: pid, opens: true))
 	}
 
 	func lostConnection() {
@@ -135,7 +138,8 @@ public final class Session {
 	}
 
 	func save() {
-		guard let sessionId, !entries.isEmpty || !outbox.isEmpty else { return }
+		guard let sessionId, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
+		isKept = true
 		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox), of: sessionId)
 	}
 
@@ -217,8 +221,11 @@ public final class Session {
 
 	/// One entry with everything a page leaves out.
 	public func whole(_ entry: String) async throws -> Entry {
-		try Entry(json: try await connection.call(Wire.Command.GetEntry(entryId: entry), in: pid).entry)
+		try await Self.decoded(try await connection.call(Wire.Command.GetEntry(entryId: entry), in: pid).entry)
 	}
+
+	/// A whole entry can have megabytes.
+	@concurrent private nonisolated static func decoded(_ json: [String: JSONValue]) async throws -> Entry { try Entry(json: json) }
 
 	/// What an agent wrote after `byte` of its transcript, and where to go on.
 	public func transcript(of agent: String, from byte: Int) async throws -> (entries: [Entry], next: Int, reset: Bool) {
@@ -271,10 +278,7 @@ public final class Session {
 		delivering = true
 		defer {
 			delivering = false
-			if !isSending, let left {
-				self.left = nil
-				left()
-			}
+			if !isSending { Task { await hasSent() } }
 		}
 		while isCurrent, let index = outbox.firstIndex(where: { $0.problem == nil && !$0.sent }) {
 			outbox[index].sent = true

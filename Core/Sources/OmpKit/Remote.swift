@@ -37,6 +37,7 @@ public final class Remote {
 	@ObservationIgnored private var delay: Task<Void, Never>?
 	@ObservationIgnored private var warming: Task<Void, Never>?
 	/// The session whose copy is brought up to date right now.
+	@ObservationIgnored private var reporting: Task<Void, Never>?
 	@ObservationIgnored private var warmed: Session?
 
 	public init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
@@ -58,10 +59,8 @@ public final class Remote {
 		if state != .online { startedAt = .now }
 		await connection.start()
 	}
-	public func stop() async {
-		await save()
-		await connection.stop()
-	}
+	/// Lets go of the connection. What is on the phone was saved before.
+	public func stop() async { await connection.stop() }
 	/// Keeps everything on the phone, as before it sleeps.
 	public func save() async {
 		for session in open.values { session.save() }
@@ -74,15 +73,17 @@ public final class Remote {
 	public func session(_ first: Int) -> Session {
 		let pid = current(first)
 		if let session = open[pid] {
-			session.left = nil
+			session.isOnScreen = true
 			return session
 		}
 		if let session = warmed, session.pid == pid {
 			// It is being followed already.
+			session.isOnScreen = true
 			open[pid] = session
 			return session
 		}
-		let session = Session(pid: pid, sessionId: list[pid]?.sessionId, connection: connection, copy: copy)
+		let session = made(pid, list[pid]?.sessionId)
+		session.isOnScreen = true
 		open[pid] = session
 		if state == .online { follow(session) }
 		return session
@@ -119,12 +120,13 @@ public final class Remote {
 			for session in next {
 				guard let self, !Task.isCancelled, state == .online else { return }
 				guard open[session.pid] == nil else { continue }
-				let kept = Session(pid: session.pid, sessionId: session.sessionId, connection: connection, copy: copy)
+				let kept = made(session.pid, session.sessionId)
 				warmed = kept
 				try? await kept.follow()
 				warmed = nil
-				// Unless it was opened for real meanwhile.
-				if open[session.pid] == nil { await connection.close(session.pid) }
+				// Unless it was opened for real meanwhile, or has something to send first.
+				guard open[session.pid] == nil else { continue }
+				if kept.isSending, kept.isCurrent { open[session.pid] = kept } else { await connection.close(session.pid) }
 			}
 		}
 	}
@@ -136,17 +138,42 @@ public final class Remote {
 		if open[pid] == nil { await connection.close(pid) }
 	}
 
-	/// Stops following a session that is not on screen, once what waits to be sent has gone out.
+	/// The session is not on screen any more. It is followed until what waits to be sent has gone out.
 	public func close(_ first: Int) async {
-		let pid = current(first)
-		guard let session = open[pid] else { return }
-		guard !session.isSending else {
-			session.left = { [weak self] in Task { await self?.close(first) } }
-			return
-		}
+		guard let session = open[current(first)] else { return }
+		session.isOnScreen = false
+		await letGo(session)
+	}
+
+	private func letGo(_ session: Session) async {
+		guard !session.isOnScreen, !session.isSending, open[session.pid] === session else { return }
 		session.save()
-		open[pid] = nil
-		await connection.close(pid)
+		open[session.pid] = nil
+		await connection.close(session.pid)
+	}
+
+	private func made(_ pid: Int, _ sessionId: String?) -> Session {
+		let session = Session(pid: pid, sessionId: sessionId, connection: connection, copy: copy)
+		session.hasSent = { [weak self, weak session] in if let session { await self?.letGo(session) } }
+		return session
+	}
+
+	/// Hands a report of iOS about a crash or a hang to the PC. It stays on the phone until the PC has it.
+	public func report(_ diagnostic: String) {
+		copy.keep(report: diagnostic)
+		deliverReports()
+	}
+
+	private func deliverReports() {
+		guard reporting == nil else { return }
+		reporting = Task {
+			await copy.flush()
+			for (name, text) in copy.reports() {
+				guard (try? await connection.ask(.report(name, text), for: NoData.self)) != nil else { break }
+				copy.removeReport(name)
+			}
+			reporting = nil
+		}
 	}
 
 	public func ask<Response: Decodable & Sendable>(_ request: HubRequest, for type: Response.Type = NoData.self) async throws -> Response {
@@ -235,6 +262,7 @@ public final class Remote {
 					copy.save(returns: returns)
 				}
 				startedAt = nil
+				deliverReports()
 			}
 			for session in open.values { followOn(session) }
 			copy.save(sessions)

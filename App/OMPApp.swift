@@ -7,8 +7,6 @@ struct OMPApp: App {
 	@State private var model = AppModel()
 	@Environment(\.scenePhase) private var phase
 
-	init() { CrashReports.shared.start() }
-
 	@ViewBuilder private var main: some View { if let remote = model.remote { MainTabs(remote: remote) } else { PairScreen() } }
 
 	var body: some Scene {
@@ -21,6 +19,7 @@ struct OMPApp: App {
 				#endif
 			}
 			.environment(model)
+			.task { await CrashReports.collect { model.remote } }
 			.sheet(isPresented: Binding(get: { model.joinPage != nil }, set: { if !$0 { model.joinPage = nil } })) {
 				if let page = model.joinPage { WebPage(url: page).ignoresSafeArea() }
 			}

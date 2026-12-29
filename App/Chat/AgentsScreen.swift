@@ -137,8 +137,9 @@ private struct AgentTranscript: View {
 			// An agent that has finished reads nothing more; its session does.
 			.readsTexts(in: "\(session.sessionId ?? "\(session.pid)")/\(id)") {
 				guard isRunning else { return Recipient(source: "what \(id) wrote", send: session.sendsHere) }
+				let conversation = session.sessionId
 				return Recipient(source: "your reply") { text in
-					guard isRunning else { throw LinkError.refused("\(id) has finished meanwhile. Open the text again, and your comments go to its session.") }
+					guard isRunning, session.sessionId == conversation else { throw LinkError.refused("\(id) has finished meanwhile. Open the text again, and your comments go to its session.") }
 					_ = try await session.run(Wire.Command.SteerSubagent(subagentId: id, message: text))
 				}
 			}

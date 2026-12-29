@@ -61,7 +61,10 @@ public actor Connection {
 		await withTaskGroup(of: Void.self) { group in
 			group.addTask {
 				// A monitor that was stopped tells nothing more, so each start has its own.
-				for await path in NWPathMonitor().dropFirst() where path.status == .satisfied { await self.check() }
+				let paths = NWPathMonitor()
+				await withTaskCancellationHandler {
+					for await path in paths.dropFirst() where path.status == .satisfied { await self.check() }
+				} onCancel: { paths.cancel() }
 			}
 			group.addTask {
 				while !Task.isCancelled {
@@ -167,8 +170,9 @@ public actor Connection {
 	// MARK: Requests
 
 	/// Runs an RPC command in an open session.
-	public func call<Command: WireCommand>(_ command: Command, in pid: Int) async throws -> Command.Response {
-		let data = try await request(of: pid) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) }
+	/// - Parameter opens: opens the session first.
+	public func call<Command: WireCommand>(_ command: Command, in pid: Int, opens: Bool = false) async throws -> Command.Response {
+		let data = try await request(of: pid, opens: opens) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) }
 		let answer = try JSONDecoder().decode(SessionAnswer<Command.Response>.self, from: data).f
 		guard answer.success == true else { throw LinkError.refused(answer.error ?? "\(Command.name) failed") }
 		if let result = answer.data { return result }
@@ -194,14 +198,22 @@ public actor Connection {
 	}
 
 	public func open(_ pid: Int) async throws { try await door("open", pid) }
-	public func close(_ pid: Int) async { try? await door("close", pid) }
+	public func close(_ pid: Int) async {
+		settle(pid)
+		try? await door("close", pid)
+	}
+
+	/// Nobody is there any more to answer what the session was asked.
+	private func settle(_ pid: Int) {
+		for id in waiting.filter({ $0.value.pid == pid }).keys { answer(id, .failure(LinkError.disconnected)) }
+	}
 
 	private func door(_ op: String, _ pid: Int) async throws {
 		guard let socket else { throw LinkError.disconnected }
 		try await socket.send(HubRequest(op: op, pid: pid))
 	}
 
-	private func request(of pid: Int? = nil, _ message: (String) -> some Encodable & Sendable) async throws -> Data {
+	private func request(of pid: Int? = nil, opens: Bool = false, _ message: (String) -> some Encodable & Sendable) async throws -> Data {
 		guard let socket else { throw LinkError.disconnected }
 		calls += 1
 		let id = "c\(calls)"
@@ -209,7 +221,10 @@ public actor Connection {
 		return try await withCheckedThrowingContinuation { continuation in
 			waiting[id] = Waiting(pid: pid) { continuation.resume(with: $0) }
 			Task {
-				do { try await socket.send(frame) } catch { answer(id, .failure(LinkError.disconnected)) }
+				do {
+					if opens { try await socket.send(HubRequest(op: "open", pid: pid)) }
+					try await socket.send(frame)
+				} catch { answer(id, .failure(LinkError.disconnected)) }
 			}
 		}
 	}
@@ -238,8 +253,7 @@ public actor Connection {
 		case "result": if let id = head.id { answer(id, .success(data)) }
 		case "closed":
 			guard let pid = head.pid else { break }
-			// Nobody is there any more to answer what it was asked.
-			for id in waiting.filter({ $0.value.pid == pid }).keys { answer(id, .failure(LinkError.disconnected)) }
+			settle(pid)
 			emit.yield(.closed(pid: pid))
 		case "error": throw LinkError.refused(head.message ?? "The PC refused the connection.")
 		default: break

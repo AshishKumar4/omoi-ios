@@ -64,30 +64,42 @@ final class AppModel {
 		withAnimation { remote = nil }
 	}
 
-	/// Holds the connection while the owner is in another app for a moment.
-	@ObservationIgnored private var leaving: Task<Void, Never>?
-	@ObservationIgnored private var errand = UIBackgroundTaskIdentifier.invalid
+	/// The time iOS gives the app in the background; to be given back once, by whoever is first.
+	private final class Errand {
+		private var id = UIBackgroundTaskIdentifier.invalid
 
-	private func leave(_ remote: Remote) {
-		endErrand()
-		errand = UIApplication.shared.beginBackgroundTask { [weak self] in
-			// iOS wants it back sooner, and ends an app that has not given it back when this returns.
-			self?.leaving?.cancel()
-			self?.endErrand()
+		init(expired: @escaping () -> Void) {
+			id = UIApplication.shared.beginBackgroundTask { [weak self] in
+				expired()
+				// iOS ends an app that has not given it back when this returns.
+				self?.end()
+			}
 		}
-		leaving = Task { [weak self] in
-			await remote.save()
-			try? await Task.sleep(for: .seconds(25))
-			if Task.isCancelled { return }
-			await remote.stop()
-			self?.endErrand()
+
+		func end() {
+			guard id != .invalid else { return }
+			UIApplication.shared.endBackgroundTask(id)
+			id = .invalid
 		}
 	}
 
-	private func endErrand() {
-		guard errand != .invalid else { return }
-		UIApplication.shared.endBackgroundTask(errand)
-		errand = .invalid
+	/// Holds the connection while the owner is in another app for a moment, and lets go of it after that.
+	@ObservationIgnored private var leaving: Task<Void, Never>?
+
+	private func leave(_ remote: Remote) {
+		leaving?.cancel()
+		let end = ContinuousClock.now + .seconds(25)
+		let errand = Errand { [weak self] in self?.leaving?.cancel() }
+		leaving = Task {
+			defer { errand.end() }
+			await remote.save()
+			try? await Task.sleep(until: end)
+			if Task.isCancelled { return }
+			await remote.save()
+			// The owner may have come back while that was written; the connection is theirs again then.
+			if Task.isCancelled { return }
+			await remote.stop()
+		}
 	}
 
 	func phase(_ phase: ScenePhase) async {
@@ -95,8 +107,6 @@ final class AppModel {
 		switch phase {
 		case .active:
 			leaving?.cancel()
-			leaving = nil
-			endErrand()
 			await remote.start()
 			await remote.check()
 		case .background:

@@ -76,11 +76,7 @@ struct HomeStage: View {
 			} message: { _ in Text("It saves first. You can go on with it later from Start something new.") }
 			.alert("That did not work", isPresented: .constant(problem != nil), presenting: problem) { _ in Button("OK") { problem = nil } } message: { Text($0) }
 			.sensoryFeedback(.selection, trigger: path)
-			.task(id: remote.isCurrent) {
-				guard remote.isCurrent else { return }
-				await remote.refreshUsage()
-				await CrashReports.shared.deliver(to: remote)
-			}
+			.task(id: remote.isCurrent) { if remote.isCurrent { await remote.refreshUsage() } }
 		}
 	}
 

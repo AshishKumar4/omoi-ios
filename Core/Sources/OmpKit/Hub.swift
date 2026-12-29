@@ -102,6 +102,7 @@ public struct HubRequest: Encodable, Sendable {
 	public var response: JSONValue?
 	public var cwd: String?
 	public var sessionId: String?
+	public var name: String?
 	public var setting: String?
 	/// `.null` puts a setting back to its default.
 	public var value: JSONValue?
@@ -125,8 +126,8 @@ public struct HubRequest: Encodable, Sendable {
 		.init(op: "start", cwd: cwd, sessionId: sessionId)
 	}
 	public static func stats(over range: StatsRange) -> Self { .init(op: "stats", range: range.rawValue) }
-	/// A report of iOS about a crash of the app.
-	public static func crash(_ report: JSONValue) -> Self { .init(op: "crash", value: report) }
+	/// What iOS tells of a crash, as it is. The same name twice is the same report.
+	public static func report(_ name: String, _ text: String) -> Self { .init(op: "report", name: name, value: .string(text)) }
 	/// Ends it only while it still shows that conversation.
 	public static func end(_ pid: Int, showing sessionId: String?) -> Self { .init(op: "end", pid: pid, sessionId: sessionId) }
 	public static func set(_ setting: String, to value: JSONValue) -> Self { .init(op: "set", setting: setting, value: value) }
