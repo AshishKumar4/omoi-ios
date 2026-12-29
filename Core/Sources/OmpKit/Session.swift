@@ -299,12 +299,12 @@ public final class Session {
 	private func arrived(_ entries: [Entry], queued: [String] = []) {
 		var there = queued.map { (text: $0, left: 0) }
 		for entry in entries where entry.message?.role == "user" {
-			// The PC counts what it left out in UTF-16.
+			// The PC cuts and counts in UTF-16, so also within a character.
 			there.append((entry.text, entry.blocks.reduce(0) { $0 + ($1.type == "text" ? $1.elided ?? 0 : 0) }))
 		}
 		there.removeAll { $0.text.isEmpty }
 		outbox.removeAll { message in
-			guard message.sent, let index = there.firstIndex(where: { message.text.hasPrefix($0.text) && message.text.utf16.count == $0.text.utf16.count + $0.left }) else { return false }
+			guard message.sent, let index = there.firstIndex(where: { message.text.utf16.starts(with: $0.text.utf16) && message.text.utf16.count == $0.text.utf16.count + $0.left }) else { return false }
 			there.remove(at: index)
 			return true
 		}
