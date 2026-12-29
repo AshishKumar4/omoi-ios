@@ -181,8 +181,8 @@ struct TerminalStage: View {
 		keys.say(remote.isCurrent ? "Not sent: the terminal is not open yet." : "Not sent: \(remote.name) is not reached.")
 	}
 
-	private func paste() {
-		guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+	private func paste(_ text: String) {
+		guard !text.isEmpty else { return }
 		type(.paste(text))
 	}
 

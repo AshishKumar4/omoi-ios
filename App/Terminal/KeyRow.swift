@@ -20,17 +20,7 @@ import SwiftUI
 
 	/// What a key is with Ctrl and Alt as they stand; one that stays for one key is let go after it.
 	func apply(to input: ScreenInput) -> ScreenInput {
-		guard control != .off || alt != .off else { return input }
-		let prefix = (control != .off ? "C-" : "") + (alt != .off ? "M-" : "")
-		let applied: ScreenInput
-		switch input {
-		case .key(let name): applied = .key(prefix + name)
-		case .text(let text) where text.count == 1:
-			// tmux names a control letter by its small letter, and Space by its name.
-			let name = text == " " ? "Space" : control != .off ? text.lowercased() : text
-			applied = .key(prefix + name)
-		default: applied = input
-		}
+		let applied = input.modified(control: control != .off, alt: alt != .off)
 		if control == .once { control = .off }
 		if alt == .once { alt = .off }
 		return applied
@@ -45,7 +35,8 @@ struct KeyRow: View {
 	let hasKeyboard: Bool
 	let send: (ScreenInput) -> Void
 	let tmux: (TmuxKeys.Action) -> Void
-	let paste: () -> Void
+	/// What the system's paste button gave: it asks nothing, as reading the pasteboard would.
+	let paste: (String) -> Void
 	let keyboard: () -> Void
 
 	var body: some View {
@@ -61,7 +52,14 @@ struct KeyRow: View {
 					symbol("arrow.down", label: "Down") { send(.key("Down")) }
 					symbol("arrow.right", label: "Right") { send(.key("Right")) }
 					ForEach(["|", "/", "-", "~"], id: \.self) { sign in key(sign, label: sign) { send(.text(sign)) } }
-					symbol("doc.on.clipboard", label: "Paste", action: paste)
+					PasteButton(payloadType: String.self) { strings in
+						let text = strings.joined(separator: "\n")
+						Task { @MainActor in paste(text) }
+					}
+					.labelStyle(.iconOnly)
+					.buttonBorderShape(.roundedRectangle(radius: 9))
+					.tint(Color.raised)
+					.frame(height: 36)
 					if let bindings { prefix(bindings) }
 				}
 				.padding(.horizontal, 8)
@@ -87,11 +85,13 @@ struct KeyRow: View {
 		.accessibilityLabel(label)
 	}
 
+	/// An arrow goes on while it is held, as on a keyboard.
 	private func symbol(_ name: String, label: String, action: @escaping () -> Void) -> some View {
 		Button(action: action) {
 			Image(systemName: name).font(.system(size: 15, weight: .semibold)).frame(width: 40, height: 36)
 		}
 		.buttonStyle(RowKey(isOn: false))
+		.buttonRepeatBehavior(.enabled)
 		.accessibilityLabel(label)
 	}
 
