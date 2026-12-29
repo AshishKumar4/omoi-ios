@@ -169,6 +169,9 @@ public actor Connection {
 			if let attempt, attempt.since.duration(to: .now) > .seconds(3) { attempt.link.close() }
 			return
 		}
+		// While the app runs, a silence ends long before this: it slept, and iOS took the connection away meanwhile.
+		// Asking it first would only cost the time until no answer comes.
+		if watches.contains(.silence), heard.duration(to: .now) > .seconds(60) { return link.close() }
 		if await link.answers(within: seconds) { heard = .now }
 	}
 

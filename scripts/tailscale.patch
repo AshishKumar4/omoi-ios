@@ -1,9 +1,9 @@
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..9b1c977
+index 0000000..21047e8
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,186 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -79,8 +79,11 @@ index 0000000..9b1c977
 +		}
 +		s.proxy.close()
 +		s.proxy = nil
-+		// The sockets to the other nodes went the same way.
-+		s.s.Sys().MagicSock.Get().Rebind()
++		// The sockets to the relays and the other nodes went the same way. Rebind
++		// alone would wait 3 seconds for a relay to answer on the old one.
++		conn := s.s.Sys().MagicSock.Get()
++		conn.DebugBreakDERPConns()
++		conn.Rebind()
 +	}
 +	ln, err := net.Listen("tcp", "127.0.0.1:0")
 +	if err != nil {
@@ -153,21 +156,9 @@ index 0000000..9b1c977
 +	}
 +}
 +
-+// closePatience is how long closing a node may take. The last thing it waits
-+// for on iOS is the route monitor, whose read ends only with the next change
-+// of a route: minutes on a quiet network. All else is closed by then.
-+const closePatience = 3 * time.Second
-+
 +func (s *server) close() error {
 +	s.closeProxy()
-+	closed := make(chan error, 1)
-+	go func() { closed <- s.s.Close() }()
-+	select {
-+	case err := <-closed:
-+		return err
-+	case <-time.After(closePatience):
-+		return nil
-+	}
++	return s.s.Close()
 +}
 +
 +func (s *server) logf(format string, args ...any) {
@@ -201,10 +192,10 @@ index 0000000..9b1c977
 +}
 diff --git a/proxy_test.go b/proxy_test.go
 new file mode 100644
-index 0000000..f1ea929
+index 0000000..471a426
 --- /dev/null
 +++ b/proxy_test.go
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,249 @@
 +package main
 +
 +import (
@@ -214,16 +205,19 @@ index 0000000..f1ea929
 +	"net"
 +	"net/http/httptest"
 +	"sync"
++	"sync/atomic"
 +	"testing"
 +	"time"
 +
 +	socks "golang.org/x/net/proxy"
 +	"tailscale.com/envknob"
++	"tailscale.com/net/netmon"
 +	"tailscale.com/net/netns"
 +	"tailscale.com/tsnet"
 +	"tailscale.com/tstest/integration"
 +	"tailscale.com/tstest/integration/testcontrol"
 +	"tailscale.com/types/logger"
++	"tailscale.com/util/eventbus"
 +)
 +
 +// relay passes TCP on to a DERP server, and can be cut like a phone's network.
@@ -232,10 +226,13 @@ index 0000000..f1ea929
 +	mu   sync.Mutex
 +	cut  bool
 +	open []net.Conn
++	dead []*atomic.Bool
++	// pcs is how many of them are the PC's, which come first.
++	pcs int
 +}
 +
-+func newRelay(t *testing.T, to int) *relay {
-+	ln, err := net.Listen("tcp", "127.0.0.1:0")
++func newRelay(t *testing.T, ip string, to int) *relay {
++	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
 +	if err != nil {
 +		t.Fatal(err)
 +	}
@@ -252,14 +249,43 @@ index 0000000..f1ea929
 +			if err != nil || r.cut {
 +				c.Close()
 +			} else {
++				dead := new(atomic.Bool)
 +				r.open = append(r.open, c, out)
-+				go io.Copy(c, out)
-+				go io.Copy(out, c)
++				r.dead = append(r.dead, dead)
++				go pass(c, out, dead)
++				go pass(out, c, dead)
 +			}
 +			r.mu.Unlock()
 +		}
 +	}()
 +	return r
++}
++
++// pass copies until dead is set; from then on it swallows what comes.
++func pass(to, from net.Conn, dead *atomic.Bool) {
++	buf := make([]byte, 32<<10)
++	for {
++		n, err := from.Read(buf)
++		if n > 0 && !dead.Load() {
++			to.Write(buf[:n])
++		}
++		if err != nil {
++			if !dead.Load() {
++				to.Close()
++			}
++			return
++		}
++	}
++}
++
++// freeze leaves the phone's connections of now open without passing anything
++// on, as iOS does to a process it suspends. New ones work.
++func (r *relay) freeze() {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	for _, dead := range r.dead[r.pcs:] {
++		dead.Store(true)
++	}
 +}
 +
 +func (r *relay) set(cut bool) {
@@ -283,11 +309,27 @@ index 0000000..f1ea929
 +		netns.SetEnabled(true)
 +		envknob.Setenv("TS_DEBUG_NEVER_DIRECT_UDP", "")
 +	})
++	// Over the address of the network, not of localhost: Tailscale takes a
++	// connection from any other address for one of a network that is gone.
++	mon, err := netmon.New(eventbus.New(), logger.Discard)
++	if err != nil {
++		t.Fatal(err)
++	}
++	ip := "127.0.0.1"
++	st := mon.InterfaceState()
++	for _, p := range st.InterfaceIPs[st.DefaultRouteInterface] {
++		if p.Addr().Is4() {
++			ip = p.Addr().String()
++		}
++	}
++	mon.Close()
++	t.Logf("the relay is at %s", ip)
 +	derps := integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1")
 +	for _, region := range derps.Regions {
 +		for _, node := range region.Nodes {
-+			r = newRelay(t, node.DERPPort)
++			r = newRelay(t, ip, node.DERPPort)
 +			node.DERPPort = r.port
++			node.IPv4 = ip
 +		}
 +	}
 +	control := &testcontrol.Server{DERPMap: derps}
@@ -305,6 +347,16 @@ index 0000000..f1ea929
 +		return s
 +	}
 +	pc := start("pc")
++	// Its connection to the relay comes a moment after it is up.
++	for n := -1; n < 1 || r.pcs != n; time.Sleep(500 * time.Millisecond) {
++		n = r.pcs
++		r.mu.Lock()
++		r.pcs = len(r.dead)
++		r.mu.Unlock()
++		if ctx.Err() != nil {
++			t.Fatal("the pc did not connect to the relay")
++		}
++	}
 +	phone = start("phone")
 +	ln, err := pc.s.Listen("tcp", ":7")
 +	if err != nil {
@@ -319,8 +371,8 @@ index 0000000..f1ea929
 +			go func() { defer c.Close(); io.Copy(c, c) }()
 +		}
 +	}()
-+	ip, _ := pc.s.TailscaleIPs()
-+	return phone, r, net.JoinHostPort(ip.String(), "7")
++	pcIP, _ := pc.s.TailscaleIPs()
++	return phone, r, net.JoinHostPort(pcIP.String(), "7")
 +}
 +
 +// through says something to the echo service through the proxy of s, and
@@ -358,6 +410,20 @@ index 0000000..f1ea929
 +	_, took := through(t, phone, echo)
 +	t.Logf("connected after %v", took)
 +	if took > 3*time.Second {
++		t.Errorf("took %v", took)
++	}
++}
++
++// iOS takes all sockets of a suspended process: the connection to the relay is
++// still there, but nothing comes through it any more.
++func TestProxyRelayDeadAfterSleep(t *testing.T) {
++	phone, relay, echo := nodes(t)
++	through(t, phone, echo)
++	relay.freeze()
++	phone.proxy.ln.Close()
++	_, took := through(t, phone, echo)
++	t.Logf("connected after %v", took)
++	if took > 1500*time.Millisecond {
 +		t.Errorf("took %v", took)
 +	}
 +}
