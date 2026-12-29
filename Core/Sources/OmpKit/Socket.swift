@@ -56,9 +56,9 @@ struct Socket: Sendable {
 		task.resume()
 	}
 
-	func send(_ message: some Encodable) async throws {
-		try await task.send(.string(String(decoding: JSONEncoder().encode(message), as: UTF8.self)))
-	}
+	func send(_ message: some Encodable) async throws { try await send(JSONEncoder().encode(message)) }
+
+	func send(_ json: Data) async throws { try await task.send(.string(String(decoding: json, as: UTF8.self))) }
 
 	func receive() async throws -> Data {
 		switch try await task.receive() {
@@ -93,6 +93,23 @@ struct Socket: Sendable {
 		task.cancel(with: .goingAway, reason: nil)
 		session.invalidateAndCancel()
 	}
+}
+
+/// A paired PC: its socket, and the proof that this is the phone it knows.
+struct PairedLink: Link {
+	let pc: PairedPC
+	let key: any DeviceKey
+	let socket: Socket
+
+	func open() async throws {
+		guard let nonce = try await Greeting.first(from: socket).nonce else { throw LinkError.protocolMismatch }
+		try await socket.send(Proof(pc, key: key, nonce: nonce))
+	}
+
+	func send(_ json: Data) async throws { try await socket.send(json) }
+	func receive() async throws -> Data { try await socket.receive() }
+	func answers(within seconds: Double) async -> Bool { await socket.answers(within: seconds) }
+	func close() { socket.close() }
 }
 
 private final class CertificatePin: NSObject, URLSessionDelegate {

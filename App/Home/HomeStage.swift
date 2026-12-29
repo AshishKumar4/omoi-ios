@@ -117,7 +117,7 @@ struct HomeStage: View {
 
 	private var band: some View {
 		Ears(isWide: remote.runningAgents > 0) {
-			ear(remote.pc.name, remote.isLate ? "reconnecting" : "live", remote.isLate ? .attention : .quiet, .leading)
+			ear(remote.name, remote.isLate ? "reconnecting" : "live", remote.isLate ? .attention : .quiet, .leading)
 		} right: {
 			let count = remote.sessions.count
 			ear("\(count)", count == 1 ? "session" : "sessions", .quiet, .trailing)

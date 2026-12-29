@@ -31,9 +31,12 @@ struct LocalCopy: Sendable {
 	/// Returns once everything saved so far is on disk. Someone waits for it, so what is saved before goes as fast.
 	func flush() async { await withCheckedContinuation { done in Self.writes.async(qos: .userInitiated, flags: .enforceQoS) { done.resume() } } }
 
-	init(of pc: PairedPC) {
-		folder = URL.applicationSupportDirectory.appending(path: "copy-\(pc.device)", directoryHint: .isDirectory)
+	/// - Parameter id: names the computer, in a way that stays the same from one start to the next.
+	init(id: String) {
+		folder = URL.applicationSupportDirectory.appending(path: "copy-\(id)", directoryHint: .isDirectory)
 	}
+
+	init(of pc: PairedPC) { self.init(id: pc.device) }
 
 	func sessions() -> [HubSession] { read("sessions") ?? [] }
 	func save(_ sessions: [HubSession]) { Self.writes.async { write(sessions, as: "sessions") } }
