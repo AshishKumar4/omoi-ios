@@ -348,6 +348,9 @@ private struct StepDetail: View {
 	let context: RowContext
 	@State private var whole: Step?
 	@State private var isLoading = false
+	/// Why the rest did not come.
+	@State private var problem: String?
+	@State private var tries = 0
 	@State private var showsAll = false
 	@Environment(\.openURL) private var openURL
 
@@ -365,6 +368,13 @@ private struct StepDetail: View {
 				let output = [step.output, step.outputTail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n…\n")
 				if !output.isEmpty { Output(text: output) }
 			}
+			if let problem, step.elided > 0 || step.bodyLines != nil {
+				HStack(alignment: .firstTextBaseline, spacing: 12) {
+					Text("Shortened. The rest did not come: \(problem)").foregroundStyle(Color.quiet)
+					Button("Try again") { tries += 1 }.bold().foregroundStyle(Color.accent).buttonStyle(.plain)
+				}
+				.font(.meta)
+			}
 			HStack(spacing: 16) {
 				if isLoading { ProgressView().controlSize(.small) }
 				if step.result != nil, step.kind != .agent, step.kind != .todo { Button("Full screen") { showsAll = true } }
@@ -374,17 +384,19 @@ private struct StepDetail: View {
 		}
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.sheet(isPresented: $showsAll) { OutputSheet(step: step) }
-		.task {
+		.task(id: tries) {
 			let shown = self.step
 			guard whole == nil, let load = context.whole, let source = shown.source, let result = shown.result else { return }
-			isLoading = true
+			(isLoading, problem) = (true, nil)
 			defer { isLoading = false }
-			async let called = try? load(source)
-			async let ended = try? load(result)
-			var full = shown
-			if let call = await called?.blocks.first(where: { $0.id == shown.call }) { full = Step(call: call, id: shown.id, in: source, at: shown.startedAt) }
-			if let entry = await ended { full.end(with: entry) } else { return }
-			whole = full
+			do {
+				async let called = load(source)
+				async let ended = load(result)
+				var full = shown
+				if let call = try await called.blocks.first(where: { $0.id == shown.call }) { full = Step(call: call, id: shown.id, in: source, at: shown.startedAt) }
+				full.end(with: try await ended)
+				whole = full
+			} catch { if !Task.isCancelled { problem = error.localizedDescription } }
 		}
 	}
 
