@@ -7,7 +7,7 @@ struct PairScreen: View {
 	var body: some View {
 		ScrollView {
 			VStack(spacing: 18) {
-				PiMark()
+				OmoiMark()
 				Text("Connect your PC").font(.largeTitle.bold())
 				Text("Run \(Text("omp remote pair").font(.body.monospaced()).foregroundStyle(Color.ink)) on it, then scan the code it shows.")
 					.foregroundStyle(Color.quiet)

@@ -1,6 +1,6 @@
-# OMP for iPhone
+# Omoi for iPhone
 
-A native SwiftUI app that shows every OMP session on the PC and controls it.
+A native SwiftUI app that shows every Omoi session on the PC and controls it.
 
 ## What the app does
 

@@ -90,7 +90,7 @@ struct ChatStage: View {
 
 	private var fresh: some View {
 		VStack(spacing: 14) {
-			PiMark()
+			OmoiMark()
 			Text("What should it do?").font(.text(22, .bold))
 			Text(row?.folder ?? "").font(.mono(13)).foregroundStyle(Color.faint)
 		}

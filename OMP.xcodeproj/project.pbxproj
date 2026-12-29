@@ -53,7 +53,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = OMP;
+				INFOPLIST_KEY_CFBundleDisplayName = Omoi;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Scans the code that connects this iPhone to your PC.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Writes what you say into the message. The sound stays on this iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -78,7 +78,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = OMP;
+				INFOPLIST_KEY_CFBundleDisplayName = Omoi;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Scans the code that connects this iPhone to your PC.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Writes what you say into the message. The sound stays on this iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

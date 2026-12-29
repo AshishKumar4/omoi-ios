@@ -281,7 +281,7 @@ private struct Surface: ViewModifier {
 	}
 }
 
-struct PiMark: View {
+struct OmoiMark: View {
 	var body: some View { Image("Mark").resizable().frame(width: 72, height: 72).accessibilityHidden(true) }
 }
 

@@ -11,7 +11,7 @@ final class Dictation {
 
 		var errorDescription: String? {
 			switch self {
-			case .notAllowed: "OMP may not use the microphone. Allow it in Settings > Apps > OMP."
+			case .notAllowed: "Omoi may not use the microphone. Allow it in Settings > Apps > Omoi."
 			case .noMicrophone: "There is no microphone to listen with."
 			case .unknownLanguage: "Dictation does not know the language of this iPhone."
 			}
