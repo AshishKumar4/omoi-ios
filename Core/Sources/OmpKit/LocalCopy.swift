@@ -150,7 +150,8 @@ struct LocalCopy: Sendable {
 			var folder = folder
 			var values = URLResourceValues()
 			values.isExcludedFromBackup = true
-			try folder.setResourceValues(values)
+			// A copy in a backup harms nobody; a message that is not sent for it would.
+			try? folder.setResourceValues(values)
 		#endif
 		try JSONEncoder().encode(value).write(to: file(name), options: Self.protection)
 	}
