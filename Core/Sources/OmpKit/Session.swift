@@ -151,6 +151,8 @@ public final class Session {
 		case .snapshot(let frame): apply(frame.snapshot)
 		case .entry(let frame):
 			guard let entry = try? Entry(json: frame.entry) else { return }
+			// It can come before the answer to the message; after a break nothing would tell of it any more.
+			arrived([entry])
 			append([entry])
 			leaf = entry.id.split(separator: "#").first.map(String.init)
 		case .status(let frame): merge(frame.status)
@@ -170,18 +172,21 @@ public final class Session {
 		let received = snapshot.entries.compactMap { try? Entry(json: $0) }
 		fields = [:]
 		merge((try? [String: JSONValue](json: snapshot.status)) ?? [:])
+		// A fork goes on from the same entries, and is another conversation all the same.
+		if let now = status.sessionId, now != sessionId { change(to: now) }
+		if isCopyClosed { openCopy() }
+		let known = Set(entries.map(\.id))
 		if snapshot.reset {
-			if let now = status.sessionId, now != sessionId { change(to: now) }
 			entries = received
 			hasMore = snapshot.hasMore
 			tools = [:]
 		} else {
 			append(received)
 		}
-		sessionId = status.sessionId ?? sessionId
 		reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
 		leaf = snapshot.leaf ?? received.last?.id ?? leaf
-		settle(received, isAll: !snapshot.reset)
+		arrived(received.filter { !known.contains($0.id) }, queued: (status.steering ?? []) + (status.followUp ?? []))
+		settle(isAll: !snapshot.reset)
 		isCurrent = true
 		save()
 		Task { await deliver() }
@@ -189,12 +194,21 @@ public final class Session {
 
 	/// Another conversation in this terminal. What waits to be sent stays with its own.
 	private func change(to next: String) {
-		if sessionId != nil { save() }
-		let kept = copy.conversation(next)
+		if sessionId != nil {
+			save()
+			outbox = []
+		}
 		sessionId = next
-		outbox = kept?.outbox ?? []
+		openCopy()
+	}
+
+	/// What the phone kept of the conversation waits before what was written since.
+	private func openCopy() {
+		guard let sessionId else { return }
+		let kept = copy.conversation(sessionId)
 		isKept = kept != nil
-		isCopyClosed = kept == nil && copy.isClosed(next)
+		isCopyClosed = kept == nil && copy.isClosed(sessionId)
+		outbox = (kept?.outbox ?? []) + outbox
 	}
 
 	private func append(_ received: [Entry]) {
@@ -270,21 +284,27 @@ public final class Session {
 		Task { await deliver() }
 	}
 
-	/// Drops what reached the PC before the connection was lost, so it does not go out twice. Where the PC did not tell
-	/// all that came since, only the owner can say whether a message has arrived.
-	private func settle(_ received: [Entry], isAll: Bool) {
-		var arrived = received.filter { $0.message?.role == "user" }.map(\.text) + (status.steering ?? []) + (status.followUp ?? [])
-		outbox = outbox.compactMap { message in
-			guard message.sent else { return message }
-			// The PC shortens a very long one.
-			if let index = arrived.firstIndex(where: { $0 == message.text || $0.count > 1000 && message.text.hasPrefix($0.prefix(1000)) }) {
-				arrived.remove(at: index)
-				return nil
-			}
-			var again = message
-			again.sent = false
-			if !isAll { again.problem = "The connection broke off while it was sent. It may have arrived." }
-			return again
+	/// Drops messages that went out and are on the PC: among its entries, or in line there.
+	private func arrived(_ entries: [Entry], queued: [String] = []) {
+		var there = queued.map { (text: $0, isShortened: false) }
+		for entry in entries where entry.message?.role == "user" {
+			there.append((entry.text, entry.blocks.contains { $0.type == "text" && $0.elided ?? 0 > 0 }))
+		}
+		there.removeAll { $0.text.isEmpty }
+		outbox.removeAll { message in
+			guard message.sent, let index = there.firstIndex(where: { $0.text == message.text || $0.isShortened && message.text.hasPrefix($0.text) }) else { return false }
+			there.remove(at: index)
+			return true
+		}
+	}
+
+	/// What went out before a break and is not on the PC goes out again, unless it may have arrived all the same: when
+	/// the PC did not tell all that came since, or when it leaves no trace to find, as a command or only photos. Then the
+	/// owner decides.
+	private func settle(isAll: Bool) {
+		for index in outbox.indices where outbox[index].sent {
+			outbox[index].sent = false
+			if !isAll || outbox[index].text.isEmpty || outbox[index].text.hasPrefix("/") { outbox[index].problem = "The connection broke off while it was sent. It may have arrived." }
 		}
 	}
 
@@ -298,8 +318,11 @@ public final class Session {
 		while isCurrent, let index = outbox.firstIndex(where: { $0.problem == nil && !$0.sent }) {
 			outbox[index].sent = true
 			let message = outbox[index]
-			// Should the app end now, it does not go out again unasked.
+			let conversation = sessionId
+			// Written down first: should the app end now, it does not go out again unasked.
 			save()
+			await copy.flush()
+			guard isCurrent, sessionId == conversation, outbox.contains(where: { $0.id == message.id && $0.sent }) else { continue }
 			do {
 				_ = try await run(
 						Wire.Command.Prompt(

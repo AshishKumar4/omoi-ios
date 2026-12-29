@@ -173,9 +173,11 @@ public final class Remote {
 		reporting = Task {
 			defer { reporting = nil }
 			// Again until none is left: one more can come while another is on its way.
+			var sent: Set<String> = []
 			while true {
 				await copy.flush()
-				guard let (name, text) = copy.reports().first, (try? await connection.ask(.report(name, text), for: NoData.self)) != nil else { return }
+				guard let (name, text) = copy.reports().first(where: { !sent.contains($0.name) }), (try? await connection.ask(.report(name, text), for: NoData.self)) != nil else { return }
+				sent.insert(name)
 				copy.removeReport(name)
 			}
 		}

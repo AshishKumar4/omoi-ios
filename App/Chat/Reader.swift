@@ -106,6 +106,9 @@ private struct Reading: ViewModifier {
 		}
 	}
 
+	/// They are on their way, whichever page sent them.
+	var isSending = false
+
 	private static var all: [String: [Draft]] = [:]
 
 	private init(on passage: Passage, in conversation: String) {
@@ -135,7 +138,6 @@ private struct ReaderSheet: View {
 	/// The note it changes.
 	@State private var editing: Note.ID?
 	@State private var copies = 0
-	@State private var isSending = false
 	@State private var problem: String?
 	@FocusState private var isWriting: Bool
 	@Environment(\.dismiss) private var dismiss
@@ -171,7 +173,7 @@ private struct ReaderSheet: View {
 		.background(Color.page)
 		.sheetLook()
 		.sensoryFeedback(.success, trigger: copies)
-		.interactiveDismissDisabled(isSending)
+		.interactiveDismissDisabled(draft.isSending)
 		// A reply can have gone on since the notes were made.
 		.onAppear { if !notes.isEmpty { draft.notes = notes.map { $0.anchored(in: page.text.string) } } }
 		// What is typed and not added yet counts as well.
@@ -216,13 +218,13 @@ private struct ReaderSheet: View {
 			if !notes.isEmpty, let send = recipient.send {
 				Button(notes.count == 1 ? "Send the comment" : "Send \(notes.count) comments") { deliver(send) }
 					.buttonStyle(ProminentButton())
-					.disabled(isSending)
+					.disabled(draft.isSending)
 					.padding(.horizontal, 14)
 			}
 		}
 		.padding(.vertical, 10)
 		// What is written now would not be in what is on its way.
-		.disabled(isSending)
+		.disabled(draft.isSending)
 		.overlay(alignment: .top) { Rectangle().fill(Color.hair).frame(height: 0.7) }
 		.animation(.snappy, value: notes)
 		.onChange(of: selection) { copies = 0 }
@@ -260,7 +262,7 @@ private struct ReaderSheet: View {
 	/// The notes stay until they have arrived.
 	private func deliver(_ send: @escaping @MainActor (String) async throws -> Void) {
 		if !isBlank { add() }
-		(isSending, problem) = (true, nil)
+		(draft.isSending, problem) = (true, nil)
 		let sent = notes
 		Task {
 			do {
@@ -269,7 +271,7 @@ private struct ReaderSheet: View {
 				draft.notes.removeAll { note in sent.contains { $0.id == note.id && $0.text == note.text } }
 				dismiss()
 			} catch { problem = error.localizedDescription }
-			isSending = false
+			draft.isSending = false
 		}
 	}
 
