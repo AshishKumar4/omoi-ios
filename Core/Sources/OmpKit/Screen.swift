@@ -92,7 +92,7 @@ public final class Screen {
 		self.view = view
 		(ended, hasShown) = (nil, false)
 		remote.screens[view] = self
-		send(Opening(v: view, pane: .init(id: pane.id, pid: pane.pid), columns: columns, rows: rows, sizes: sizes))
+		send(Opening(v: view, pane: pane.named, columns: columns, rows: rows, sizes: sizes))
 	}
 
 	/// Opens the pane again as it was, as after a lost connection or once it runs something else.
@@ -189,6 +189,12 @@ public final class Screen {
 		if ended == nil { reopen() }
 	}
 
+	/// The connection is gone: what shows is the last known screen, and nothing typed reaches anyone until it is back.
+	func disconnected() {
+		hasShown = false
+		onChange?(Change())
+	}
+
 	private func add(_ styles: [String: TerminalStyle]?) {
 		for (id, style) in styles ?? [:] { if let id = Int(id) { self.styles[id] = style } }
 	}
@@ -198,14 +204,9 @@ public final class Screen {
 	}
 
 	private struct Opening: Encodable, Sendable {
-		struct Pane: Encodable, Sendable {
-			var id: String
-			var pid: Int
-		}
-
 		var v: String
 		var op = "view"
-		var pane: Pane
+		var pane: Terminal.Pane.Named
 		var columns: Int
 		var rows: Int
 		var sizes: Bool

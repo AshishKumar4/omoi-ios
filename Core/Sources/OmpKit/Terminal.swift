@@ -10,10 +10,20 @@ public struct Terminal: Codable, Hashable, Sendable, Identifiable {
 		public var tty: String
 		/// What is typed in the window goes to it.
 		public var active: Bool
+
+		/// How a request names it: with its process, since another program can take the pane over under the same id.
+		public var named: Named { Named(id: id, pid: pid) }
+
+		public struct Named: Codable, Hashable, Sendable {
+			public var id: String
+			public var pid: Int
+		}
 	}
 
 	/// Names it on its computer for as long as it and its tmux server live.
 	public var id: String
+	/// The tmux server it is on; a group belongs to its server.
+	public var server: String?
 	/// The tmux session it is in, and its place there.
 	public var group: String
 	public var index: Int

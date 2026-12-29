@@ -315,6 +315,7 @@ public final class Remote {
 			} else {
 				isCurrent = false
 				for session in open.values { session.lostConnection() }
+				for screen in screens.values { screen.disconnected() }
 			}
 		case .ready(let ready):
 			if let name = ready.name { self.name = name }
