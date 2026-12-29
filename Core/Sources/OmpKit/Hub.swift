@@ -121,8 +121,8 @@ public struct HubRequest: Encodable, Sendable {
 	/// What to do with a terminal: `start`, `rename`, `close`, `command`, `bindings`.
 	public var `do`: String?
 	public var terminal: String?
-	public var panes: [String]?
-	public var pane: String?
+	public var panes: [Terminal.Pane.Named]?
+	public var pane: Terminal.Pane.Named?
 	public var command: String?
 	/// The view whose history lines are asked for, `[from, to)`.
 	public var v: String?
@@ -133,15 +133,16 @@ public struct HubRequest: Encodable, Sendable {
 	public static let recent = HubRequest(op: "recent")
 	public static let settings = HubRequest(op: "settings")
 	public static let terminals = HubRequest(op: "terminals")
-	public static let bindings = HubRequest(op: "terminal", do: "bindings")
+	/// The user's prefix and key table, of the tmux server of that terminal.
+	public static func bindings(of terminal: String) -> Self { .init(op: "terminal", do: "bindings", terminal: terminal) }
 
 	/// A new tmux window in that folder; answers `{terminal}`.
 	public static func startTerminal(in cwd: String) -> Self { .init(op: "terminal", cwd: cwd, do: "start") }
 	public static func rename(_ terminal: String, to name: String) -> Self { .init(op: "terminal", name: name, do: "rename", terminal: terminal) }
-	/// Closes it only while it has exactly these panes: one that came meanwhile is not closed unasked.
-	public static func close(_ terminal: String, panes: [String]) -> Self { .init(op: "terminal", do: "close", terminal: terminal, panes: panes) }
-	/// One tmux command on that pane; the PC puts in the target.
-	public static func command(_ command: String, on pane: String) -> Self { .init(op: "terminal", do: "command", pane: pane, command: command) }
+	/// Closes it only while it has exactly these panes, each with its process: what was asked about is what ends.
+	public static func close(_ terminal: String, panes: [Terminal.Pane]) -> Self { .init(op: "terminal", do: "close", terminal: terminal, panes: panes.map(\.named)) }
+	/// One tmux command on that pane, while it runs that process; the PC puts in the target.
+	public static func command(_ command: String, on pane: Terminal.Pane) -> Self { .init(op: "terminal", do: "command", pane: pane.named, command: command) }
 	public static func lines(of view: String, from: Int, to: Int) -> Self { .init(op: "lines", v: view, from: from, to: to) }
 
 	public static func answer(_ pid: Int, _ response: JSONValue) -> Self { .init(op: "answer", pid: pid, response: response) }

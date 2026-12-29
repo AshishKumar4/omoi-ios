@@ -56,6 +56,66 @@
 		await remote.forget()
 	}
 
+	/// A terminal of the test home: started, shown at the size it is given, typed into, its history read, and closed.
+	@Test(.enabled(if: stdio != nil)) @MainActor func showsATerminalThroughStdio() async throws {
+		let command = try #require(stdio)
+		let remote = computer(command[0], Array(command.dropFirst()))
+		remote.followsTerminals = true
+		await remote.start()
+		try await wait("the terminals") { remote.isCurrent && remote.features.contains("terminals") && !remote.terminals.isEmpty }
+		let home = try #require(remote.home)
+		#expect(remote.short(home + "/work") == "~/work")
+
+		let started = try await remote.ask(.startTerminal(in: try #require(remote.terminals.first).cwd), for: StartedTerminal.self).terminal
+		try await wait("the new terminal in the list") { remote.terminals.contains { $0.id == started.id } }
+		let pane = try #require(started.activePane)
+		let screen = Screen(pane, in: remote, sizes: true)
+		screen.open(columns: 70, rows: 20)
+		try await wait("its screen") { screen.hasShown && screen.columns == 70 && screen.rows == 20 }
+		screen.send([.text("echo hello-$((6*7))"), .key("Enter")])
+		try await wait("what the shell wrote") { screen.lines.contains { $0.text == "hello-42" } }
+		#expect(screen.lines.contains { $0.text.hasSuffix("echo hello-$((6*7))") })
+
+		// Lines that leave the screen are history, and are read again by their numbers.
+		screen.send([.text("seq 1 60"), .key("Enter")])
+		try await wait("the end of the numbers") { screen.lines.contains { $0.text == "60" } }
+		#expect(screen.top > screen.first)
+		await screen.loadHistory(from: screen.first, to: screen.top)
+		let numbers = screen.history.keys.sorted()
+		#expect(numbers.first == screen.first && numbers.last == screen.top - 1 && numbers.count == screen.top - screen.first)
+		let all = numbers.compactMap { screen.history[$0]?.text } + screen.lines.map(\.text)
+		#expect(all.firstIndex(of: "1").map { Array(all[$0..<($0 + 60)]) } == (1...60).map(String.init))
+
+		// The user's own tmux keys.
+		let bindings = try await remote.ask(.bindings(of: started.id), for: Bindings.self)
+		#expect(bindings.prefix == "C-b" && bindings.keys.contains { $0.key == "%" && $0.command.hasPrefix("split-window -h") })
+		// A key's command runs in tmux on the pane, as the prefix and % run it.
+		_ = try await remote.ask(.command("split-window -h", on: pane))
+		try await wait("the second pane") { remote.terminals.first { $0.id == started.id }?.panes.count == 2 }
+		let split = try #require(remote.terminals.first { $0.id == started.id })
+		// Only with exactly its panes: one that came meanwhile is not closed unasked.
+		await #expect(throws: LinkError.self) { _ = try await remote.ask(.close(started.id, panes: started.panes)) }
+		#expect(remote.terminals.contains { $0.id == started.id })
+
+		_ = try await remote.ask(.close(started.id, panes: split.panes))
+		try await wait("the end of the view") { screen.ended != nil }
+		try await wait("the terminal gone from the list") { !remote.terminals.contains { $0.id == started.id } }
+		await remote.forget()
+	}
+
+	/// Over ssh a network can go away without a word: the hub is asked, and one that answers nothing in time is closed.
+	@Test func anSSHLinkThatAnswersNothingIsClosed() async throws {
+		let ready = #"echo '{"t":"ready","v":1}'"#
+		let answering = PipeLink(.init(executable: URL(filePath: "/bin/sh"), arguments: ["-c", #"\#(ready); while read line; do echo '{"t":"result","id":"alive","error":"Unknown request: alive"}'; done"#], environment: nil, place: "a", isSSH: true))
+		try await answering.open()
+		#expect(await answering.answers(within: 3))
+		answering.close()
+		let silent = PipeLink(.init(executable: URL(filePath: "/bin/sh"), arguments: ["-c", "\(ready); cat >/dev/null"], environment: nil, place: "b", isSSH: true))
+		try await silent.open()
+		#expect(await !silent.answers(within: 0.5))
+		await #expect(throws: (any Error).self) { while true { _ = try await silent.receive() } }
+	}
+
 	/// What a shell or ssh wrote last says why a computer is away: as a sentence where the case is known, and the
 	/// computer is not asked again until the user did something about it.
 	@Test @MainActor func aPipeThatEndsSaysWhy() async throws {
