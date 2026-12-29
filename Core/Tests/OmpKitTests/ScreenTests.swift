@@ -70,3 +70,25 @@ import Testing
 	// Nothing is taken without a connection, and the caller hears it.
 	#expect(!screen.takesInput && !screen.send([.text("x")]))
 }
+
+/// A window the phone only looks at gets the phone's size only when asked, and gets it back at the next opening: a
+/// lost connection or the background give it back. What is typed goes out in its order.
+@Test @MainActor func aSizeTakenIsGivenBackAtTheNextOpening() async throws {
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
+	let screen = Screen(pane, in: remote, sizes: false)
+	screen.open(columns: 40, rows: 20)
+	screen.takeSize()
+	#expect(screen.sizes)
+	for text in ["a", "b", "c"] { #expect(screen.send([.text(text)])) }
+	screen.reopen()
+	#expect(!screen.sizes)
+	try await until("the frames") { link.sent(op: "view").count == 2 }
+	#expect(link.sent(op: "view").map { $0["sizes"] as? Bool } == [false, false])
+	let typed = link.frames.compactMap { (($0["input"] as? [[String: Any]])?.first?["t"] as? String) }
+	#expect(typed == ["a", "b", "c"])
+	await remote.forget()
+}
