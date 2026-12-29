@@ -28,8 +28,8 @@ struct LocalCopy: Sendable {
 	private static let writes = DispatchQueue(label: "omp.local-copy", qos: .utility)
 	private static let unwritten = Mutex<[URL: (save: UUID, conversation: Conversation)]>([:])
 
-	/// Returns once everything saved so far is on disk.
-	func flush() async { await withCheckedContinuation { done in Self.writes.async { done.resume() } } }
+	/// Returns once everything saved so far is on disk. Someone waits for it, so what is saved before goes as fast.
+	func flush() async { await withCheckedContinuation { done in Self.writes.async(qos: .userInitiated, flags: .enforceQoS) { done.resume() } } }
 
 	init(of pc: PairedPC) {
 		folder = URL.applicationSupportDirectory.appending(path: "copy-\(pc.device)", directoryHint: .isDirectory)

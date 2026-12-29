@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 import OmpRpc
 import Testing
 
@@ -19,6 +20,54 @@ private struct TestKey: DeviceKey {
 	while !condition() {
 		guard Date.now < end else { throw LinkError.refused("Timed out waiting for \(what)") }
 		try await Task.sleep(for: .milliseconds(5))
+	}
+}
+
+/// Passes connections on to the PC, until it takes nothing from the phone any more.
+private final class Valve: @unchecked Sendable {
+	private let listener: NWListener
+	private let queue = DispatchQueue(label: "valve")
+	private let pc: NWEndpoint
+	private var links: [Link] = []
+	private var closed = 0
+	var port: Int { Int(listener.port!.rawValue) }
+
+	private final class Link { var isClosed = false }
+
+	init(to endpoint: Endpoint) async throws {
+		pc = .hostPort(host: .init(endpoint.host), port: .init(rawValue: UInt16(endpoint.port))!)
+		listener = try NWListener(using: .tcp, on: .any)
+		await withCheckedContinuation { ready in
+			listener.stateUpdateHandler = { if $0 == .ready { ready.resume() } }
+			listener.newConnectionHandler = { [weak self] in self?.pass($0) }
+			listener.start(queue: queue)
+		}
+	}
+
+	/// Closes it for the connections there are, and for as many of the next ones.
+	func close(next: Int) {
+		queue.sync {
+			for link in links { link.isClosed = true }
+			closed = next
+		}
+	}
+
+	private func pass(_ phone: NWConnection) {
+		let (link, out) = (Link(), NWConnection(to: pc, using: .tcp))
+		link.isClosed = closed > 0
+		closed = max(0, closed - 1)
+		links.append(link)
+		for connection in [phone, out] { connection.start(queue: queue) }
+		copy(from: phone, to: out) { !link.isClosed }
+		copy(from: out, to: phone) { true }
+	}
+
+	private func copy(from: NWConnection, to: NWConnection, while isOpen: @escaping () -> Bool) {
+		from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isLast, error in
+			if let data, isOpen() { to.send(content: data, completion: .idempotent) }
+			if isLast || error != nil { return to.cancel() }
+			self.copy(from: from, to: to, while: isOpen)
+		}
 	}
 }
 
@@ -86,12 +135,30 @@ private struct TestKey: DeviceKey {
 	try await wait("its reply there", seconds: 20) { session.status.working == false && session.entries.last?.text.contains("after the restart") == true && session.entries.last?.message?.role == "assistant" }
 	#expect(Set(session.entries.map(\.id)).count == session.entries.count)
 
-	// What the phone kept opens the session full, before any connection.
+	// A network that takes nothing from the phone any more, while what the PC says still arrives.
 	await remote.stop()
+	let valve = try await Valve(to: pc.endpoint)
+	var through = pc
+	(through.endpoint.host, through.endpoint.port) = ("127.0.0.1", valve.port)
+	let weak = Remote(through, key: key)
+	await weak.start()
+	let held = weak.session(session.pid)
+	try await wait("the session through the valve") { weak.isCurrent && held.isCurrent }
+	// The connection after the one that is held hangs from its first byte.
+	valve.close(next: 1)
+	held.send("through the valve")
+	await #expect(throws: LinkError.disconnected) { try await weak.ask(.usage, for: Usage.self) }
+	try await wait("the word that it takes long") { weak.isLate }
+	try await wait("a connection that works", seconds: 20) { weak.isCurrent && !weak.isLate && held.isCurrent }
+	try await wait("the message, once", seconds: 20) { held.outbox.isEmpty && held.status.working == false && held.entries.last?.text.contains("through the valve") == true }
+	#expect(held.entries.count { $0.message?.role == "user" && $0.text == "through the valve" } == 1)
+	await weak.stop()
+
+	// What the phone kept opens the session full, before any connection.
 	try await Task.sleep(for: .milliseconds(500))
 	let kept = Remote(pc, key: key)
-	let again = kept.session(session.pid)
-	#expect(again.entries.last?.id == session.entries.last?.id)
+	let again = kept.session(held.pid)
+	#expect(again.entries.last?.id == held.entries.last?.id)
 	await kept.forget()
 	#expect(Remote(pc, key: key).sessions.isEmpty)
 

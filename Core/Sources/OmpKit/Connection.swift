@@ -28,9 +28,12 @@ public actor Connection {
 	private let key: any DeviceKey
 	private let network: NetworkPath
 	private var socket: Socket?
+	/// The connection that is being made.
+	private var attempt: (socket: Socket, since: ContinuousClock.Instant)?
 	private struct Waiting {
 		/// The session that was asked; nil for the PC itself.
 		var pid: Int?
+		let since = ContinuousClock.now
 		var finish: @Sendable (Result<Data, any Error>) -> Void
 	}
 	private var waiting: [String: Waiting] = [:]
@@ -68,14 +71,19 @@ public actor Connection {
 			}
 			group.addTask {
 				while !Task.isCancelled {
-					try? await Task.sleep(for: .seconds(4))
-					if await self.isSilent { await self.check(within: 4) }
+					try? await Task.sleep(for: .seconds(2))
+					// Over a relay, a packet after a pause was seen to take up to 5 seconds.
+					if await self.isInDoubt { await self.check(within: 6) }
 				}
 			}
 		}
 	}
 
-	private var isSilent: Bool { socket != nil && heard.duration(to: .now) > .seconds(8) }
+	/// Nothing comes from the PC, or something was asked and no answer comes: what the PC tells by itself does not show
+	/// that it still hears the phone.
+	private var isInDoubt: Bool {
+		socket != nil && (heard.duration(to: .now) > .seconds(8) || waiting.values.contains { $0.since.duration(to: .now) > .seconds(3) })
+	}
 
 	/// Ends the connection, as when the app goes to the background.
 	public func stop() {
@@ -91,7 +99,11 @@ public actor Connection {
 	/// The phone woke up or changed networks: find out now whether the connection still works.
 	public func check(within seconds: Double = 1.5) async {
 		pause?.cancel()
-		guard let socket else { return }
+		guard let socket else {
+			// One that began before the phone slept or on another network may never get further.
+			if let attempt, attempt.since.duration(to: .now) > .seconds(seconds) { attempt.socket.close() }
+			return
+		}
 		// A ping over a dead network never ends by itself; closing the socket ends it.
 		let limit = Task {
 			try await Task.sleep(for: .seconds(seconds))
@@ -136,6 +148,16 @@ public actor Connection {
 		let configuration = try await network()
 		try Task.checkCancellation()
 		let socket = try Socket(pc.endpoint, configuration: configuration)
+		attempt = (socket, .now)
+		// The system waits a minute for a network that takes nothing any more.
+		let limit = Task {
+			try await Task.sleep(for: .seconds(10))
+			socket.close()
+		}
+		defer {
+			limit.cancel()
+			attempt = nil
+		}
 		do {
 			try await withTaskCancellationHandler {
 				guard let nonce = try await Greeting.first(from: socket).nonce else { throw LinkError.protocolMismatch }

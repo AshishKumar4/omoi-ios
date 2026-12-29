@@ -56,7 +56,12 @@ public final class Remote {
 	deinit { listening?.cancel() }
 
 	public func start() async {
-		if state != .online { startedAt = .now }
+		if state != .online {
+			startedAt = .now
+			delay?.cancel()
+			delay = nil
+			isLate = false
+		}
 		await connection.start()
 	}
 	/// Lets go of the connection. What is on the phone was saved before.
@@ -107,8 +112,13 @@ public final class Remote {
 	}
 
 	private func watchDelay() {
-		delay?.cancel()
-		guard !isCurrent else { return isLate = false }
+		guard !isCurrent else {
+			delay?.cancel()
+			delay = nil
+			return isLate = false
+		}
+		// Each new try to connect comes here as well, and is not the beginning of the wait.
+		guard delay == nil else { return }
 		delay = Task { [weak self] in
 			try? await Task.sleep(for: .seconds(4))
 			if !Task.isCancelled { self?.isLate = true }

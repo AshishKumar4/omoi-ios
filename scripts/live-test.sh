@@ -2,7 +2,7 @@
 # Tests on the Mac against a real `omp remote` on this PC, reached through the ssh connection.
 #   live-test.sh core      the connection and session logic
 #   live-test.sh app       the whole app in the simulator; pictures of every screen land in build/shots
-# Needs the test home of $RIG (an isolated omp with a scripted model) and its `run.sh`.
+# Needs the test home of $RIG (an isolated omp with a scripted model), its `config.yml` and its `run.sh`.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 rig=${RIG:-$HOME/.omp/agy-tmp/iphone}
@@ -12,6 +12,8 @@ stop() { "$rig/run.sh" stop; pkill -u "$(id -u)" -f 'iphone/serve.ts' || true; }
 trap stop EXIT
 stop
 rm -rf "$rig/home/.omp/remote" "$rig/home/.omp/agent/sessions"
+# The test of the settings changes them, and may have been ended before it changed them back.
+cp "$rig/config.yml" "$rig/home/.omp/agent/config.yml"
 "$here/mac.sh" sync
 # Built before the pairing starts: its code is good for two minutes.
 app="-project OMP.xcodeproj -scheme OMP -destination 'platform=iOS Simulator,name=${DEVICE:-iPhone 18 Pro Max}' -derivedDataPath build -only-testing:OMPUITests/FlowTests CODE_SIGN_IDENTITY=-"
