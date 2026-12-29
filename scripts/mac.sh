@@ -8,12 +8,18 @@
 # MAC_DIR is the folder on the Mac, under the home folder; the SDK goes next to it.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-sdk=${OMP_FORK:-$root/../omp-sync}/sdk/swift/omp-rpc
+fork=${OMP_FORK:-$root/../omp-sync}
 device=${DEVICE:-iPhone 18 Pro}
 dir=${MAC_DIR:-omp-build/omp-ios}
+# The Swift types of the service this app is made for: Omoi at the commit in scripts/omoi-revision, whatever is checked
+# out there now.
+revision=$(cat "$root/scripts/omoi-revision")
+sdk=$root/build/omoi-sdk
+rm -rf "$sdk" && mkdir -p "$sdk"
+git -C "$fork" archive "$revision" sdk/swift/omp-rpc | tar -x -C "$sdk"
 ssh omp-mac "mkdir -p $dir $dir/../omp-sync/sdk/swift/omp-rpc"
 rsync -az --delete --exclude .git --exclude .build --exclude build --exclude Vendor --exclude xcuserdata "$root/" "omp-mac:$dir/"
-rsync -az --delete --exclude .build "$sdk/" "omp-mac:$dir/../omp-sync/sdk/swift/omp-rpc/"
+rsync -az --delete --checksum --exclude .build "$sdk/sdk/swift/omp-rpc/" "omp-mac:$dir/../omp-sync/sdk/swift/omp-rpc/"
 
 build='xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Debug -destination "platform=iOS Simulator,name='$device'" -derivedDataPath build -quiet CODE_SIGN_IDENTITY=- build'
 case ${1:-build} in

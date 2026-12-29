@@ -63,7 +63,7 @@ omp remote install
 
 ## Build the app
 
-The app uses Swift types from Omoi, and looks for them in a folder next to it called `omp-sync`:
+The app uses Swift types from Omoi, and looks for them in a folder next to it called `omp-sync`. It is made for the commit in `scripts/omoi-revision`, the first published one with terminals; `scripts/mac.sh` copies the types of that commit to the Mac:
 
 ```sh
 git clone https://github.com/AshishKumar4/omoi.git omp-sync

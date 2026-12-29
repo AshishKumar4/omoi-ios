@@ -9,6 +9,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 fork=${OMP_FORK:-$root/../omp-sync}
+# The service this app is made for, as published.
+revision=$(cat "$root/scripts/omoi-revision")
+[ "$(git -C "$fork" rev-parse HEAD)" = "$(git -C "$fork" rev-parse "$revision")" ] || { echo "Check out $revision in $fork: the test runs that service."; exit 1; }
 dir=${MAC_DIR:-omp-build/omp-ios}
 device=${DEVICE:-iPhone 18 Pro Max}
 # The one port the link lets this PC open on the Mac; the service has its own here.
