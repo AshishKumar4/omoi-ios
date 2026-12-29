@@ -6,7 +6,7 @@ import Testing
 @testable import OmpKit
 
 /// A computer the test speaks for: what the app sends is kept, and what comes back is given by the test or by `respond`.
-private final class HandLink: Link, Sendable {
+final class HandLink: Link, Sendable {
 	private struct State {
 		var frames: [Data] = []
 		var waiting: CheckedContinuation<Data?, Never>?
@@ -77,7 +77,7 @@ private final class HandLink: Link, Sendable {
 	}
 }
 
-private let ready = #"{"t":"ready","name":"test","v":1}"#
+let ready = #"{"t":"ready","name":"test","v":1}"#
 
 private func sessions(_ list: [(pid: Int, conversation: String)]) -> String {
 	let items = list.map {
@@ -112,7 +112,7 @@ private func answering(_ conversations: [Int: String]) -> @Sendable (Data) -> [S
 	}
 }
 
-@MainActor private func wait(_ what: String, seconds: Double = 5, for condition: () -> Bool) async throws {
+@MainActor func until(_ what: String, seconds: Double = 5, for condition: () -> Bool) async throws {
 	let end = Date.now.addingTimeInterval(seconds)
 	while !condition() {
 		try #require(Date.now < end, "\(what)")
@@ -120,7 +120,7 @@ private func answering(_ conversations: [Int: String]) -> @Sendable (Data) -> [S
 	}
 }
 
-@MainActor private func computer(_ link: HandLink, copy: String = "test-\(UUID().uuidString)") -> Remote {
+@MainActor func computer(_ link: HandLink, copy: String = "test-\(UUID().uuidString)") -> Remote {
 	Remote(name: "test", copy: copy, connection: Connection(watching: []) { link })
 }
 
@@ -131,11 +131,11 @@ private func answering(_ conversations: [Int: String]) -> @Sendable (Data) -> [S
 		let link = HandLink(first: [ready, sessions([(7, "a")])])
 		let remote = computer(link)
 		await Task(priority: .high) { await remote.start() }.value
-		try await wait("the list") { remote.isCurrent }
+		try await until("the list") { remote.isCurrent }
 		let session = remote.session(7)
-		try await wait("the follow") { !link.requests("follow").isEmpty }
+		try await until("the follow") { !link.requests("follow").isEmpty }
 		link.give([followed(link.requests("follow")[0], in: 7, conversation: "a", entries: ["before"]), entry("after", in: 7)])
-		try await wait("the snapshot") { session.isCurrent }
+		try await until("the snapshot") { session.isCurrent }
 		try await Task.sleep(for: .milliseconds(20))
 		#expect(session.entries.map(\.id) == ["before", "after"])
 		await remote.forget()
@@ -170,16 +170,16 @@ private final class Flag: Sendable {
 	let remote = Remote(name: "test", copy: "test-\(UUID().uuidString)", connection: Connection(watching: []) { try links.next() })
 	await remote.start()
 	let session = remote.session(7)
-	try await wait("the session") { session.isCurrent }
+	try await until("the session") { session.isCurrent }
 	first.close()
-	try await wait("the loss") { !session.isCurrent }
+	try await until("the loss") { !session.isCurrent }
 	session.send("after the loss")
-	try await wait("the new list") { remote.isCurrent }
+	try await until("the new list") { remote.isCurrent }
 	try await Task.sleep(for: .seconds(2))
 	listed.set()
 	second.give([sessions([(7, "a")])])
-	try await wait("the session again") { session.isCurrent }
-	try await wait("the message") { second.prompts == ["after the loss"] }
+	try await until("the session again") { session.isCurrent }
+	try await until("the message") { second.prompts == ["after the loss"] }
 	await remote.forget()
 }
 
@@ -193,11 +193,11 @@ private final class Flag: Sendable {
 	let link = HandLink(first: [ready, sessions([])], respond: answering([1: "a", 2: "b", 3: "c", 4: "d", 5: "e", 6: "f", 8: "late"]))
 	let remote = computer(link, copy: name)
 	await remote.start()
-	try await wait("the empty list of a PC that just started") { remote.isCurrent }
+	try await until("the empty list of a PC that just started") { remote.isCurrent }
 	// Six newer ones are warmed first.
 	link.give([sessions([(1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e"), (6, "f"), (8, "late")])])
-	try await wait("the kept message") { link.prompts == ["kept"] }
-	try await wait("the copy without it") { copy.conversation("late")?.outbox.isEmpty == true }
+	try await until("the kept message") { link.prompts == ["kept"] }
+	try await until("the copy without it") { copy.conversation("late")?.outbox.isEmpty == true }
 	await remote.forget()
 }
 
@@ -208,17 +208,17 @@ private final class Flag: Sendable {
 	let remote = computer(link, copy: name)
 	await remote.start()
 	let session = remote.session(9)
-	try await wait("the session") { session.isCurrent }
+	try await until("the session") { session.isCurrent }
 	// A folder where its file goes: nothing can be written there.
 	let file = LocalCopy(id: name).file(of: "c")
 	try FileManager.default.createDirectory(at: file.appending(path: "in the way"), withIntermediateDirectories: true)
 	session.send("not written down")
-	try await wait("the try") { session.outbox.first?.unwritten != nil }
+	try await until("the try") { session.outbox.first?.unwritten != nil }
 	#expect(link.prompts.isEmpty)
 	#expect(session.outbox.map(\.sent) == [false])
 	// It goes by itself once it can be written.
 	try FileManager.default.removeItem(at: file)
-	try await wait("the message", seconds: 10) { link.prompts == ["not written down"] }
-	try await wait("its end") { session.outbox.isEmpty }
+	try await until("the message", seconds: 10) { link.prompts == ["not written down"] }
+	try await until("its end") { session.outbox.isEmpty }
 	await remote.forget()
 }

@@ -10,6 +10,20 @@ public enum ScreenInput: Encodable, Hashable, Sendable {
 	/// action, button, row, column, and the modifiers as letters of S, M, C.
 	case mouse(String, String, Int, Int, String)
 
+	/// The key with Ctrl, Alt or both held, by tmux's names: `C-c`, `M-f`, `C-M-Left`, `C-Space`. Text of more than one
+	/// character, a paste and the mouse stay as they are.
+	public func modified(control: Bool, alt: Bool) -> ScreenInput {
+		guard control || alt else { return self }
+		let prefix = (control ? "C-" : "") + (alt ? "M-" : "")
+		switch self {
+		case .key(let name): return .key(prefix + name)
+		// tmux names a control letter by its small letter, and Space by its name.
+		case .text(" "): return .key(prefix + "Space")
+		case .text(let text) where text.count == 1: return .key(prefix + (control ? text.lowercased() : text))
+		default: return self
+		}
+	}
+
 	private enum Key: String, CodingKey { case t, k, p, m }
 
 	public func encode(to encoder: any Encoder) throws {

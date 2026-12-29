@@ -1,14 +1,13 @@
 import Foundation
 import Observation
-import OmpKit
 
 /// The user's own tmux keys in a terminal: their prefix, then what the command bound to the next key does.
 ///
 /// What tmux can do by itself runs in tmux, on the pane; what would open a prompt of tmux opens one of this app; what
 /// moves between windows moves between the terminals as the hand knows them.
-@MainActor @Observable final class TmuxKeys {
+@MainActor @Observable public final class TmuxKeys {
 	/// What a key after the prefix asks for.
-	enum Action: Equatable {
+	public enum Action: Equatable, Sendable {
 		/// A command tmux runs on the pane by itself.
 		case tmux(String)
 		case newWindow(String)
@@ -38,7 +37,7 @@ import OmpKit
 		case repeating(until: Date)
 	}
 
-	private(set) var bindings: Bindings?
+	public private(set) var bindings: Bindings?
 	/// The tmux server they are of: each has its own.
 	private var server: String??
 	/// The keys could not be read: everything goes to the program as it is.
@@ -47,17 +46,19 @@ import OmpKit
 	@ObservationIgnored private var early: [(ScreenInput, (Action) -> Void, (ScreenInput) -> Void)] = []
 	private var mode = Mode.idle
 	/// The keys show after half a second, so that a fast hand never sees them.
-	private(set) var showsKeys = false
+	public private(set) var showsKeys = false
 	/// All of them, as `?` asks.
-	private(set) var showsAll = false
+	public private(set) var showsAll = false
 	/// Something the user should know, for a moment.
-	private(set) var notice: String?
+	public private(set) var notice: String?
 	@ObservationIgnored private var waiting: Task<Void, Never>?
 
-	var isPrefixed: Bool { mode == .prefixed }
+	public var isPrefixed: Bool { mode == .prefixed }
+
+	public init() {}
 
 	/// Reads the user's keys of the tmux server of that terminal, once; what was typed meanwhile follows in its order.
-	func load(for terminal: Terminal, from remote: Remote) async {
+	public func load(for terminal: Terminal, from remote: Remote) async {
 		if server != terminal.server { (server, bindings, isWithout, mode) = (terminal.server, nil, false, .idle) }
 		guard bindings == nil, remote.isCurrent else { return }
 		let read = try? await remote.ask(.bindings(of: terminal.id), for: Bindings.self)
@@ -72,7 +73,7 @@ import OmpKit
 
 	/// Takes a key that is for the keys, or leaves it to the program. Until the keys are known, a key could be the
 	/// prefix: it waits.
-	func take(_ input: ScreenInput, run: @escaping (Action) -> Void, otherwise: @escaping (ScreenInput) -> Void) -> Bool {
+	public func take(_ input: ScreenInput, run: @escaping (Action) -> Void, otherwise: @escaping (ScreenInput) -> Void) -> Bool {
 		if bindings == nil, !isWithout {
 			early.append((input, run, otherwise))
 			return true
@@ -114,22 +115,22 @@ import OmpKit
 		}
 	}
 
-	func cancel() {
+	public func cancel() {
 		waiting?.cancel()
 		mode = .idle
 		showsKeys = false
 		showsAll = false
 	}
 
-	func showAll() {
+	public func showAll() {
 		showsKeys = true
 		showsAll = true
 	}
 
-	func say(_ text: String?) { notice = text }
+	public func say(_ text: String?) { notice = text }
 
 	/// tmux's name of what was typed: a key, or a character on its own.
-	static func name(of input: ScreenInput) -> String? {
+	public nonisolated static func name(of input: ScreenInput) -> String? {
 		switch input {
 		case .key(let name): name
 		case .text(" "): "Space"
@@ -139,12 +140,10 @@ import OmpKit
 	}
 
 	/// What the command bound to a key does here. Prompts and confirmations of tmux are this app's own.
-	static func action(_ command: String) -> Action {
+	public nonisolated static func action(_ command: String) -> Action {
 		var command = command
-		// `confirm-before -p "..." kill-pane -a`: the command after its prompt, which is asked here.
-		if command.hasPrefix("confirm-before"), let kill = command.range(of: #"(kill|respawn)-(pane|window)\b.*$"#, options: .regularExpression) {
-			command = String(command[kill])
-		}
+		// `confirm-before -p "kill-pane #P? (y/n)" kill-pane -a`: the command after its flags, which is asked here.
+		if command.hasPrefix("confirm-before ") { command = Self.confirmed(command) }
 		var words = command.split(separator: " ").map(String.init)
 		// `command-prompt -I "#W" { rename-window "%%" }` is the prompt of this app.
 		if words.first == "command-prompt", command.contains("rename-window") { words = ["rename-window"] }
@@ -180,8 +179,31 @@ import OmpKit
 		}
 	}
 
+	/// What `confirm-before` runs once it is confirmed: what follows its flags and the values of `-c`, `-p` and `-t`,
+	/// which can be quoted and hold spaces.
+	nonisolated static func confirmed(_ command: String) -> String {
+		var rest = Substring(command).dropFirst("confirm-before".count)
+		func word() -> Substring {
+			rest = rest.drop { $0 == " " }
+			guard let quote = rest.first, quote == "\"" || quote == "'" else {
+				let end = rest.firstIndex(of: " ") ?? rest.endIndex
+				defer { rest = rest[end...] }
+				return rest[..<end]
+			}
+			let end = rest.dropFirst().firstIndex(of: quote).map { rest.index(after: $0) } ?? rest.endIndex
+			defer { rest = rest[end...] }
+			return rest[..<end]
+		}
+		while true {
+			let before = rest
+			let flag = word()
+			guard flag.hasPrefix("-") else { return String(before.drop { $0 == " " }) }
+			if ["-c", "-p", "-t"].contains(flag) { _ = word() }
+		}
+	}
+
 	/// The words a key's command is known by in the panel.
-	static func words(for command: String) -> String {
+	public nonisolated static func words(for command: String) -> String {
 		switch action(command) {
 		case .newWindow: "new window"
 		case .tmux(let command) where command.hasPrefix("split-window"): command.contains("-h") ? "split side by side" : "split below"
