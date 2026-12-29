@@ -63,12 +63,9 @@ public actor Tailnet {
 		return try await task.value
 	}
 
-	/// The app is in front again. A sign-in that is not through shows its page again, and goes on with the network of
-	/// now: asking for the proxy makes the node look at it, which it no longer does by itself after a sleep.
+	/// The app is in front again: a sign-in that is not through shows its page again.
 	public func resume() async {
-		guard let page else { return }
-		await askToJoin(page)
-		_ = try? await node?.proxy()
+		if let page { await askToJoin(page) }
 	}
 
 	/// Leaves the network and forgets the key of this phone on it.
@@ -116,7 +113,14 @@ public actor Tailnet {
 			if status.BackendState == "Running" { break }
 			if page == nil, ContinuousClock.now - began > Self.patience { throw Failure.tooSlow(status.BackendState) }
 			if let link = status.AuthURL, let url = URL(string: link) { await ask(url) }
-			try await Task.sleep(for: .milliseconds(page == nil ? 50 : 500))
+			if page == nil {
+				try await Task.sleep(for: .milliseconds(50))
+			} else {
+				// Asking for the proxy makes the node look at the network, which it no longer does by itself after a sleep:
+				// the user may be without one while they sign in, and get it back.
+				_ = try? await node.proxy()
+				try await Task.sleep(for: .seconds(1))
+			}
 		}
 		await ask(nil)
 		let configuration = URLSessionConfiguration.ephemeral
