@@ -133,7 +133,8 @@ public struct HubRequest: Encodable, Sendable {
 	public static let recent = HubRequest(op: "recent")
 	public static let settings = HubRequest(op: "settings")
 	public static let terminals = HubRequest(op: "terminals")
-	public static let bindings = HubRequest(op: "terminal", do: "bindings")
+	/// The user's prefix and key table, of the tmux server of that terminal.
+	public static func bindings(of terminal: String) -> Self { .init(op: "terminal", do: "bindings", terminal: terminal) }
 
 	/// A new tmux window in that folder; answers `{terminal}`.
 	public static func startTerminal(in cwd: String) -> Self { .init(op: "terminal", cwd: cwd, do: "start") }
