@@ -37,7 +37,7 @@ struct ChatStage: View {
 	var body: some View {
 		GeometryReader { space in
 			Conversation(session: session, clear: space.safeAreaInsets.bottom + footerHeight, isAtEnd: $isAtEnd, jump: jump, openAgent: { showing = .agents($0) })
-				.readsTexts(send: canWrite ? { session.send($0) } : nil)
+				.readsTexts(in: session.sessionId ?? "\(session.pid)") { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
 				.ignoresSafeArea()
 		}
 			.background { backdrop }
@@ -164,6 +164,17 @@ struct ChatStage: View {
 
 	private func stop() async {
 		do { _ = try await session.run(Wire.Command.Abort()) } catch { problem = error.localizedDescription }
+	}
+}
+
+extension Session {
+	/// Sends to the conversation it shows now, and to no other that its terminal may open later.
+	var sendsHere: @MainActor (String) async throws -> Void {
+		let conversation = sessionId
+		return { [self] text in
+			guard sessionId == conversation else { throw LinkError.refused("Its terminal shows another conversation now. Your comments are kept with this one.") }
+			send(text)
+		}
 	}
 }
 

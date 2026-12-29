@@ -68,13 +68,13 @@ public struct Turn: Identifiable, Hashable, Sendable {
 	public var steps: [Step] { work.compactMap { if case .step(let step) = $0 { step } else { nil } } }
 
 	public static func turns(of entries: [Entry]) -> [Turn] {
-		var results: [String: Entry] = [:]
-		for entry in entries { if let call = entry.message?.toolCallId { results[call] = entry } }
+		var results: [String: [(at: Int, entry: Entry)]] = [:]
+		for (at, entry) in entries.enumerated() { if let call = entry.message?.toolCallId { results[call, default: []].append((at, entry)) } }
 
 		var turns: [Turn] = []
 		func add(_ item: Work) { turns[turns.count - 1].work.append(item) }
 
-		for entry in entries {
+		for (at, entry) in entries.enumerated() {
 			let role = entry.message?.role
 			if role == "user" {
 				let prompt = Prompt(text: entry.text, images: entry.blocks.count { $0.type == "image" })
@@ -95,8 +95,8 @@ public struct Turn: Identifiable, Hashable, Sendable {
 						if let text = block.text, !text.allSatisfy(\.isWhitespace) { add(.said(id: id, text: text.trimmingCharacters(in: .whitespacesAndNewlines))) }
 					case "toolCall":
 						// The time of a message in parts is when its last part was written.
-						var step = Step(call: block, in: entry.id, at: entry.id.contains("#") ? nil : entry.date)
-						if let result = results[step.id] { step.end(with: result) }
+						var step = Step(call: block, id: id, in: entry.id, at: entry.id.contains("#") ? nil : entry.date)
+						if let result = results[step.call]?.first(where: { $0.at > at }) { step.end(with: result.entry) }
 						add(.step(step))
 					default: break
 					}

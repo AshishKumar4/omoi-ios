@@ -72,11 +72,15 @@ struct HomeStage: View {
 			}
 			.sheet(item: $question) { QuestionSheet(remote: remote, pid: $0.id) }
 			.confirmationDialog("End \(ending?.label.name ?? "this session")?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible, presenting: ending) { session in
-				Button("End session", role: .destructive) { act { _ = try await remote.ask(.end(session.pid)) } }
+				Button("End session", role: .destructive) { act { _ = try await remote.ask(.end(session.pid, showing: session.sessionId)) } }
 			} message: { _ in Text("It saves first. You can go on with it later from Start something new.") }
 			.alert("That did not work", isPresented: .constant(problem != nil), presenting: problem) { _ in Button("OK") { problem = nil } } message: { Text($0) }
 			.sensoryFeedback(.selection, trigger: path)
-			.task(id: remote.isCurrent) { if remote.isCurrent { await remote.refreshUsage() } }
+			.task(id: remote.isCurrent) {
+				guard remote.isCurrent else { return }
+				await remote.refreshUsage()
+				await CrashReports.shared.deliver(to: remote)
+			}
 		}
 	}
 

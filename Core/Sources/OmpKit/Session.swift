@@ -96,6 +96,10 @@ public final class Session {
 	private var fields: [String: JSONValue] = [:]
 	private var loadingOlder = false
 	private var delivering = false
+	/// Called once nothing waits to be sent any more, when the owner has left the session before that.
+	var left: (() -> Void)?
+	/// Something waits to be sent that the PC has not refused.
+	var isSending: Bool { outbox.contains { $0.problem == nil } }
 
 	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
 		self.pid = pid
@@ -265,7 +269,13 @@ public final class Session {
 	private func deliver() async {
 		guard !delivering else { return }
 		delivering = true
-		defer { delivering = false }
+		defer {
+			delivering = false
+			if !isSending, let left {
+				self.left = nil
+				left()
+			}
+		}
 		while isCurrent, let index = outbox.firstIndex(where: { $0.problem == nil && !$0.sent }) {
 			outbox[index].sent = true
 			let message = outbox[index]

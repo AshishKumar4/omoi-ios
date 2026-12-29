@@ -56,7 +56,7 @@ struct Timeline<Tail: View>: View {
 	}
 
 	private static var gap: CGFloat { 13 }
-	private static var space: NamedCoordinateSpace { .named("rows") }
+	private nonisolated static var space: NamedCoordinateSpace { .named("rows") }
 
 	var body: some View {
 		let end = hold.flatMap { hold in rows.lastIndex { $0.id == hold.row } }.map { $0 + 1 } ?? rows.endIndex
@@ -79,7 +79,7 @@ struct Timeline<Tail: View>: View {
 					RowView(row: row, context: context)
 						.environment(\.reveal, Reveal(row: row.id, run: open))
 						.frame(maxWidth: .infinity, alignment: .leading)
-						.onGeometryChange(for: Spot.self) { Spot(top: $0.frame(in: Self.space).maxY, height: $0.size.height) } action: { moved(row.id, from: $0, to: $1) }
+						.onGeometryChange(for: Spot.self) { @Sendable in Spot(top: $0.frame(in: Self.space).maxY, height: $0.size.height) } action: { moved(row.id, from: $0, to: $1) }
 						.upright()
 				}
 				if hasMore { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12).onAppear(perform: load).id(rows.first?.id) }
@@ -90,7 +90,7 @@ struct Timeline<Tail: View>: View {
 		}
 		.scrollPosition($position)
 		.environment(\.reveal, Reveal(run: open))
-		.onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.y) { _, offset in scrolled(to: offset) }
+		.onScrollGeometryChange(for: CGFloat.self) { @Sendable in $0.contentOffset.y } action: { _, offset in scrolled(to: offset) }
 		.onScrollPhaseChange { _, phase in
 			place.isStill = phase == .idle
 			if place.isStill { takeIn() }

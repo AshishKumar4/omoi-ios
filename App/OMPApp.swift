@@ -7,6 +7,8 @@ struct OMPApp: App {
 	@State private var model = AppModel()
 	@Environment(\.scenePhase) private var phase
 
+	init() { CrashReports.shared.start() }
+
 	@ViewBuilder private var main: some View { if let remote = model.remote { MainTabs(remote: remote) } else { PairScreen() } }
 
 	var body: some Scene {

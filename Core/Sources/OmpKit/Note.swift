@@ -13,7 +13,19 @@ public struct Note: Identifiable, Hashable, Sendable {
 		self.text = text
 		let part = range.flatMap { $0.length > 0 ? Range($0, in: shown) : nil }
 		self.range = part == nil ? nil : range
-		quote = part.map { shown[$0].trimmingCharacters(in: .whitespacesAndNewlines) }
+		// The spaces before a line of code belong to it.
+		quote = part.map { shown[$0].trimmingCharacters(in: .newlines) }
+	}
+
+	/// The same note on a text that may have grown since. A part that is not there any more keeps its words, not its place.
+	public func anchored(in shown: String) -> Note {
+		guard let range, let quote else { return self }
+		if let part = Range(range, in: shown), shown[part].trimmingCharacters(in: .newlines) == quote { return self }
+		return Note(id: id, range: shown.range(of: quote).map { NSRange($0, in: shown) }, quote: quote, text: text)
+	}
+
+	private init(id: UUID, range: NSRange?, quote: String?, text: String) {
+		(self.id, self.range, self.quote, self.text) = (id, range, quote, text)
 	}
 }
 

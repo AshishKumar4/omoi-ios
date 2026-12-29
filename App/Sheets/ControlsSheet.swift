@@ -13,6 +13,8 @@ struct ControlsSheet: View {
 	@State private var asksGoal = false
 	@State private var picksModel = false
 	@State private var confirming: Confirmation?
+	/// The conversation that was on screen when it was asked whether to end it.
+	@State private var ending: String?
 
 	private enum Confirmation: String, Identifiable {
 		case clear = "Clear the context"
@@ -58,7 +60,10 @@ struct ControlsSheet: View {
 					try await run(Wire.Command.NewSession())
 					dismiss()
 				}
-				tile("End session", "power", .bad) { confirming = .end }
+				tile("End session", "power", .bad) {
+					ending = session.sessionId
+					confirming = .end
+				}
 			}
 		}
 		.disabled(!session.isCurrent)
@@ -78,7 +83,7 @@ struct ControlsSheet: View {
 				act(choice.id) {
 					switch choice {
 					case .clear: try await run(Wire.Command.ClearContext())
-					case .end: _ = try await remote.ask(.end(session.pid))
+					case .end: _ = try await remote.ask(.end(session.pid, showing: ending))
 					}
 					dismiss()
 				}

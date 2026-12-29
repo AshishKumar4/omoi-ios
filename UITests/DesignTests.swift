@@ -139,8 +139,9 @@ final class DesignTests: XCTestCase {
 		write("Count them twice")
 		XCTAssertTrue(app.buttons["Send the comment"].waitForExistence(timeout: 3), "one comment")
 		XCTAssertTrue(app.buttons["Copy all"].exists, "nothing is selected any more")
-		// A comment without a selection is about all of it.
-		write("Good otherwise")
+		// A comment without a selection is about all of it. Typed and not added, it counts as well.
+		comment.tap()
+		comment.typeText("Good otherwise")
 		add(XCTAttachment(screenshot: app.screenshot()).kept("reader-notes"))
 		// Notes stay when the page is closed.
 		app.buttons["Close"].tap()

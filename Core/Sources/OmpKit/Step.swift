@@ -27,6 +27,8 @@ public struct Step: Hashable, Sendable, Identifiable {
 	}
 
 	public var id: String
+	/// What its result refers to.
+	public var call: String
 	public var tool: String
 	public var kind: Kind
 	/// What it is for, in the model's words.
@@ -51,8 +53,10 @@ public struct Step: Hashable, Sendable, Identifiable {
 	public var startedAt: Date?
 	public var endedAt: Date?
 
-	public init(call: Entry.Block, in entry: String? = nil, at date: Date?) {
-		id = call.id ?? ""
+	/// Some models number their calls anew in each reply, so `id` names the place of the call and not the call.
+	public init(call: Entry.Block, id: String, in entry: String? = nil, at date: Date?) {
+		self.id = id
+		self.call = call.id ?? ""
 		source = entry
 		tool = call.name ?? ""
 		arguments = call.arguments ?? [:]

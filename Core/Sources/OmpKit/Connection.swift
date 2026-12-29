@@ -28,7 +28,12 @@ public actor Connection {
 	private let key: any DeviceKey
 	private let network: NetworkPath
 	private var socket: Socket?
-	private var waiting: [String: @Sendable (Result<Data, any Error>) -> Void] = [:]
+	private struct Waiting {
+		/// The session that was asked; nil for the PC itself.
+		var pid: Int?
+		var finish: @Sendable (Result<Data, any Error>) -> Void
+	}
+	private var waiting: [String: Waiting] = [:]
 	private var calls = 0
 	private var running: Task<Void, Never>?
 	private var pause: Task<Void, Never>?
@@ -36,7 +41,6 @@ public actor Connection {
 	/// When the PC was last heard of.
 	private var heard = ContinuousClock.now
 	private var watching: Task<Void, Never>?
-	private let paths = NWPathMonitor()
 
 	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
 		self.pc = pc
@@ -56,7 +60,8 @@ public actor Connection {
 	private func watch() async {
 		await withTaskGroup(of: Void.self) { group in
 			group.addTask {
-				for await path in self.paths.dropFirst() where path.status == .satisfied { await self.check() }
+				// A monitor that was stopped tells nothing more, so each start has its own.
+				for await path in NWPathMonitor().dropFirst() where path.status == .satisfied { await self.check() }
 			}
 			group.addTask {
 				while !Task.isCancelled {
@@ -156,14 +161,14 @@ public actor Connection {
 		socket = nil
 		let unanswered = waiting.values
 		waiting = [:]
-		for answer in unanswered { answer(.failure(LinkError.disconnected)) }
+		for request in unanswered { request.finish(.failure(LinkError.disconnected)) }
 	}
 
 	// MARK: Requests
 
 	/// Runs an RPC command in an open session.
 	public func call<Command: WireCommand>(_ command: Command, in pid: Int) async throws -> Command.Response {
-		let data = try await request { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) }
+		let data = try await request(of: pid) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) }
 		let answer = try JSONDecoder().decode(SessionAnswer<Command.Response>.self, from: data).f
 		guard answer.success == true else { throw LinkError.refused(answer.error ?? "\(Command.name) failed") }
 		if let result = answer.data { return result }
@@ -196,13 +201,13 @@ public actor Connection {
 		try await socket.send(HubRequest(op: op, pid: pid))
 	}
 
-	private func request(_ message: (String) -> some Encodable & Sendable) async throws -> Data {
+	private func request(of pid: Int? = nil, _ message: (String) -> some Encodable & Sendable) async throws -> Data {
 		guard let socket else { throw LinkError.disconnected }
 		calls += 1
 		let id = "c\(calls)"
 		let frame = message(id)
 		return try await withCheckedThrowingContinuation { continuation in
-			waiting[id] = { continuation.resume(with: $0) }
+			waiting[id] = Waiting(pid: pid) { continuation.resume(with: $0) }
 			Task {
 				do { try await socket.send(frame) } catch { answer(id, .failure(LinkError.disconnected)) }
 			}
@@ -210,7 +215,7 @@ public actor Connection {
 	}
 
 	private func answer(_ id: String, _ result: Result<Data, any Error>) {
-		waiting.removeValue(forKey: id)?(result)
+		waiting.removeValue(forKey: id)?.finish(result)
 	}
 
 	// MARK: Frames
@@ -231,7 +236,11 @@ public actor Connection {
 		switch head.t {
 		case "sessions": emit.yield(.sessions(try JSONDecoder().decode(SessionListChange.self, from: data)))
 		case "result": if let id = head.id { answer(id, .success(data)) }
-		case "closed": if let pid = head.pid { emit.yield(.closed(pid: pid)) }
+		case "closed":
+			guard let pid = head.pid else { break }
+			// Nobody is there any more to answer what it was asked.
+			for id in waiting.filter({ $0.value.pid == pid }).keys { answer(id, .failure(LinkError.disconnected)) }
+			emit.yield(.closed(pid: pid))
 		case "error": throw LinkError.refused(head.message ?? "The PC refused the connection.")
 		default: break
 		}

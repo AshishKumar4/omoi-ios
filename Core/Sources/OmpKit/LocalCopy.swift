@@ -27,7 +27,7 @@ struct LocalCopy: Sendable {
 	private static let writes = DispatchQueue(label: "omp.local-copy", qos: .utility)
 
 	/// Returns once everything saved so far is on disk.
-	func flush() { Self.writes.sync {} }
+	func flush() async { await withCheckedContinuation { done in Self.writes.async { done.resume() } } }
 
 	init(of pc: PairedPC) {
 		folder = URL.applicationSupportDirectory.appending(path: "copy-\(pc.device)", directoryHint: .isDirectory)

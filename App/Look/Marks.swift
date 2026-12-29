@@ -183,7 +183,8 @@ struct Face: View {
 	var body: some View {
 		let color = Color.own(name)
 		let bits = name.stableHash
-		Canvas { context, space in
+		// SwiftUI may draw it on a thread of its own, where code of the main actor ends the app.
+		Canvas { @Sendable context, space in
 			let cell = space.width / 6.4
 			for row in 0..<5 {
 				for column in 0..<3 where bits >> UInt64(row * 3 + column) & 1 == 1 || (row == 2 && column == 1) {

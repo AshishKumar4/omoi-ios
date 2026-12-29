@@ -3,7 +3,7 @@ import Testing
 
 @testable import OmpKit
 
-@Test func theCopyOpensWhatWasSaved() throws {
+@Test func theCopyOpensWhatWasSaved() async throws {
 	let copy = LocalCopy(of: PairedPC(endpoint: Endpoint(host: "a", port: 1, fingerprint: ""), device: "test-\(UUID().uuidString)", name: "a"))
 	defer { copy.remove() }
 	let list = #"[{"pid":7,"sessionId":"s","project":"/a/b","status":"idle","line":"Done.","since":1798420925405,"runningAgents":0,"controllable":true}]"#
@@ -12,7 +12,7 @@ import Testing
 	let entries = try [JSONDecoder().decode(Entry.self, from: Data(entry.utf8))]
 	copy.save(sessions)
 	copy.save(LocalCopy.Conversation(entries: entries, hasMore: true, outbox: [Pending(text: "later")]), of: "s")
-	copy.flush()
+	await copy.flush()
 	#expect(copy.sessions() == sessions)
 	#expect(copy.conversation("s")?.entries == entries)
 	#expect(copy.conversation("s")?.outbox.map(\.text) == ["later"])

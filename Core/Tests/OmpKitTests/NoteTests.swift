@@ -3,6 +3,16 @@ import Testing
 
 @testable import OmpKit
 
+@Test func aNoteStaysWithItsWordsWhenTheTextGrows() {
+	let shown = "One\n    two = 2\nthree"
+	let note = Note(on: NSRange(shown.range(of: "    two = 2\n")!, in: shown), of: shown, text: "Why?")
+	#expect(note.quote == "    two = 2" && note.anchored(in: shown + " and four") == note)
+	let moved = note.anchored(in: "Zero\n" + shown)
+	#expect(moved.id == note.id && moved.range?.location == 9 && moved.text == "Why?")
+	let gone = note.anchored(in: "Short")
+	#expect(gone.range == nil && gone.quote == "    two = 2")
+}
+
 @Test func commentsBecomeOneMessage() {
 	let shown = "Café 🚀 plan\nUse `x`\nand y\nEnd"
 	let part = { (words: String) in NSRange(shown.range(of: words)!, in: shown) }

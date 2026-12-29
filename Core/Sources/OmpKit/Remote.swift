@@ -59,21 +59,24 @@ public final class Remote {
 		await connection.start()
 	}
 	public func stop() async {
-		save()
+		await save()
 		await connection.stop()
 	}
 	/// Keeps everything on the phone, as before it sleeps.
-	public func save() {
+	public func save() async {
 		for session in open.values { session.save() }
 		copy.save(sessions)
-		copy.flush()
+		await copy.flush()
 	}
 	public func check() async { await connection.check() }
 
 	/// The session, opened on first use.
 	public func session(_ first: Int) -> Session {
 		let pid = current(first)
-		if let session = open[pid] { return session }
+		if let session = open[pid] {
+			session.left = nil
+			return session
+		}
 		if let session = warmed, session.pid == pid {
 			// It is being followed already.
 			open[pid] = session
@@ -133,10 +136,14 @@ public final class Remote {
 		if open[pid] == nil { await connection.close(pid) }
 	}
 
-	/// Stops following a session that is not on screen. What waits to be sent keeps it open.
+	/// Stops following a session that is not on screen, once what waits to be sent has gone out.
 	public func close(_ first: Int) async {
 		let pid = current(first)
-		guard let session = open[pid], session.outbox.isEmpty else { return }
+		guard let session = open[pid] else { return }
+		guard !session.isSending else {
+			session.left = { [weak self] in Task { await self?.close(first) } }
+			return
+		}
 		session.save()
 		open[pid] = nil
 		await connection.close(pid)

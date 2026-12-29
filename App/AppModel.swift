@@ -71,11 +71,12 @@ final class AppModel {
 	private func leave(_ remote: Remote) {
 		endErrand()
 		errand = UIApplication.shared.beginBackgroundTask { [weak self] in
-			// iOS wants it back sooner.
+			// iOS wants it back sooner, and ends an app that has not given it back when this returns.
 			self?.leaving?.cancel()
-			Task { await remote.stop(); self?.endErrand() }
+			self?.endErrand()
 		}
 		leaving = Task { [weak self] in
+			await remote.save()
 			try? await Task.sleep(for: .seconds(25))
 			if Task.isCancelled { return }
 			await remote.stop()
@@ -99,7 +100,6 @@ final class AppModel {
 			await remote.start()
 			await remote.check()
 		case .background:
-			remote.save()
 			leave(remote)
 		default: break
 		}

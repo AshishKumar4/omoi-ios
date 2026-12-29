@@ -7,44 +7,59 @@ struct Passage: Identifiable {
 	let text: String
 	/// Shown as it is, not as Markdown.
 	let isPlain: Bool
-	/// Which of its Markdown blocks was held.
-	let block: Int
-	/// Whose text it is, in words to the one who gets the comments.
+	/// Which of its Markdown blocks was held; nil stands for all of it.
+	let block: Int?
+	/// Whose text it is, in words to the one who gets the comments, when it is not the recipient's own.
+	let source: String?
+	/// The row it stands in; none has a reply that is still being written.
+	let row: String?
+}
+
+/// Who gets the comments on a text. It is settled when the text opens: what a session or an agent does meanwhile must
+/// not send them to someone else.
+struct Recipient {
+	/// How the text is called to them.
 	let source: String
+	/// Nil where nobody can be written to. It throws why the comments did not arrive.
+	let send: (@MainActor (String) async throws -> Void)?
 }
 
 /// Opens a text as a page to select in, copy from and comment on.
 ///
-/// The conversation is laid out upside down, and the menus of the system lift a mirrored picture out of it. Its texts
-/// open on a page of their own instead, where one selection can also reach over many paragraphs.
+/// The conversation is laid out upside down, and what the menus of the system lift out of it comes out crushed. Its
+/// texts open on a page of their own instead, where one selection can also reach over many paragraphs.
 struct Read: Equatable {
-	var source = "your reply"
+	/// The conversation whose texts these are.
+	var conversation = ""
 	var open: @MainActor (Passage) -> Void = { _ in }
-	nonisolated static func == (a: Self, b: Self) -> Bool { a.source == b.source }
+	nonisolated static func == (a: Self, b: Self) -> Bool { a.conversation == b.conversation }
 }
 
 extension EnvironmentValues {
 	@Entry var read = Read()
+	/// The row of the conversation a text stands in.
+	@Entry var row: String?
 }
 
 extension View {
 	/// Held, it opens `text` with this part of it selected.
-	func opensToRead(_ text: String, isPlain: Bool = false, block: Int = 0, from source: String? = nil) -> some View {
+	func opensToRead(_ text: String, isPlain: Bool = false, block: Int? = nil, from source: String? = nil) -> some View {
 		modifier(Held(text: text, isPlain: isPlain, block: block, source: source))
 	}
 
-	/// The texts in it can be held; the comments on them go to `send`.
-	func readsTexts(of source: String = "your reply", send: ((String) -> Void)?) -> some View {
-		modifier(Reading(source: source, send: send))
+	/// The texts in it can be held. Comments on them that were not sent stay with `conversation`.
+	func readsTexts(in conversation: String, recipient: @escaping () -> Recipient) -> some View {
+		modifier(Reading(conversation: conversation, recipient: recipient))
 	}
 }
 
 private struct Held: ViewModifier {
 	let text: String
 	let isPlain: Bool
-	let block: Int
+	let block: Int?
 	let source: String?
 	@Environment(\.read) private var read
+	@Environment(\.row) private var row
 
 	func body(content: Content) -> some View {
 		content
@@ -53,26 +68,56 @@ private struct Held: ViewModifier {
 			.accessibilityAction(named: "Select text", open)
 	}
 
-	private func open() { read.open(Passage(text: text, isPlain: isPlain, block: block, source: source ?? read.source)) }
+	private func open() { read.open(Passage(text: text, isPlain: isPlain, block: block, source: source, row: row)) }
 }
 
 private struct Reading: ViewModifier {
-	let source: String
-	let send: ((String) -> Void)?
-	@State private var passage: Passage?
+	let conversation: String
+	let recipient: () -> Recipient
+	@State private var opened: Opened?
+
+	private struct Opened: Identifiable {
+		let passage: Passage
+		let conversation: String
+		let recipient: Recipient
+		var id: UUID { passage.id }
+	}
 
 	func body(content: Content) -> some View {
 		content
-			.environment(\.read, Read(source: source) { passage = $0 })
-			.sheet(item: $passage) { ReaderSheet(passage: $0, send: send) }
-			.sensoryFeedback(.impact(weight: .medium), trigger: passage?.id) { $1 != nil }
+			.environment(\.read, Read(conversation: conversation) { opened = Opened(passage: $0, conversation: conversation, recipient: recipient()) })
+			.sheet(item: $opened) { ReaderSheet(passage: $0.passage, conversation: $0.conversation, recipient: $0.recipient) }
+			.sensoryFeedback(.impact(weight: .medium), trigger: opened?.id) { $1 != nil }
+	}
+}
+
+/// Notes on a text that were not sent yet, for as long as the app runs.
+@MainActor private struct Draft {
+	let row: String?
+	let text: String
+	let isPlain: Bool
+	let notes: [Note]
+
+	private static var all: [String: [Draft]] = [:]
+
+	/// Also those on a reply that has gone on since.
+	private static func isOf(_ passage: Passage) -> (Draft) -> Bool {
+		{ $0.isPlain == passage.isPlain && ($0.row == nil || $0.row == passage.row) && passage.text.hasPrefix($0.text) }
+	}
+
+	static func notes(on passage: Passage, in conversation: String) -> [Note] { all[conversation]?.first(where: isOf(passage))?.notes ?? [] }
+
+	static func keep(_ notes: [Note], on passage: Passage, in conversation: String) {
+		all[conversation, default: []].removeAll(where: isOf(passage))
+		if !notes.isEmpty { all[conversation, default: []].append(Draft(row: passage.row, text: passage.text, isPlain: passage.isPlain, notes: notes)) }
 	}
 }
 
 /// The page: the text above, and a line to comment on what is selected in it.
 private struct ReaderSheet: View {
 	let passage: Passage
-	let send: ((String) -> Void)?
+	let conversation: String
+	let recipient: Recipient
 	private let page: Manuscript
 	@State private var selection: NSRange
 	@State private var notes: [Note]
@@ -81,18 +126,19 @@ private struct ReaderSheet: View {
 	/// The note it changes.
 	@State private var editing: Note.ID?
 	@State private var copies = 0
+	@State private var isSending = false
+	@State private var problem: String?
 	@FocusState private var isWriting: Bool
 	@Environment(\.dismiss) private var dismiss
 
-	/// Notes on a text that were not sent yet.
-	private static var drafts: [String: [Note]] = [:]
-
-	init(passage: Passage, send: ((String) -> Void)?) {
+	init(passage: Passage, conversation: String, recipient: Recipient) {
 		self.passage = passage
-		self.send = send
-		page = Manuscript(passage)
+		self.conversation = conversation
+		self.recipient = recipient
+		let page = Manuscript(passage)
+		self.page = page
 		_selection = State(initialValue: page.range(of: passage.block))
-		_notes = State(initialValue: Self.drafts[passage.text] ?? [])
+		_notes = State(initialValue: Draft.notes(on: passage, in: conversation).map { $0.anchored(in: page.text.string) })
 	}
 
 	private var isBlank: Bool { comment.allSatisfy(\.isWhitespace) }
@@ -100,7 +146,7 @@ private struct ReaderSheet: View {
 		let line = page.text.string.firstLine
 		let start = line.prefix(48)
 		let words = start.count < line.count ? start[..<(start.lastIndex(of: " ") ?? start.endIndex)] + "…" : start
-		return notes.feedback(on: "\(passage.source) that begins with \"\(words)\"")
+		return notes.feedback(on: "\(passage.source ?? recipient.source) that begins with \"\(words)\"")
 	}
 
 	var body: some View {
@@ -114,7 +160,9 @@ private struct ReaderSheet: View {
 		.background(Color.page)
 		.sheetLook()
 		.sensoryFeedback(.success, trigger: copies)
-		.onChange(of: notes) { Self.drafts[passage.text] = notes.isEmpty ? nil : notes }
+		.interactiveDismissDisabled(isSending)
+		// What is typed and not added yet counts as well.
+		.onDisappear { if !isBlank { add() } }
 	}
 
 	private var head: some View {
@@ -135,7 +183,7 @@ private struct ReaderSheet: View {
 			}
 			HStack(alignment: .bottom, spacing: 8) {
 				if let editing {
-					tool("Remove this comment", "trash", color: .bad) { notes.removeAll { $0.id == editing }; finish() }
+					tool("Remove this comment", "trash", color: .bad) { keep(notes.filter { $0.id != editing }); finish() }
 				} else {
 					tool(selection.length > 0 ? "Copy the selection" : "Copy all", copies > 0 ? "checkmark" : "square.on.square", color: copies > 0 ? .good : .ink, copy)
 				}
@@ -151,18 +199,17 @@ private struct ReaderSheet: View {
 			.padding(.vertical, 5)
 			.background(Color.raised, in: .rect(cornerRadius: 25))
 			.padding(.horizontal, 14)
-			if !notes.isEmpty, let send {
-				Button(notes.count == 1 ? "Send the comment" : "Send \(notes.count) comments") {
-					if !isBlank { add() }
-					send(feedback)
-					notes = []
-					dismiss()
-				}
-				.buttonStyle(ProminentButton())
-				.padding(.horizontal, 14)
+			if let problem { Text(problem).font(.meta).foregroundStyle(Color.bad).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20) }
+			if !notes.isEmpty, let send = recipient.send {
+				Button(notes.count == 1 ? "Send the comment" : "Send \(notes.count) comments") { deliver(send) }
+					.buttonStyle(ProminentButton())
+					.disabled(isSending)
+					.padding(.horizontal, 14)
 			}
 		}
 		.padding(.vertical, 10)
+		// What is written now would not be in what is on its way.
+		.disabled(isSending)
 		.overlay(alignment: .top) { Rectangle().fill(Color.hair).frame(height: 0.7) }
 		.animation(.snappy, value: notes)
 		.onChange(of: selection) { copies = 0 }
@@ -197,7 +244,28 @@ private struct ReaderSheet: View {
 		copies += 1
 	}
 
+	/// The notes stay until they have arrived.
+	private func deliver(_ send: @escaping @MainActor (String) async throws -> Void) {
+		if !isBlank { add() }
+		(isSending, problem) = (true, nil)
+		Task {
+			do {
+				try await send(feedback)
+				keep([])
+				dismiss()
+			} catch { problem = error.localizedDescription }
+			isSending = false
+		}
+	}
+
+	private func keep(_ notes: [Note]) {
+		self.notes = notes
+		Draft.keep(notes, on: passage, in: conversation)
+	}
+
 	private func edit(_ note: Note) {
+		// What was being written is not lost to another note.
+		if !isBlank { add() }
 		editing = note.id
 		comment = note.text
 		selection = note.range ?? NSRange()
@@ -206,7 +274,13 @@ private struct ReaderSheet: View {
 
 	private func add() {
 		let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-		if let index = notes.firstIndex(where: { $0.id == editing }) { notes[index].text = text } else { notes.append(Note(on: selection, of: page.text.string, text: text)) }
+		if editing == nil { keep(notes + [Note(on: selection, of: page.text.string, text: text)]) } else {
+			keep(notes.map { note in
+				var note = note
+				if note.id == editing { note.text = text }
+				return note
+			})
+		}
 		finish()
 	}
 
@@ -268,7 +342,10 @@ private struct ReaderSheet: View {
 		blocks = ranges
 	}
 
-	func range(of block: Int) -> NSRange { blocks.indices.contains(block) ? blocks[block] : NSRange() }
+	func range(of block: Int?) -> NSRange {
+		guard let block else { return NSRange(location: 0, length: text.length) }
+		return blocks.indices.contains(block) ? blocks[block] : NSRange()
+	}
 	/// What is selected, or everything.
 	func part(_ range: NSRange) -> String { range.length > 0 ? (text.string as NSString).substring(with: range) : text.string }
 
@@ -354,7 +431,7 @@ private struct SelectableText: UIViewRepresentable {
 			textStorage.removeAttribute(.backgroundColor, range: all)
 			textStorage.removeAttribute(.textItemTag, range: all)
 			for note in notes {
-				guard let range = note.range else { continue }
+				guard let range = note.range, NSMaxRange(range) <= textStorage.length else { continue }
 				textStorage.addAttributes([.backgroundColor: UIColor(Color.attention.opacity(0.28)), .textItemTag: note.id.uuidString], range: range)
 			}
 			if let writing, writing.length > 0 { textStorage.addAttribute(.backgroundColor, value: UIColor(Color.accent.opacity(0.35)), range: writing) }

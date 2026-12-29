@@ -15,7 +15,9 @@ struct RowView: View {
 	let context: RowContext
 	@Environment(\.reveal) private var reveal
 
-	var body: some View {
+	var body: some View { content.environment(\.row, row.id) }
+
+	@ViewBuilder private var content: some View {
 		switch row {
 		case .prompt(_, let prompt): PromptBubble(prompt: prompt)
 		case .thoughts(_, let texts, let isNewest): ThoughtRow(text: texts.joined(separator: "\n\n"), isNewest: isNewest)
@@ -284,7 +286,8 @@ private struct ItemRow: View {
 			.foregroundStyle(Color.bad)
 			.contentShape(.rect)
 			.onTapGesture { reveal { isOpen.toggle() } }
-		case .note(let text): line(icon: "info.circle.fill", color: .faint, title: text.firstLine) { Text(text).font(.text(14)).foregroundStyle(Color.quiet) }
+			.opensToRead(text, isPlain: true, from: "the error")
+		case .note(let text): line(icon: "info.circle.fill", color: .faint, title: text.firstLine) { Text(text).font(.text(14)).foregroundStyle(Color.quiet).opensToRead(text, isPlain: true, from: "the note") }
 		}
 	}
 
@@ -317,6 +320,7 @@ private struct AskedRow: View {
 					Text(answer.question ?? "").font(.text(15)).foregroundStyle(Color.quiet)
 					if let given = answer.answer { Text(given).font(.text(15.5, .semibold)).foregroundStyle(Color.accent) } else if step.isRunning || step.failed { Text(step.isRunning ? "Waits for your answer" : "Not answered").font(.text(14, .semibold)).foregroundStyle(Color.attention) }
 				}
+				.opensToRead([answer.question, answer.answer].compactMap(\.self).joined(separator: "\n\n"), from: "your question")
 			}
 		}
 		.padding(.leading, 13)
@@ -356,7 +360,7 @@ private struct StepDetail: View {
 			default:
 				if let body = step.body ?? (step.subject.isEmpty ? nil : step.subject) { Text(body.painted(as: step.language)).font(.code).lineSpacing(2.5).foregroundStyle(Color.ink).lineLimit(24).opensToRead(body, isPlain: true, from: "the \(step.kind == .run ? "command" : "code")") }
 				let output = [step.output, step.outputTail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n…\n")
-				if !output.isEmpty { Output(text: output).opensToRead(output, isPlain: true, from: "the output") }
+				if !output.isEmpty { Output(text: output) }
 			}
 			HStack(spacing: 16) {
 				if isLoading { ProgressView().controlSize(.small) }
@@ -375,7 +379,7 @@ private struct StepDetail: View {
 			async let called = try? load(source)
 			async let ended = try? load(result)
 			var full = shown
-			if let call = await called?.blocks.first(where: { $0.id == shown.id }) { full = Step(call: call, in: source, at: shown.startedAt) }
+			if let call = await called?.blocks.first(where: { $0.id == shown.call }) { full = Step(call: call, id: shown.id, in: source, at: shown.startedAt) }
 			if let entry = await ended { full.end(with: entry) } else { return }
 			whole = full
 		}
@@ -417,7 +421,7 @@ struct Output: View {
 
 	var body: some View {
 		let lines = text.lastLines(14)
-		if !lines.isEmpty { OutputLines(lines: lines).padding(.horizontal, 10).padding(.vertical, 8).background(Color.card, in: .rect(cornerRadius: 9, style: .continuous)) }
+		if !lines.isEmpty { OutputLines(lines: lines).padding(.horizontal, 10).padding(.vertical, 8).background(Color.card, in: .rect(cornerRadius: 9, style: .continuous)).opensToRead(text, isPlain: true, from: "the output") }
 	}
 }
 

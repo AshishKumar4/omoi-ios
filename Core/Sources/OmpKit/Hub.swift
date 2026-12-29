@@ -125,7 +125,10 @@ public struct HubRequest: Encodable, Sendable {
 		.init(op: "start", cwd: cwd, sessionId: sessionId)
 	}
 	public static func stats(over range: StatsRange) -> Self { .init(op: "stats", range: range.rawValue) }
-	public static func end(_ pid: Int) -> Self { .init(op: "end", pid: pid) }
+	/// A report of iOS about a crash of the app.
+	public static func crash(_ report: JSONValue) -> Self { .init(op: "crash", value: report) }
+	/// Ends it only while it still shows that conversation.
+	public static func end(_ pid: Int, showing sessionId: String?) -> Self { .init(op: "end", pid: pid, sessionId: sessionId) }
 	public static func set(_ setting: String, to value: JSONValue) -> Self { .init(op: "set", setting: setting, value: value) }
 	/// Sets an account aside, for good or until then; for all models or one family.
 	public static func hold(_ provider: String, _ credentialId: Int, until: Date? = nil, family: String? = nil) -> Self {

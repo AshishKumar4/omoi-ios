@@ -1,5 +1,6 @@
 import OmpKit
 import OmpRpc
+import ImageIO
 import PhotosUI
 import SwiftUI
 
@@ -150,13 +151,8 @@ struct Composer: View {
 		guard !items.isEmpty else { return }
 		picked = []
 		for item in items {
-			guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else { continue }
-			let scale = min(1, 1568 / max(image.size.width, image.size.height))
-			let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
-			let format = UIGraphicsImageRendererFormat()
-			format.scale = 1
-			let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-			if let jpeg = small.jpegData(compressionQuality: 0.8) { photos.append(Photo(data: jpeg, preview: small)) }
+			guard let data = try? await item.loadTransferable(type: Data.self), let sent = await data.picture(within: 1568)?.jpegData(compressionQuality: 0.8) else { continue }
+			if let preview = await data.picture(within: 180) { photos.append(Photo(data: sent, preview: preview)) }
 		}
 	}
 
@@ -188,5 +184,14 @@ struct OutputSheet: View {
 				.font(.mono(12)).lineSpacing(2.5).foregroundStyle(isFile ? Color.ink : .quiet).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
 			ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up").font(.text(15, .semibold)) }.foregroundStyle(Color.accent)
 		}
+	}
+}
+
+extension Data {
+	/// The picture in it, upright and no longer than `side`, without ever having all of it in memory.
+	@concurrent fileprivate func picture(within side: Int) async -> UIImage? {
+		let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: side, kCGImageSourceShouldCacheImmediately: true]
+		guard let source = CGImageSourceCreateWithData(self as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+		return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
 	}
 }

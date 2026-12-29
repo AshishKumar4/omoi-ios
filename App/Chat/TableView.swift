@@ -161,7 +161,7 @@ private struct SideFade: ViewModifier {
 
 	func body(content: Content) -> some View {
 		content
-			.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.x + $0.containerSize.width < $0.contentSize.width - 2 } action: { hasMore = $1 }
+			.onScrollGeometryChange(for: Bool.self) { @Sendable in $0.contentOffset.x + $0.containerSize.width < $0.contentSize.width - 2 } action: { hasMore = $1 }
 			.mask { HStack(spacing: 0) { Rectangle(); LinearGradient(colors: [.black, .black.opacity(hasMore ? 0 : 1)], startPoint: .leading, endPoint: .trailing).frame(width: 26) } }
 	}
 }

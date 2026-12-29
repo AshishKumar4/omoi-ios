@@ -135,8 +135,12 @@ private struct AgentTranscript: View {
 			.ignoresSafeArea()
 			.fadesUnderEars(reach: 34)
 			// An agent that has finished reads nothing more; its session does.
-			.readsTexts(of: isRunning ? "your reply" : "what \(id) wrote") { text in
-				if isRunning { run(Wire.Command.SteerSubagent(subagentId: id, message: text)) } else { session.send(text) }
+			.readsTexts(in: "\(session.sessionId ?? "\(session.pid)")/\(id)") {
+				guard isRunning else { return Recipient(source: "what \(id) wrote", send: session.sendsHere) }
+				return Recipient(source: "your reply") { text in
+					guard isRunning else { throw LinkError.refused("\(id) has finished meanwhile. Open the text again, and your comments go to its session.") }
+					_ = try await session.run(Wire.Command.SteerSubagent(subagentId: id, message: text))
+				}
 			}
 		}
 		.background { ZStack(alignment: .top) { Color.page; EllipticalGradient(colors: [.own(id).opacity(0.22), .clear], center: .top, endRadiusFraction: 0.9).frame(height: 360) }.ignoresSafeArea() }

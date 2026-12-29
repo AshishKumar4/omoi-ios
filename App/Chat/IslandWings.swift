@@ -26,7 +26,7 @@ struct IslandWings: View {
 		Button(action: open) {
 			HStack(spacing: 0) {
 				HStack(spacing: -11) {
-					ForEach(faces.prefix(2), id: \.self) { Face(name: $0, size: 21).background(.black, in: .rect(cornerRadius: 8)) }
+					ForEach(Array(faces.prefix(2).enumerated()), id: \.offset) { Face(name: $1, size: 21).background(.black, in: .rect(cornerRadius: 8)) }
 				}
 				.frame(width: Stage.wing)
 				Color.clear.frame(width: Stage.island.width)
