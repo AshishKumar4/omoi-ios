@@ -146,11 +146,11 @@ struct LocalCopy: Sendable {
 	private func write(_ value: some Encodable, as name: String) throws {
 		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 		#if canImport(Darwin)
-			// It is in no backup; Linux has none to keep it out of.
+			// It is in no backup; Linux has none to keep it out of. A mark for the backup does not hold a message back.
 			var folder = folder
 			var values = URLResourceValues()
 			values.isExcludedFromBackup = true
-			try folder.setResourceValues(values)
+			try? folder.setResourceValues(values)
 		#endif
 		try JSONEncoder().encode(value).write(to: file(name), options: Self.protection)
 	}
