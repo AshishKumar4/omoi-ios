@@ -103,6 +103,19 @@
 		await remote.forget()
 	}
 
+	/// Over ssh a network can go away without a word: the hub is asked, and one that answers nothing in time is closed.
+	@Test func anSSHLinkThatAnswersNothingIsClosed() async throws {
+		let ready = #"echo '{"t":"ready","v":1}'"#
+		let answering = PipeLink(.init(executable: URL(filePath: "/bin/sh"), arguments: ["-c", #"\#(ready); while read line; do echo '{"t":"result","id":"alive","error":"Unknown request: alive"}'; done"#], environment: nil, place: "a", isSSH: true))
+		try await answering.open()
+		#expect(await answering.answers(within: 3))
+		answering.close()
+		let silent = PipeLink(.init(executable: URL(filePath: "/bin/sh"), arguments: ["-c", "\(ready); cat >/dev/null"], environment: nil, place: "b", isSSH: true))
+		try await silent.open()
+		#expect(await !silent.answers(within: 0.5))
+		await #expect(throws: (any Error).self) { while true { _ = try await silent.receive() } }
+	}
+
 	/// What a shell or ssh wrote last says why a computer is away: as a sentence where the case is known, and the
 	/// computer is not asked again until the user did something about it.
 	@Test @MainActor func aPipeThatEndsSaysWhy() async throws {

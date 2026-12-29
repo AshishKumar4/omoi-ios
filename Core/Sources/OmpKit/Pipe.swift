@@ -26,6 +26,8 @@
 			var errors = Data()
 			var hasLaunched = false
 			var hasExited = false
+			/// When the hub last wrote a line.
+			var heard = ContinuousClock.now
 			var exits: [CheckedContinuation<Void, Never>] = []
 		}
 
@@ -84,8 +86,22 @@
 			return line
 		}
 
-		/// A process cannot lose a network on the way; ssh says so by itself once it notices.
-		public func answers(within _: Double) async -> Bool { process.isRunning }
+		/// Whether the hub still answers. Here a process cannot lose its way; over ssh the network can go away without a
+		/// word, so the hub is asked something, and any line from it in time is the answer. One that does not answer is
+		/// closed.
+		public func answers(within seconds: Double) async -> Bool {
+			guard process.isRunning else { return false }
+			guard command.isSSH else { return true }
+			let asked = ContinuousClock.now
+			// No request of that name exists: the hub answers that it does not know it, at once.
+			try? await send(Data(#"{"id":"alive","op":"alive"}"#.utf8))
+			while asked.duration(to: .now) < .seconds(seconds) {
+				if state.withLock({ $0.heard > asked }) { return true }
+				try? await Task.sleep(for: .milliseconds(50))
+			}
+			close()
+			return false
+		}
 
 		/// The end of its input ends the hub at once; ssh is ended as well, which may wait for a network that is gone.
 		public func close() {
@@ -119,7 +135,10 @@
 					while let end = state.buffer.firstIndex(of: 0x0A) {
 						let line = state.buffer[state.buffer.startIndex..<end]
 						state.buffer.removeSubrange(state.buffer.startIndex...end)
-						if !line.isEmpty { state.lines.append(Data(line)) }
+						if !line.isEmpty {
+							state.lines.append(Data(line))
+							state.heard = .now
+						}
 					}
 				}
 				guard let waiting = state.waiting, !state.lines.isEmpty || state.isOver else { return nil }
