@@ -104,13 +104,7 @@ public actor Connection {
 			if let attempt, attempt.since.duration(to: .now) > .seconds(3) { attempt.socket.close() }
 			return
 		}
-		// A ping over a dead network never ends by itself; closing the socket ends it.
-		let limit = Task {
-			try await Task.sleep(for: .seconds(seconds))
-			socket.close()
-		}
-		defer { limit.cancel() }
-		if (try? await socket.ping()) != nil { heard = .now }
+		if await socket.answers(within: seconds) { heard = .now }
 	}
 
 	private func run() async {

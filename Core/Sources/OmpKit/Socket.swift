@@ -68,12 +68,23 @@ struct Socket: Sendable {
 		}
 	}
 
-	func ping() async throws {
-		try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-			task.sendPing { error in
-				if let error { done.resume(throwing: error) } else { done.resume() }
-			}
+	/// Whether the PC answers in time. A connection that does not is closed.
+	func answers(within seconds: Double) async -> Bool {
+		// A stream, not a continuation: URLSession calls back a second time when the connection ends just then, which
+		// ended the app, and not at all when it had ended before.
+		let (answers, answer) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
+		let once: @Sendable (Bool) -> Void = {
+			answer.yield($0)
+			answer.finish()
 		}
+		task.sendPing { once($0 == nil) }
+		let limit = Task {
+			try await Task.sleep(for: .seconds(seconds))
+			close()
+			once(false)
+		}
+		defer { limit.cancel() }
+		return await answers.first { _ in true } ?? false
 	}
 
 	func close() {

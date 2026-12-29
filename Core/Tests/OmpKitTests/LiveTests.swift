@@ -23,14 +23,14 @@ private struct TestKey: DeviceKey {
 	}
 }
 
-/// Passes connections on to the PC, until it takes nothing from the phone any more.
+/// A SOCKS proxy, as Tailscale's in the app: it passes connections on to the PC, until it takes nothing from the phone
+/// any more. Through a proxy URLSession behaves in its own way when a connection ends.
 private final class Valve: @unchecked Sendable {
 	private let listener: NWListener
 	private let queue = DispatchQueue(label: "valve")
 	private let pc: NWEndpoint
 	private var links: [Link] = []
 	private var closed = 0
-	var port: Int { Int(listener.port!.rawValue) }
 
 	private final class Link { var isClosed = false }
 
@@ -42,6 +42,13 @@ private final class Valve: @unchecked Sendable {
 			listener.newConnectionHandler = { [weak self] in self?.pass($0) }
 			listener.start(queue: queue)
 		}
+	}
+
+	/// How to connect through it.
+	var configuration: URLSessionConfiguration {
+		let configuration = URLSessionConfiguration.ephemeral
+		configuration.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: listener.port!))]
+		return configuration
 	}
 
 	/// Closes it for the connections there are, and for as many of the next ones.
@@ -58,8 +65,15 @@ private final class Valve: @unchecked Sendable {
 		closed = max(0, closed - 1)
 		links.append(link)
 		for connection in [phone, out] { connection.start(queue: queue) }
-		copy(from: phone, to: out) { !link.isClosed }
-		copy(from: out, to: phone) { true }
+		// The greeting with its methods, then the request with an IPv4 address: whatever it asks for, it gets the PC.
+		phone.receive(minimumIncompleteLength: 3, maximumLength: 64) { _, _, _, _ in
+			phone.send(content: Data([5, 0]), completion: .idempotent)
+			phone.receive(minimumIncompleteLength: 10, maximumLength: 64) { _, _, _, _ in
+				phone.send(content: Data([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]), completion: .idempotent)
+				self.copy(from: phone, to: out) { !link.isClosed }
+				self.copy(from: out, to: phone) { true }
+			}
+		}
 	}
 
 	private func copy(from: NWConnection, to: NWConnection, while isOpen: @escaping () -> Bool) {
@@ -145,8 +159,9 @@ private final class Valve: @unchecked Sendable {
 	await remote.stop()
 	let valve = try await Valve(to: pc.endpoint)
 	var through = pc
-	(through.endpoint.host, through.endpoint.port) = ("127.0.0.1", valve.port)
-	let weak = Remote(through, key: key)
+	// Not an address of this computer: those are reached without the proxy.
+	through.endpoint.host = "10.99.99.99"
+	let weak = Remote(through, key: key) { valve.configuration }
 	await weak.start()
 	let held = weak.session(session.pid)
 	try await wait("the session through the valve") { weak.isCurrent && held.isCurrent }
