@@ -10,6 +10,8 @@ struct ChatStage: View {
 	var startsWithAgents = false
 	/// Opens another session in place of this one, or its agents.
 	var go: (Int, _ agents: Bool) -> Void = { _, _ in }
+	/// Shows the terminal it runs in.
+	var openTerminal: (Terminal, Terminal.Pane) -> Void = { _, _ in }
 	@Environment(\.dismiss) private var dismiss
 	@State private var showing: ChatPlace?
 	@State private var isAtEnd = true
@@ -99,21 +101,32 @@ struct ChatStage: View {
 						Text(label.topic ?? row?.folder ?? "").font(.system(size: 11.5)).foregroundStyle(Color.quiet).lineLimit(1)
 					}
 				}
-			} right: {
-				Button { showing = .controls } label: {
-					HStack(spacing: 8) {
-						VStack(alignment: .trailing, spacing: 0.5) {
-							Text(session.status.model?.name ?? "").font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
-							Text(remote.isLate ? "reconnecting" : session.status.thinkingLevel?.rawValue ?? "").font(.system(size: 11.5, weight: .medium)).foregroundStyle(remote.isLate ? Color.attention : .of(.magenta2))
+				} right: {
+					HStack(spacing: 2) {
+						// The terminal it runs in, where the PC tells its terminals.
+						if let row, let found = remote.terminal(of: row) {
+							Button("Its terminal", systemImage: "terminal") { openTerminal(found.terminal, found.pane) }
+								.labelStyle(.iconOnly)
+								.font(.system(size: 16, weight: .semibold))
+								.foregroundStyle(Color.ink)
+								.frame(width: 40, height: 44)
+								.contentShape(.rect)
 						}
-						let used = session.status.contextPercent ?? 0
-						Ring(left: Double(100 - min(used, 100)), width: 3).frame(width: 23, height: 23)
+						Button { showing = .controls } label: {
+							HStack(spacing: 8) {
+								VStack(alignment: .trailing, spacing: 0.5) {
+									Text(session.status.model?.name ?? "").font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+									Text(remote.isLate ? "reconnecting" : session.status.thinkingLevel?.rawValue ?? "").font(.system(size: 11.5, weight: .medium)).foregroundStyle(remote.isLate ? Color.attention : .of(.magenta2))
+								}
+								let used = session.status.contextPercent ?? 0
+								Ring(left: Double(100 - min(used, 100)), width: 3).frame(width: 23, height: 23)
+							}
+							.foregroundStyle(Color.ink)
+							.earTouch(.trailing)
+						}
+						.buttonStyle(.plain)
+						.accessibilityLabel("Session controls. \(100 - (session.status.contextPercent ?? 0)) percent of the context is free")
 					}
-					.foregroundStyle(Color.ink)
-					.earTouch(.trailing)
-				}
-				.buttonStyle(.plain)
-				.accessibilityLabel("Session controls. \(100 - (session.status.contextPercent ?? 0)) percent of the context is free")
 			}
 		.ignoresSafeArea(edges: .top)
 	}

@@ -5,7 +5,7 @@ import SwiftUI
 struct MainTabs: View {
 	let remote: Remote
 	@State var place = Place.sessions
-	@State private var path: [Int] = []
+	@State private var path: [Stop] = []
 	@State private var showing: Sheet?
 
 	enum Place { case sessions, usage, settings }
@@ -35,13 +35,15 @@ struct MainTabs: View {
 			}
 		}
 		.sensoryFeedback(.selection, trigger: place)
+		// The PC tells its terminals once it can; one without them shows none.
+		.onAppear { remote.followsTerminals = true }
 	}
 
 	private func open(_ pid: Int, agents: Bool = false) {
 		showing = nil
 		place = .sessions
 		remote.opensAgents = agents ? pid : nil
-		path = [pid]
+		path = [.session(pid)]
 	}
 
 	private var startBar: some View {

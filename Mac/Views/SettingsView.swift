@@ -17,6 +17,7 @@ struct SettingsView: View {
 
 private struct LookTab: View {
 	@Bindable private var look = Look.shared
+	@AppStorage("terminal.optionIsMeta") private var optionIsMeta = false
 
 	var body: some View {
 		Form {
@@ -38,6 +39,10 @@ private struct LookTab: View {
 				Text("Everything").tag(Look.Detail.everything)
 				Text("Steps").tag(Look.Detail.steps)
 				Text("Answers").tag(Look.Detail.answers)
+			}
+			Toggle(isOn: $optionIsMeta) {
+				Text("Option is Meta in terminals")
+				Text("Option then sends Meta to the program, as Alt does on Linux, and writes no special characters.")
 			}
 		}
 		.formStyle(.grouped)

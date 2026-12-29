@@ -3,7 +3,8 @@
 	import OmpRpc
 	import SwiftUI
 
-	/// One state of the design, chosen with OMP_DEMO: home, chat, text, think, done, open, island.
+	/// One state of the design, chosen with OMP_DEMO: home, chat, text, think, done, open, island; terminals, terminal,
+	/// terminal-wide, terminal-panes, terminal-top.
 	struct DemoScreen: View {
 		let name: String
 		private let remote: Remote
@@ -12,8 +13,17 @@
 
 		init(_ name: String) {
 			self.name = name
-			remote = Self.made ?? Demo.remote(name)
+			remote = Self.made ?? (name.hasPrefix("terminal") ? Self.computer() : Demo.remote(name))
 			Self.made = remote
+		}
+
+		/// A made-up PC on the wire, with terminals and their screens: they go through the same decoding and drawing as
+		/// real ones.
+		private static func computer() -> Remote {
+			let remote = Remote(name: "studio", copy: "demo-terminals", connection: Connection(watching: []) { Scripted.link(phone: true) })
+			remote.followsTerminals = true
+			Task { await remote.start() }
+			return remote
 		}
 
 		var body: some View {
@@ -24,6 +34,13 @@
 			case "usage": MainTabs(remote: remote, place: .usage)
 			case "settings": MainTabs(remote: remote, place: .settings)
 			case "themes": NavigationStack { ThemeGallery() }
+			case "terminals": MainTabs(remote: remote)
+			// Started here: the phone's size, the keyboard up.
+			case "terminal": NavigationStack { TerminalStage(remote: remote, terminalID: "@4", paneID: nil, startedHere: true) }
+			// One of the PC, wider than the phone: looked at as it is.
+			case "terminal-wide": NavigationStack { TerminalStage(remote: remote, terminalID: "@1", paneID: nil, startedHere: false) }
+			case "terminal-panes": NavigationStack { TerminalStage(remote: remote, terminalID: "@2", paneID: nil, startedHere: false) }
+			case "terminal-top": NavigationStack { TerminalStage(remote: remote, terminalID: "@2", paneID: "%3", startedHere: false) }
 			default: NavigationStack { ChatStage(remote: remote, session: remote.session(2)) }
 			}
 		}

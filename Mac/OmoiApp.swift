@@ -1,8 +1,10 @@
+import AppKit
 import OmpKit
 import SwiftUI
 
 @main
 struct OmoiApp: App {
+	@NSApplicationDelegateAdaptor private var quitting: Quitting
 	private let desk = Desk.shared
 	private let look = Look.shared
 
@@ -21,5 +23,17 @@ struct OmoiApp: App {
 		Settings {
 			SettingsView(desk: desk).preferredColorScheme(look.mode.scheme)
 		}
+	}
+}
+
+/// What is written and not sent yet is on disk before the app ends: a message typed just before ⌘Q is still there at
+/// the next start.
+final class Quitting: NSObject, NSApplicationDelegate {
+	func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+		Task { @MainActor in
+			await Desk.shared.save()
+			NSApp.reply(toApplicationShouldTerminate: true)
+		}
+		return .terminateLater
 	}
 }

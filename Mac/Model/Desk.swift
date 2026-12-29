@@ -131,17 +131,22 @@ enum Place: Codable, Hashable {
 
 	func computer(_ id: String) -> Computer? { computers.first { $0.id == id } }
 
+	/// Everything kept of each computer is written down.
+	func save() async {
+		for computer in computers { await computer.remote.save() }
+	}
+
 	func add(_ place: Place) async {
 		guard computer(place.id) == nil else { return }
 		let computer = Computer(place)
 		computers.append(computer)
-		save()
+		remember()
 		await computer.remote.start()
 	}
 
 	func remove(_ computer: Computer) async {
 		computers.removeAll { $0 === computer }
-		save()
+		remember()
 		await computer.remote.forget()
 	}
 
@@ -151,7 +156,8 @@ enum Place: Codable, Hashable {
 		UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Place].self, from: $0) } ?? [.here]
 	}
 
-	private func save() {
+	/// Which computers there are, in their order.
+	private func remember() {
 		guard keeps else { return }
 		UserDefaults.standard.set(try? JSONEncoder().encode(computers.map(\.place)), forKey: Self.key)
 	}

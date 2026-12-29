@@ -81,9 +81,5 @@ extension Computer {
 	}
 
 	/// The terminal a session runs in: the window with a pane on its terminal.
-	func terminal(of session: HubSession) -> (Terminal, Terminal.Pane)? {
-		guard let tty = session.tty else { return nil }
-		for terminal in remote.terminals { if let pane = terminal.panes.first(where: { $0.tty == tty }) { return (terminal, pane) } }
-		return nil
-	}
+	func terminal(of session: HubSession) -> (terminal: Terminal, pane: Terminal.Pane)? { remote.terminal(of: session) }
 }

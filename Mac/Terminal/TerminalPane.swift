@@ -16,13 +16,18 @@ struct TerminalPane: View {
 	let isFocused: Bool
 	/// Only looked at: the window keeps its size.
 	let looks: Bool
-	@State private var keys = TmuxKeys()
+	@State private var control: TerminalControl
 	@State private var host = TerminalHost.Model()
-	@State private var renaming: String?
-	@State private var ending: Ending?
 	@State private var finding: String?
 	@Environment(\.takesKeyboard) private var takesKeyboard
 	@Environment(\.keyboardAsked) private var keyboardAsked
+
+	init(computer: Computer, terminal: Terminal, pane: Terminal.Pane, desk: Desk, workspace: Workspace, part: UUID, isFocused: Bool, looks: Bool) {
+		(self.computer, self.terminal, self.pane, self.desk, self.workspace, self.part, self.isFocused, self.looks) = (computer, terminal, pane, desk, workspace, part, isFocused, looks)
+		_control = State(initialValue: TerminalControl(remote: computer.remote))
+	}
+
+	private var keys: TmuxKeys { control.keys }
 
 	var body: some View {
 		TerminalHost(computer: computer, terminal: terminal, first: pane, isFocused: isFocused && !looks, sizes: !looks, state: host, size: 13 * Look.shared.size, asked: keyboardAsked) { input, pane in
@@ -39,23 +44,15 @@ struct TerminalPane: View {
 					host.find("")
 				}.padding(12) } }
 		.overlay { if let ended = host.ended { Ended(reason: ended) { host.reopen() } } }
-		// Until the screen is here, what is typed goes nowhere, and the part says why.
+		// Until the screen is here, the part says what it waits for; what is typed meanwhile waits on the computer.
 		.overlay(alignment: .top) { if !host.isShown, host.ended == nil { waiting } }
 		.overlay(alignment: .top) { if host.onlyLooks, !isFocused, !looks { looking } }
 		.task(id: [computer.remote.isCurrent ? "on" : "off", terminal.server ?? ""]) { await keys.load(for: terminal, from: computer.remote) }
 		.onAppear { host.tookKeyboard = { if !looks { takesKeyboard() } } }
 		.onChange(of: isFocused) { if isFocused, !looks { host.takeSize() } }
 		.onChange(of: workspace.findsInTerminal) { if isFocused { finding = finding ?? "" } }
-		.alert("Rename the terminal", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-			TextField("Name", text: Binding(get: { renaming ?? "" }, set: { renaming = $0 }))
-			Button("Rename") { if let name = renaming { Task { _ = try? await computer.remote.ask(.rename(terminal.id, to: name)) } } }
-			Button("Cancel", role: .cancel) {}
-		}
-		.confirmationDialog(ending?.question ?? "", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), presenting: ending) { ending in
-			Button(ending.command == nil ? "Close" : "Go on", role: .destructive) { end(ending) }
-		} message: { _ in
-			Text("What runs there ends.")
-		}
+		.onChange(of: host.refused) { keys.say("Not sent: \(computer.name) is not reached now.") }
+		.asks(for: control)
 		.accessibilityElement(children: .contain)
 		.accessibilityLabel("Terminal \(terminal.title)")
 	}
@@ -83,86 +80,22 @@ struct TerminalPane: View {
 			.padding(.top, 8)
 	}
 
-	/// What a confirmation ends: asked about what showed then, so that what ends is what was asked about.
-	private struct Ending {
-		var question: String
-		/// The window and its panes, as they were shown.
-		var terminal: Terminal
-		var pane: Terminal.Pane
-		/// A command to run as it is written; nil closes the window or the pane.
-		var command: String?
-		var window: Bool
-	}
-
 	private func act(_ action: TmuxKeys.Action, on pane: Terminal.Pane) {
-		let remote = computer.remote
-		switch action {
-		case .tmux(let command): run(command, on: pane)
-		case .newWindow(let command):
-			let item = Item.terminal(computer: computer.id, id: terminal.id)
-			let (known, terminal, part) = (Set(remote.terminals.map(\.id)), terminal, part)
-			Task {
-				do { _ = try await remote.ask(.command(command, on: pane)) } catch { return keys.say(error.localizedDescription) }
-				// tmux opened it; here it opens once the list has it, where the keys were typed, if that still shows this.
-				for _ in 0..<50 {
-					if let new = remote.terminals.first(where: { !known.contains($0.id) && $0.server == terminal.server && $0.group == terminal.group }) {
-						return workspace.open(.terminal(computer: computer.id, id: new.id), in: part, replacing: item)
-					}
-					try? await Task.sleep(for: .milliseconds(100))
-				}
+		let (item, part, computer) = (Item.terminal(computer: computer.id, id: terminal.id), part, computer)
+		control.act(action, on: pane, of: terminal) { [workspace] other in
+			// Where the keys were typed, if that part still shows this window.
+			workspace.open(.terminal(computer: computer.id, id: other.id), in: part, replacing: item)
+		} own: { action in
+			switch action {
+			case .find: workspace.isFinding = true
+			case .sidebar: workspace.askSidebar()
+			case .zoomPane: host.zoom(pane)
+			case .copyMode: host.scrollMode(pane)
+			case .sendPrefix: if let prefix = keys.bindings?.prefix { host.send(.key(prefix), to: pane) }
+			// One window only: the sidebar's order.
+			case .nextWindow, .previousWindow: workspace.step(action == .nextWindow ? 1 : -1, in: Lineup(desk.computers).all)
+			default: break
 			}
-		case .nextWindow, .previousWindow, .lastWindow, .window: go(action)
-		case .find: workspace.isFinding = true
-		case .rename: renaming = terminal.name ?? terminal.title
-		case .closeWindow: ending = Ending(question: "Close \(terminal.title)?", terminal: terminal, pane: pane, command: nil, window: true)
-		case .closePane: ending = Ending(question: terminal.panes.count == 1 ? "Close \(terminal.title)?" : "Close this pane?", terminal: terminal, pane: pane, command: nil, window: terminal.panes.count == 1)
-		case .ending(let command, let question): ending = Ending(question: question, terminal: terminal, pane: pane, command: command, window: false)
-		case .sidebar: workspace.askSidebar()
-		case .zoomPane: host.zoom(pane)
-		case .copyMode: host.scrollMode(pane)
-		case .sendPrefix: if let prefix = keys.bindings?.prefix { host.send(.key(prefix), to: pane) }
-		case .allKeys: keys.showAll()
-		case .unknown(let command): keys.say("\(command) needs tmux itself.")
-		}
-	}
-
-	private func run(_ command: String, on pane: Terminal.Pane) {
-		Task {
-			do { _ = try await computer.remote.ask(.command(command, on: pane)) } catch { keys.say(error.localizedDescription) }
-		}
-	}
-
-	/// Windows of the same tmux session of the same server by their numbers, as the hand knows them; with one window
-	/// only, the sidebar's order.
-	private func go(_ action: TmuxKeys.Action) {
-		let windows = computer.remote.terminals.filter { $0.server == terminal.server && $0.group == terminal.group }.sorted { $0.index < $1.index }
-		let here = windows.firstIndex { $0.id == terminal.id } ?? 0
-		let next: Terminal?
-		switch action {
-		case .nextWindow: next = windows.count > 1 ? windows[(here + 1) % windows.count] : nil
-		case .previousWindow: next = windows.count > 1 ? windows[(here - 1 + windows.count) % windows.count] : nil
-		case .lastWindow: next = windows.filter { $0.id != terminal.id }.max { $0.activeAt < $1.activeAt }
-		case .window(let number): next = windows.first { $0.index == number }
-		default: next = nil
-		}
-		if let next { workspace.open(.terminal(computer: computer.id, id: next.id)) } else if action == .nextWindow || action == .previousWindow {
-			workspace.step(action == .nextWindow ? 1 : -1, in: Lineup(desk.computers).all)
-		}
-	}
-
-	private func end(_ ending: Ending) {
-		let remote = computer.remote
-		Task {
-			do {
-				if let command = ending.command {
-					_ = try await remote.ask(.command(command, on: ending.pane))
-				} else if ending.window {
-					// Only with exactly the panes that showed, each with its process.
-					_ = try await remote.ask(.close(ending.terminal.id, panes: ending.terminal.panes))
-				} else {
-					_ = try await remote.ask(.command("kill-pane", on: ending.pane))
-				}
-			} catch { keys.say(error.localizedDescription) }
 		}
 	}
 }

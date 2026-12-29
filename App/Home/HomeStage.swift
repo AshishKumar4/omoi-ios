@@ -2,16 +2,36 @@ import OmpKit
 import OmpRpc
 import SwiftUI
 
-/// Every session of the PC, a line or two for each: first what waits for you, then what works, then what is ready.
+/// Where the list goes: a session's conversation, or a terminal.
+enum Stop: Hashable {
+	case session(Int)
+	/// A pane of a window; one started here takes the phone's size.
+	case terminal(String, pane: String?, startedHere: Bool)
+
+	var pid: Int? { if case .session(let pid) = self { pid } else { nil } }
+}
+
+/// Every session of the PC, a line or two for each: first what waits for you, then what works, then what is ready; and
+/// the terminals below them.
 struct HomeStage: View {
 	let remote: Remote
-	@Binding var path: [Int]
+	@Binding var path: [Stop]
 	let showUsage: () -> Void
 	@State private var question: Asked?
 	@State private var ending: HubSession?
 	@State private var problem: String?
+	@State private var starting = false
+	/// What closes a terminal from the list asks first, and names what runs.
+	@State private var closing: TerminalControl
+	/// The folder the last terminal started here was in.
+	@AppStorage("terminal.folder") private var folder = ""
 
 	private struct Asked: Identifiable { let id: Int }
+
+	init(remote: Remote, path: Binding<[Stop]>, showUsage: @escaping () -> Void) {
+		(self.remote, _path, self.showUsage) = (remote, path, showUsage)
+		_closing = State(initialValue: TerminalControl(remote: remote))
+	}
 
 	/// What stands in the list. All of it is one list, so the row of a session that ends its work moves and stays the
 	/// same row; a new one would drop the touch that is on it.
@@ -20,6 +40,8 @@ struct HomeStage: View {
 		case attention(Attention)
 		case usage
 		case session(HubSession)
+		case terminals(Int)
+		case terminal(Terminal)
 
 		var id: AnyHashable {
 			switch self {
@@ -27,6 +49,8 @@ struct HomeStage: View {
 			case .attention(let it): it.id
 			case .usage: "usage"
 			case .session(let session): session.pid
+			case .terminals: "terminals"
+			case .terminal(let terminal): terminal.id
 			}
 		}
 	}
@@ -34,8 +58,10 @@ struct HomeStage: View {
 	private var lines: [Line] {
 		func section(_ title: String, _ color: Color, _ lines: [Line]) -> [Line] { lines.isEmpty ? [] : [.title(title, lines.count, color)] + lines }
 		let ready = sessions(.idle).sorted { (remote.isNew($0) ? 0 : 1, -$0.since) < (remote.isNew($1) ? 0 : 1, -$1.since) }
+		// Without terminals in what the PC can do, none of them shows.
+		let terminals: [Line] = remote.features.contains("terminals") ? [.terminals(remote.terminals.count)] + remote.terminals.map(Line.terminal) : []
 		return section("Needs you", .attention, Attention.all(of: remote).map(Line.attention)) + [.usage]
-			+ section("Working", .accent, sessions(.working).map(Line.session)) + section("Ready", .quiet, ready.map(Line.session))
+			+ section("Working", .accent, sessions(.working).map(Line.session)) + section("Ready", .quiet, ready.map(Line.session)) + terminals
 	}
 
 	private func sessions(_ status: HubSession.Status) -> [HubSession] { remote.sessions.filter { $0.status == status && $0.problem == nil } }
@@ -48,6 +74,8 @@ struct HomeStage: View {
 				case .attention(let it): attention(it).bare()
 				case .usage: UsageStrip(remote: remote, show: showUsage).bare()
 				case .session(let session): row(session)
+				case .terminals(let count): terminalsTitle(count)
+				case .terminal(let terminal): row(terminal)
 				}
 			}
 			.listStyle(.plain)
@@ -63,14 +91,27 @@ struct HomeStage: View {
 			.overlay(alignment: .top) { band }
 			.overlay { if remote.sessions.isEmpty { empty } }
 			.ownHead()
-			.navigationDestination(for: Int.self) { pid in
-				ChatStage(remote: remote, session: remote.session(pid), startsWithAgents: remote.opensAgents == pid, go: go)
+			.navigationDestination(for: Stop.self) { stop in
+				switch stop {
+				case .session(let pid):
+					ChatStage(remote: remote, session: remote.session(pid), startsWithAgents: remote.opensAgents == pid, go: go) { terminal, pane in
+						path.append(.terminal(terminal.id, pane: pane.id, startedHere: false))
+					}
+				case .terminal(let id, let pane, let startedHere):
+					TerminalStage(remote: remote, terminalID: id, paneID: pane, startedHere: startedHere) { other in
+						// In place of this one, while it is the one shown.
+						guard case .terminal(id, _, _)? = path.last else { return }
+						path[path.count - 1] = .terminal(other.id, pane: nil, startedHere: false)
+					}
+				}
 			}
 			.onChange(of: path) { before, now in
+				let (before, now) = (before.compactMap(\.pid), now.compactMap(\.pid))
 				for pid in Set(before + now) { remote.look(at: pid) }
 				for pid in before where !now.contains(pid) { Task { await remote.close(pid) } }
 			}
 			.sheet(item: $question) { QuestionSheet(remote: remote, pid: $0.id) }
+			.asks(for: closing)
 			.confirmationDialog("End \(ending?.label.name ?? "this session")?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible, presenting: ending) { session in
 				Button("End session", role: .destructive) { act { _ = try await remote.ask(.end(session.pid, showing: session.sessionId)) } }
 			} message: { _ in Text("It saves first. You can go on with it later from Start something new.") }
@@ -82,8 +123,76 @@ struct HomeStage: View {
 
 	private func go(_ pid: Int, agents: Bool) {
 		remote.opensAgents = agents ? pid : nil
-		path = [pid]
+		path = [.session(pid)]
 	}
+
+	// MARK: Terminals
+
+	/// Terminals, and the way to a new one: a tap starts it in the folder of the last one, or the home folder; a long
+	/// touch chooses another.
+	private func terminalsTitle(_ count: Int) -> some View {
+		HStack(spacing: 7) {
+			Text("Terminals").font(.text(15, .bold)).foregroundStyle(Color.ink)
+			if count > 0 { Text("\(count)").font(.mono(13, .bold)).foregroundStyle(Color.quiet) }
+			Spacer(minLength: 0)
+			Button { start(in: folder.isEmpty ? remote.home : folder) } label: {
+				Label(starting ? "Starting" : "New", systemImage: "plus")
+					.font(.text(13.5, .semibold))
+					.foregroundStyle(Color.accent)
+					.padding(.horizontal, 12)
+					.frame(height: 32)
+					.background(Color.accent.opacity(0.14), in: .capsule)
+			}
+			.buttonStyle(.plain)
+			.disabled(starting || !remote.isCurrent || (folder.isEmpty && remote.home == nil))
+			.contextMenu {
+				ForEach(recentFolders, id: \.self) { path in
+					Button(remote.short(path), systemImage: "folder") { start(in: path) }
+				}
+			}
+			.accessibilityLabel("New terminal in \(remote.short(folder.isEmpty ? remote.home ?? "" : folder))")
+		}
+		.padding(.top, 14)
+		.padding(.bottom, 3)
+		.padding(.horizontal, 4)
+		.accessibilityAddTraits(.isHeader)
+		.bare()
+	}
+
+	/// Folders the terminals and sessions are in, newest first.
+	private var recentFolders: [String] {
+		var seen: Set<String> = []
+		let all = [remote.home].compactMap(\.self) + remote.terminals.map(\.cwd) + remote.sessions.map(\.project)
+		return all.filter { seen.insert($0).inserted }.prefix(8).map(\.self)
+	}
+
+	private func start(in folder: String?) {
+		guard let folder, !starting else { return }
+		starting = true
+		Task {
+			defer { starting = false }
+			do {
+				let started = try await remote.ask(.startTerminal(in: folder), for: StartedTerminal.self)
+				self.folder = folder
+				path.append(.terminal(started.terminal.id, pane: nil, startedHere: true))
+			} catch { problem = error.localizedDescription }
+		}
+	}
+
+	private func row(_ terminal: Terminal) -> some View {
+		Button { path.append(.terminal(terminal.id, pane: nil, startedHere: false)) } label: { TerminalRow(terminal: terminal, folder: remote.short(terminal.cwd)) }
+			.buttonStyle(PressDown())
+			.bare()
+			.swipeActions(edge: .trailing, allowsFullSwipe: false) {
+				Button("Close", systemImage: "xmark", role: .destructive) { close(terminal) }.tint(.bad)
+			}
+			.contextMenu {
+				Button("Open", systemImage: "terminal") { path.append(.terminal(terminal.id, pane: nil, startedHere: false)) }
+				Button("Close…", systemImage: "xmark", role: .destructive) { close(terminal) }
+			}
+	}
+
+	private func close(_ terminal: Terminal) { closing.askToClose(terminal) }
 
 	private func act(_ work: @escaping () async throws -> Void) {
 		Task { do { try await work() } catch { problem = error.localizedDescription } }
@@ -360,5 +469,38 @@ private struct AskCard: View {
 			problem = error.localizedDescription
 			sent = nil
 		}
+	}
+}
+
+/// A tmux window of the PC: its name or what runs in it, its folder, and when it was last used.
+private struct TerminalRow: View {
+	let terminal: Terminal
+	let folder: String
+
+	var body: some View {
+		let color = Color.own(terminal.title)
+		HStack(spacing: 12) {
+			Image(systemName: "terminal")
+				.font(.system(size: 17, weight: .semibold))
+				.foregroundStyle(color)
+				.frame(width: 42, height: 42)
+				.background(color.opacity(0.16), in: .rect(cornerRadius: 12, style: .continuous))
+			VStack(alignment: .leading, spacing: 3) {
+				HStack(alignment: .firstTextBaseline, spacing: 7) {
+					Text(terminal.title).font(.text(16.5, .bold)).foregroundStyle(Color.ink)
+					if terminal.panes.count > 1 { Text("\(terminal.panes.count) panes").font(.text(13.5)).foregroundStyle(Color.faint) }
+					Spacer(minLength: 0)
+					Elapsed(since: terminal.activeAt).font(.mono(12.5, .semibold)).foregroundStyle(Color.faint).layoutPriority(1)
+				}
+				Text(folder).font(.mono(13)).foregroundStyle(Color.quiet)
+			}
+			.lineLimit(1)
+		}
+		.padding(.horizontal, 12)
+		.padding(.vertical, 10)
+		.background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card.opacity(0.5)))
+		.contentShape(.rect(cornerRadius: 20))
+		.accessibilityElement(children: .combine)
+		.accessibilityIdentifier("terminal")
 	}
 }

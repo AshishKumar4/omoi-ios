@@ -15,6 +15,8 @@ struct TerminalHost: NSViewRepresentable {
 		/// The screen with the keyboard shows the program as it is now; until then nothing typed goes anywhere.
 		var isShown = false
 		var keyboardPane: Terminal.Pane?
+		/// Each time something typed could not be sent.
+		var refused = 0
 		/// A pane took the keyboard.
 		var tookKeyboard: @MainActor () -> Void = {}
 
@@ -135,6 +137,7 @@ final class TerminalWindowView: NSView {
 		view.keys = { [weak self] input in self?.keys?(input, screen.pane) ?? false }
 		view.focused = { [weak self] in self?.focus(pane.id) }
 		view.stepped = { [weak self] in self?.report() }
+		view.refused = { [weak self] in self?.state?.refused += 1 }
 		view.takesInput = sizes
 		// Only a program that is open here, not one only looked at, writes to the clipboard.
 		screen.onClip = { [weak view] text in if view?.takesInput == true { Platform.copy(text) } }
@@ -229,7 +232,7 @@ final class TerminalWindowView: NSView {
 		entry.screen.reopen(terminal?.panes.first { $0.id == keyboard })
 	}
 
-	func send(_ input: ScreenInput, to id: String) { panes[id]?.screen.send([input]) }
+	func send(_ input: ScreenInput, to id: String) { if panes[id]?.screen.send([input]) != true { state?.refused += 1 } }
 
 	func closeAll() {
 		for entry in panes.values { entry.screen.close() }
