@@ -127,6 +127,11 @@ struct Composer: View {
 		.dropDestination(for: Data.self, action: { items, _ in add(items) }, isTargeted: { isTargeted = $0 })
 		.onAppear {
 			(text, pictures) = Self.drafts[key(session.sessionId)] ?? ("", [])
+			// What was written here before the app ended, while the session was starting: a draft again.
+			if let draft = session.takeDraft() {
+				text = [text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+				pictures += draft.images.compactMap(Picture.init)
+			}
 			hasKeyboard = isFocused
 		}
 		.onChange(of: session.sessionId) { before, now in

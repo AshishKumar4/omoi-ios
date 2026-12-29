@@ -157,9 +157,9 @@ struct PendingView: View {
 					Button("Try again") { session.retry(message.id) }.bold().foregroundStyle(Color.accent)
 				}
 				.font(.meta)
-			} else if let unwritten = message.unwritten {
-				// Not sent while it cannot be noted as sent: after a restart it would go out a second time.
-				Text("Not sent yet: it could not be saved (\(unwritten)). It goes once it can.").font(.meta).foregroundStyle(Color.bad)
+			} else if let waits = message.waits {
+				// Not sent while it cannot be noted: after a restart it would be lost, or go out a second time.
+				Text("Not sent yet: \(waits.sentence)").font(.meta).foregroundStyle(waits == .starting ? Color.quiet : Color.bad)
 			} else {
 				Label(session.isCurrent ? "Sending" : "Waits for your PC", systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
 			}

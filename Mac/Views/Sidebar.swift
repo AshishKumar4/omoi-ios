@@ -21,7 +21,12 @@ struct Sidebar: View {
 			head
 			ScrollView {
 				VStack(alignment: .leading, spacing: 2) {
-					if !isSlim { newSession.padding(.bottom, 6) }
+					if !isSlim {
+						newSession.padding(.bottom, 6)
+						ForEach(desk.computers) { computer in
+							StartingDrafts(remote: computer.remote) { pid in workspace.open(.session(computer: computer.id, conversation: nil, pid: pid)) }
+						}
+					}
 					if desk.computers.count > 1 { computers }
 					section("Needs you", .attention, lineup.needsYou).id("needs")
 						.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { hasScrolledPastNeeds = !lineup.needsYou.isEmpty && $0 < 8 }

@@ -113,7 +113,14 @@ struct Composer: View {
 				commands = (try? await session.run(Wire.Command.GetAvailableCommands()).commands) ?? []
 			}
 		}
-		.onAppear { text = Self.drafts[session.sessionId ?? ""] ?? "" }
+		.onAppear {
+			text = Self.drafts[session.sessionId ?? ""] ?? ""
+			// What was written here before the app ended, while the session was starting: a draft again.
+			if let draft = session.takeDraft() {
+				text = [text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+				photos += draft.images.compactMap { data in UIImage(data: data).map { Photo(data: data, preview: $0) } }
+			}
+		}
 		.onChange(of: text) { Self.drafts[session.sessionId ?? ""] = text.isEmpty ? nil : text }
 	}
 

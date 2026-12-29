@@ -41,6 +41,7 @@ struct HomeStage: View {
 		case title(String, Int, Color)
 		case attention(Attention)
 		case usage
+		case drafts
 		case session(HubSession)
 		case terminals(Int)
 		case terminal(Terminal)
@@ -50,6 +51,7 @@ struct HomeStage: View {
 			case .title(let text, _, _): text
 			case .attention(let it): it.id
 			case .usage: "usage"
+			case .drafts: "drafts"
 			case .session(let session): session.pid
 			case .terminals: "terminals"
 			case .terminal(let terminal): terminal.id
@@ -62,7 +64,8 @@ struct HomeStage: View {
 		let ready = sessions(.idle).sorted { (remote.isNew($0) ? 0 : 1, -$0.since) < (remote.isNew($1) ? 0 : 1, -$1.since) }
 		// Without terminals in what the PC can do, none of them shows.
 		let terminals: [Line] = remote.features.contains("terminals") ? [.terminals(remote.terminals.count)] + remote.terminals.map(Line.terminal) : []
-		return section("Needs you", .attention, Attention.all(of: remote).map(Line.attention)) + [.usage]
+		let drafts: [Line] = remote.draftsForNewSessions.isEmpty ? [] : [.drafts]
+		return section("Needs you", .attention, Attention.all(of: remote).map(Line.attention)) + drafts + [.usage]
 			+ section("Working", .accent, sessions(.working).map(Line.session)) + section("Ready", .quiet, ready.map(Line.session)) + terminals
 	}
 
@@ -75,6 +78,8 @@ struct HomeStage: View {
 				case .title(let text, let count, let color): title(text, count, color)
 				case .attention(let it): attention(it).bare()
 				case .usage: UsageStrip(remote: remote, show: showUsage).bare()
+				case .drafts:
+					StartingDrafts(remote: remote) { pid in if path.isEmpty { path = [.session(pid)] } }.bare()
 				case .session(let session): row(session)
 				case .terminals(let count): terminalsTitle(count)
 				case .terminal(let terminal): row(terminal)
