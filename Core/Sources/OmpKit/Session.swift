@@ -1,0 +1,289 @@
+import Foundation
+import Observation
+import OmpRpc
+
+/// One open session: its conversation, what it does now, and the ways to act on it.
+@MainActor @Observable
+public final class Session {
+	/// The reply being written, in the order it comes: some models think, speak and work in turns within one reply.
+	public struct Reply: Hashable, Sendable {
+		public enum Kind: Hashable, Sendable { case thinking, text, call }
+
+		public struct Block: Hashable, Sendable, Identifiable {
+			public let id: Int
+			public var kind: Kind
+			/// What it thinks or says, or the end of the code it writes.
+			public var text = ""
+			public var tool: String?
+			/// What the call is for.
+			public var intent: String?
+			public var lines = 0
+		}
+
+		public private(set) var blocks: [Block] = []
+
+		public init() {}
+
+		#if DEBUG
+			public init(demo: [(Kind, String)]) { blocks = demo.enumerated().map { Block(id: $0.offset, kind: $0.element.0, text: $0.element.1) } }
+		#endif
+
+		private mutating func begin(_ kind: Kind) { blocks.append(Block(id: blocks.count, kind: kind)) }
+
+		private mutating func write(_ kind: Kind, _ change: (inout Block) -> Void) {
+			if blocks.last?.kind != kind { begin(kind) }
+			change(&blocks[blocks.count - 1])
+		}
+
+		mutating func add(_ frame: Wire.LiveFrame) {
+			switch frame.phase {
+			case .thinking: write(.thinking) { _ in }
+			case .text: write(.text) { _ in }
+			case .tool:
+				begin(.call)
+				blocks[blocks.count - 1].tool = frame.tool
+			default: break
+			}
+			if let thinking = frame.thinking { write(.thinking) { $0.text += thinking } }
+			if let text = frame.text { write(.text) { $0.text += text } }
+			if let code = frame.code {
+				write(.call) { block in
+					(block.text, block.intent, block.lines) = (code, frame.intent, frame.lines ?? 0)
+					block.tool = frame.tool ?? block.tool
+				}
+			}
+		}
+	}
+
+	public struct RunningTool: Hashable, Sendable {
+		public var output = ""
+		public var done = false
+		public var failed = false
+	}
+
+	public struct Notice: Hashable, Sendable, Identifiable {
+		public let id = UUID()
+		public var isProblem: Bool
+		public var text: String
+	}
+
+	/// The process it runs in, which changes when it is resumed.
+	public internal(set) var pid: Int
+	public internal(set) var entries: [Entry] {
+		didSet { turns = Turn.turns(of: entries) }
+	}
+	/// What the conversation shows. The running reply is not in it, so a new word redraws only that.
+	public internal(set) var turns: [Turn]
+	/// Older entries precede the first one.
+	public internal(set) var hasMore: Bool
+	public internal(set) var status = Wire.FollowStatus()
+	/// The reply being written; its saved entry takes its place.
+	public internal(set) var reply: Reply?
+	public internal(set) var tools: [String: RunningTool] = [:]
+	/// Things to know that no entry keeps, newest last.
+	public internal(set) var notices: [Notice] = []
+	/// Messages the PC has not confirmed yet, oldest first.
+	public internal(set) var outbox: [Pending]
+	/// Shows the conversation as it is now, not only as the phone last saw it.
+	public internal(set) var isCurrent = false
+	public internal(set) var hasEnded = false
+
+	private let connection: Connection
+	private let copy: LocalCopy
+	public private(set) var sessionId: String?
+	/// The last line of the transcript this phone knows of; more than its last entry when the PC keeps notes of its own.
+	private var leaf: String?
+	private var fields: [String: JSONValue] = [:]
+	private var loadingOlder = false
+	private var delivering = false
+
+	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
+		self.pid = pid
+		self.sessionId = sessionId
+		self.connection = connection
+		self.copy = copy
+		let kept = sessionId.flatMap(copy.conversation)
+		entries = kept?.entries ?? []
+		turns = Turn.turns(of: kept?.entries ?? [])
+		hasMore = kept?.hasMore ?? false
+		leaf = kept?.leaf
+		outbox = kept?.outbox ?? []
+	}
+
+	// MARK: Following
+
+	/// Opens the session, or continues after a lost connection with what is new since then.
+	func follow() async throws {
+		try await connection.open(pid)
+		apply(try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf), in: pid))
+	}
+
+	func lostConnection() {
+		isCurrent = false
+		save()
+	}
+
+	/// The PC stopped telling of it: it ended, or its own connection broke.
+	func interrupted() {
+		isCurrent = false
+		reply = nil
+		save()
+	}
+
+	func save() {
+		guard let sessionId, !entries.isEmpty || !outbox.isEmpty else { return }
+		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox), of: sessionId)
+	}
+
+	func receive(_ frame: Wire.RpcNotification) {
+		switch frame {
+		case .snapshot(let frame): apply(frame.snapshot)
+		case .entry(let frame):
+			guard let entry = try? Entry(json: frame.entry) else { return }
+			append([entry])
+			leaf = entry.id.split(separator: "#").first.map(String.init)
+		case .status(let frame): merge(frame.status)
+		case .live(let frame): live(frame)
+		case .tool(let frame):
+			var tool = tools[frame.toolCallId] ?? RunningTool()
+			if let output = frame.output { tool.output = output }
+			tool.done = frame.done ?? false
+			tool.failed = frame.isError ?? false
+			tools[frame.toolCallId] = tool
+		case .rpcAgentEvent(.notice(let frame)): notices = notices.suffix(4) + [Notice(isProblem: frame.level != .info, text: frame.message)]
+		default: break
+		}
+	}
+
+	private func apply(_ snapshot: Wire.FollowSnapshot) {
+		let received = snapshot.entries.compactMap { try? Entry(json: $0) }
+		fields = [:]
+		merge((try? [String: JSONValue](json: snapshot.status)) ?? [:])
+		if snapshot.reset {
+			// Another conversation in this terminal: what waits belongs to the one before.
+			if let sessionId, let now = status.sessionId, now != sessionId { outbox = [] }
+			entries = received
+			hasMore = snapshot.hasMore
+			tools = [:]
+		} else {
+			append(received)
+		}
+		sessionId = status.sessionId ?? sessionId
+		reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
+		leaf = snapshot.leaf ?? received.last?.id ?? leaf
+		settle(received)
+		isCurrent = true
+		save()
+		Task { await deliver() }
+	}
+
+	private func append(_ received: [Entry]) {
+		var next = entries
+		for entry in received {
+			if entry.message?.role == "assistant" { reply = nil }
+			if let call = entry.message?.toolCallId { tools[call] = nil }
+			// The snapshot and the first frames after it can both carry an entry.
+			if let known = next.lastIndex(where: { $0.id == entry.id }) { next[known] = entry } else { next.append(entry) }
+		}
+		entries = next
+	}
+
+	private func merge(_ changes: [String: JSONValue]) {
+		for (field, value) in changes { fields[field] = value == .null ? nil : value }
+		if let status = try? Wire.FollowStatus(json: fields) { self.status = status }
+	}
+
+	private func live(_ frame: Wire.LiveFrame) {
+		if frame.phase == .end { return reply = nil }
+		var next = frame.phase == .start ? Reply() : reply ?? Reply()
+		next.add(frame)
+		reply = next
+	}
+
+	/// Loads the page above the first entry.
+	public func loadOlder() async throws {
+		guard hasMore, isCurrent, !loadingOlder, let first = entries.first else { return }
+		loadingOlder = true
+		defer { loadingOlder = false }
+		let page = try await connection.call(Wire.Command.GetHistoryPage(before: first.id, limit: 30, compact: true), in: pid)
+		guard entries.first?.id == first.id else { return }
+		entries.insert(contentsOf: page.entries.compactMap { try? Entry(json: $0) }, at: 0)
+		hasMore = page.hasMore
+	}
+
+	/// One entry with everything a page leaves out.
+	public func whole(_ entry: String) async throws -> Entry {
+		try Entry(json: try await connection.call(Wire.Command.GetEntry(entryId: entry), in: pid).entry)
+	}
+
+	/// What an agent wrote after `byte` of its transcript, and where to go on.
+	public func transcript(of agent: String, from byte: Int) async throws -> (entries: [Entry], next: Int, reset: Bool) {
+		let page = try await connection.call(
+			Wire.Command.GetSubagentMessages(subagentId: agent, fromByte: byte, compact: true), in: pid)
+		return (page.entries.compactMap { try? Entry(json: $0) }, page.nextByte, page.reset)
+	}
+
+	// MARK: Acting
+
+	public func run<Command: WireCommand>(_ command: Command) async throws -> Command.Response {
+		try await connection.call(command, in: pid)
+	}
+
+	/// Sends a message, now or as soon as the PC can be reached. While the session works, it steers it.
+	public func send(_ text: String, images: [Data] = []) {
+		outbox.append(Pending(text: text, images: images))
+		save()
+		Task { await deliver() }
+	}
+
+	public func discard(_ message: Pending.ID) {
+		outbox.removeAll { $0.id == message }
+		save()
+	}
+
+	public func retry(_ message: Pending.ID) {
+		guard let index = outbox.firstIndex(where: { $0.id == message }) else { return }
+		outbox[index].problem = nil
+		Task { await deliver() }
+	}
+
+	/// Drops what reached the PC before the connection was lost, so it does not go out twice.
+	private func settle(_ received: [Entry]) {
+		var arrived = received.filter { $0.message?.role == "user" }.map(\.text) + (status.steering ?? []) + (status.followUp ?? [])
+		outbox = outbox.compactMap { message in
+			guard message.sent else { return message }
+			if let index = arrived.firstIndex(of: message.text) {
+				arrived.remove(at: index)
+				return nil
+			}
+			var again = message
+			again.sent = false
+			return again
+		}
+	}
+
+	private func deliver() async {
+		guard !delivering else { return }
+		delivering = true
+		defer { delivering = false }
+		while isCurrent, let index = outbox.firstIndex(where: { $0.problem == nil && !$0.sent }) {
+			outbox[index].sent = true
+			let message = outbox[index]
+			do {
+				_ = try await run(
+						Wire.Command.Prompt(
+							message: message.text,
+							images: message.images.isEmpty
+								? nil : message.images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") },
+							streamingBehavior: .steer))
+				outbox.removeAll { $0.id == message.id }
+			} catch LinkError.refused(let reason) {
+				if let index = outbox.firstIndex(where: { $0.id == message.id }) {
+					outbox[index].sent = false
+					outbox[index].problem = reason
+				}
+			} catch { return }
+			save()
+		}
+	}
+}

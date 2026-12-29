@@ -1,0 +1,61 @@
+import OmpKit
+import SwiftUI
+
+/// The app: its three places at the thumb, and above them, on the first, the way to start something.
+struct MainTabs: View {
+	let remote: Remote
+	@State var place = Place.sessions
+	@State private var path: [Int] = []
+	@State private var showing: Sheet?
+
+	enum Place { case sessions, usage, settings }
+
+	private enum Sheet: Identifiable {
+		case start, agents
+		var id: Self { self }
+	}
+
+	var body: some View {
+		TabView(selection: $place) {
+			Tab("Sessions", systemImage: "square.stack.fill", value: Place.sessions) {
+				HomeStage(remote: remote, path: $path) { place = .usage }
+			}
+			.badge(Attention.all(of: remote).count)
+			Tab("Usage", systemImage: "gauge.with.needle.fill", value: Place.usage) { UsageScreen(remote: remote) }
+			Tab("Settings", systemImage: "gearshape.fill", value: Place.settings) { SettingsScreen(remote: remote) }
+		}
+		.tabBarMinimizeBehavior(.onScrollDown)
+		.tabViewBottomAccessory(isEnabled: path.isEmpty && place == .sessions) { startBar }
+		.overlay(alignment: .top) { if path.isEmpty { IslandWings(remote: remote) { showing = .agents } } }
+		.statusBarHidden()
+		.sheet(item: $showing) { sheet in
+			switch sheet {
+			case .start: NewSessionSheet(remote: remote) { open($0) }
+			case .agents: AgentsScreen(remote: remote, session: nil, first: nil) { open($0, agents: true) }
+			}
+		}
+		.sensoryFeedback(.selection, trigger: place)
+	}
+
+	private func open(_ pid: Int, agents: Bool = false) {
+		showing = nil
+		place = .sessions
+		remote.opensAgents = agents ? pid : nil
+		path = [pid]
+	}
+
+	private var startBar: some View {
+		Button { showing = .start } label: {
+			HStack(spacing: 11) {
+				Image(systemName: "plus").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.inverse).frame(width: 28, height: 28).background(Color.accent, in: .circle)
+				Text("Start something new").font(.text(15.5, .medium)).foregroundStyle(Color.ink).lineLimit(1)
+				Spacer(minLength: 0)
+			}
+			.padding(.horizontal, 12)
+			.frame(maxHeight: .infinity)
+			.contentShape(.rect)
+		}
+		.buttonStyle(.plain)
+		.disabled(!remote.isCurrent)
+	}
+}

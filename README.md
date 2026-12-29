@@ -1,0 +1,87 @@
+# OMP for iPhone
+
+I run several coding agents on my PC at once, and I wanted to follow them and answer them from my phone. This app shows every [oh-my-tau](https://github.com/AshishKumar4/oh-my-tau) session of a PC, live, and controls it.
+
+You can:
+
+- read a conversation as it is written, with thinking, commands, edits and subagents
+- send, steer, queue and stop, attach photos, or dictate
+- answer an agent's questions
+- start, resume and end sessions
+- see what is left of your model accounts, and statistics of what you used
+- change settings of OMP
+
+The app talks only to your PC, over your own Tailscale network. [How it connects and what protects it](design/DESIGN.md#how-it-connects) is in the design document.
+
+## Where it stands
+
+I built it for my own phone, an iPhone 18 Pro Max, and that is the only model I have run it on. The layout is measured for its Dynamic Island, so expect other iPhones to look wrong at the top.
+
+It has no notifications yet. Reconnecting after a break usually takes about 3 seconds, which I want to bring down to one.
+
+## What you need
+
+- A Linux PC with [oh-my-tau](https://github.com/AshishKumar4/oh-my-tau#install). The original Oh My Pi does not have `omp remote`, which the app needs.
+- A [Tailscale](https://tailscale.com) account. The PC joins your network with its own client. The app brings Tailscale with it.
+- An iPhone with iOS 27.
+- A Mac with Xcode 27 to build the app, and an Apple account. With a free account the app stops opening after 7 days, until you install it again.
+
+## Set up the PC
+
+`omp remote` listens on the PC's localhost only, so Tailscale has to pass connections on to it. I run a Tailscale client of its own for that, in userspace mode, which needs no root.
+
+In that mode your other devices could reach every port on the PC's localhost. So first put [`design/tailscale-policy.json`](design/tailscale-policy.json) into the access controls of your Tailscale network. It leaves only the app's port open on a PC with the tag `omp`. Then let the PC join:
+
+```sh
+mkdir -p ~/.omp/tailscale
+tailscaled --tun=userspace-networking --port=0 --statedir=$HOME/.omp/tailscale --socket=$XDG_RUNTIME_DIR/omp-tailscaled.sock &
+tailscale --socket=$XDG_RUNTIME_DIR/omp-tailscaled.sock up --advertise-tags=tag:omp
+tailscale --socket=$XDG_RUNTIME_DIR/omp-tailscaled.sock ip -4
+```
+
+Make a service of the second line, so that it runs after a restart. Then give OMP the address from the last one:
+
+```sh
+omp config set remote.host <that address>
+omp remote install
+```
+
+[The docs of `omp remote`](https://github.com/AshishKumar4/oh-my-tau/blob/main/docs/remote.md) explain the rest.
+
+## Build the app
+
+The app uses Swift types from oh-my-tau, and looks for them in a folder next to it called `omp-sync`:
+
+```sh
+git clone https://github.com/AshishKumar4/oh-my-tau.git omp-sync
+git clone https://github.com/AshishKumar4/omp-ios.git
+```
+
+I write the code on Linux and build it on a Mac over SSH, under the host name `omp-mac`. The scripts all work that way, and I have not tried them on the Mac itself. `scripts/mac-link.sh` can set up an SSH server on the Mac that only your PC can reach.
+
+1. Replace `dev.omp-remote.app` with an identifier of your own, in `OMP.xcodeproj` and in `scripts/`.
+2. Put [Go](https://go.dev/dl/) in `~/omp-build/go` on the Mac, and run `scripts/tailscale.sh` once. It builds Tailscale's library.
+3. Add your Apple account in Xcode, and create an Apple Development certificate there.
+4. Connect the iPhone to the Mac and run `scripts/mac.sh device`.
+5. Run `omp remote pair` on the PC, and scan the code with the app.
+
+| Command | Effect |
+| --- | --- |
+| `scripts/mac.sh run` | Start the app in the simulator |
+| `scripts/design.sh home chat` | Take pictures of screens with made-up sessions, without a PC |
+| `scripts/design-test.sh` | Tap through the app with made-up sessions |
+| `scripts/live-test.sh core` | Test the connection against a real `omp remote` |
+| `scripts/live-test.sh app` | Test the whole app against a real session |
+
+The live tests need a test copy of OMP with a scripted model, which is not in this repository.
+
+## What is where
+
+- `App/` has the screens, in SwiftUI.
+- `Core/` has pairing, the connection, the sessions and the copy kept on the phone. It has no user interface.
+- `Tailnet/` puts the app on your Tailscale network.
+- `design/` has the design and its targets.
+
+## License
+
+MIT. The themes come from [Oh My Pi](https://github.com/can1357/oh-my-pi), also MIT ([its license](LICENSE-oh-my-pi)). `scripts/tailscale.sh` builds [libtailscale](https://github.com/tailscale/libtailscale), which has its own license.

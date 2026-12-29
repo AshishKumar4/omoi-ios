@@ -1,0 +1,192 @@
+import OmpKit
+import OmpRpc
+import PhotosUI
+import SwiftUI
+
+struct Composer: View {
+	let session: Session
+	/// Names that dictation spells as they are written here.
+	let names: [String]
+	@FocusState.Binding var isWriting: Bool
+	let stop: () async -> Void
+	@State private var text = ""
+	@State private var photos: [Photo] = []
+	@State private var picked: [PhotosPickerItem] = []
+	@State private var isPicking = false
+	@State private var commands: [Wire.AvailableSlashCommand] = []
+	@State private var stopping = false
+	@State private var sent = 0
+	@State private var dictation = Dictation()
+	@Environment(\.scenePhase) private var phase
+
+	private struct Photo: Identifiable {
+		let id = UUID()
+		var data: Data
+		var preview: UIImage
+	}
+
+	private var isWorking: Bool { session.status.working == true && session.isCurrent }
+	private var isEmpty: Bool { photos.isEmpty && text.allSatisfy(\.isWhitespace) }
+
+	/// Commands that fit what is typed, while that is still one word.
+	private var suggestions: [Wire.AvailableSlashCommand] {
+		guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return [] }
+		let word = text.dropFirst().lowercased()
+		return Array(commands.filter { $0.name.lowercased().hasPrefix(word) && $0.name.lowercased() != word }.prefix(5))
+	}
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: suggestions.isEmpty ? 8 : 0) {
+			ForEach(suggestions, id: \.name) { command in
+				Button { text = "/\(command.name) " } label: {
+					HStack(spacing: 10) {
+						Text("/\(command.name)").font(.subheadline.monospaced().weight(.semibold))
+						if let description = command.description { Text(description).font(.footnote).foregroundStyle(Color.quiet).lineLimit(1) }
+						Spacer(minLength: 0)
+					}
+					.padding(.horizontal, 8)
+					.frame(minHeight: 40)
+					.contentShape(.rect)
+				}
+				.buttonStyle(.plain)
+			}
+			if let problem = dictation.problem { Text(problem).font(.footnote).foregroundStyle(Color.bad).padding(.horizontal, 8) }
+			if !photos.isEmpty {
+				HStack(spacing: 8) {
+					ForEach(photos) { photo in
+						Image(uiImage: photo.preview).resizable().scaledToFill().frame(width: 58, height: 58).clipShape(.rect(cornerRadius: 12))
+							.overlay(alignment: .topTrailing) {
+								Button("Remove photo", systemImage: "xmark.circle.fill") { photos.removeAll { $0.id == photo.id } }
+									.labelStyle(.iconOnly)
+									.symbolRenderingMode(.palette)
+									.foregroundStyle(Color.inverse, Color.ink)
+									.padding(3)
+							}
+					}
+				}
+			}
+			HStack(alignment: .bottom, spacing: 10) {
+				Button("Add photos", systemImage: "plus") { isPicking = true }.labelStyle(.iconOnly).font(.system(size: 18, weight: .medium))
+					.frame(width: 32, height: 38)
+				TextField(dictation.isListening ? "Listening" : dictation.isOn ? "Getting ready to listen" : isWorking ? "Steer this session" : "Message", text: $text, axis: .vertical)
+					.lineLimit(1...8)
+					.focused($isWriting)
+					.accessibilityIdentifier("composer")
+					.padding(.vertical, 8)
+				microphone
+				if isWorking, isEmpty {
+					round("stop.fill", "Stop") {
+						stopping = true
+						Task {
+							await stop()
+							stopping = false
+						}
+					}
+					.disabled(stopping)
+				} else {
+					round("arrow.up", "Send") {
+						Task {
+							await dictation.stop()
+							send()
+						}
+					}
+					.disabled(isEmpty)
+				}
+			}
+		}
+		.padding(.leading, 10)
+		.padding(.trailing, 7)
+		.padding(.vertical, 6)
+		// Tinted, so that the conversation behind does not mix with what is typed.
+		.glassEffect(.regular.tint(.page.opacity(0.72)).interactive(), in: .rect(cornerRadius: 26))
+		.sensoryFeedback(.impact(weight: .light), trigger: sent)
+		.sensoryFeedback(trigger: dictation.isListening) { _, isListening in isListening ? .start : .stop }
+		// Who touches the text wants to change it.
+		.onChange(of: isWriting) { if isWriting { endDictation() } }
+		.onChange(of: phase) { if phase == .background { endDictation() } }
+		.onDisappear(perform: endDictation)
+		.photosPicker(isPresented: $isPicking, selection: $picked, maxSelectionCount: 6, matching: .images)
+		.onChange(of: picked) { _, items in Task { await add(items) } }
+		.task(id: session.isCurrent) {
+			if session.isCurrent, commands.isEmpty {
+				commands = (try? await session.run(Wire.Command.GetAvailableCommands()).commands) ?? []
+			}
+		}
+		.onAppear { text = Self.drafts[session.sessionId ?? ""] ?? "" }
+		.onChange(of: text) { Self.drafts[session.sessionId ?? ""] = text.isEmpty ? nil : text }
+	}
+
+	/// What was typed in each session and not sent.
+	private static var drafts: [String: String] = [:]
+
+	/// What is said comes after what was typed, and is sent like it.
+	private var microphone: some View {
+		Button(dictation.isOn ? "Stop dictation" : "Dictate", systemImage: dictation.isOn ? "waveform" : "mic") {
+			if dictation.isOn { return endDictation() }
+			isWriting = false
+			let typed = text.isEmpty || text.last?.isWhitespace == true ? text : text + " "
+			dictation.start(names: names) { text = typed + $0 }
+		}
+		.labelStyle(.iconOnly)
+		.font(.system(size: 17, weight: .medium))
+		.foregroundStyle(dictation.isOn ? Color.bad : .quiet)
+		.symbolEffect(.variableColor.iterative, isActive: dictation.isListening)
+		.frame(width: 32, height: 38)
+	}
+
+	private func endDictation() { Task { await dictation.stop() } }
+
+	private func send() {
+		session.send(text.trimmingCharacters(in: .whitespacesAndNewlines), images: photos.map(\.data))
+		text = ""
+		photos = []
+		sent += 1
+		// The reply needs the room more than the keyboard does.
+		isWriting = false
+	}
+
+	/// Models read no more than about 1568 points; the rest would only cost data.
+	private func add(_ items: [PhotosPickerItem]) async {
+		guard !items.isEmpty else { return }
+		picked = []
+		for item in items {
+			guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else { continue }
+			let scale = min(1, 1568 / max(image.size.width, image.size.height))
+			let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
+			let format = UIGraphicsImageRendererFormat()
+			format.scale = 1
+			let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+			if let jpeg = small.jpegData(compressionQuality: 0.8) { photos.append(Photo(data: jpeg, preview: small)) }
+		}
+	}
+
+	private func round(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+		Button(action: action) {
+			Image(systemName: icon)
+				.font(.system(size: 16, weight: .bold))
+				.foregroundStyle(Color.inverse)
+				.frame(width: 38, height: 38)
+				.background(icon == "stop.fill" ? Color.bad : .accent.opacity(isEmpty ? 0.35 : 1), in: .circle)
+		}
+		.buttonStyle(.plain)
+		.accessibilityLabel(label)
+	}
+}
+
+/// Everything a tool call put out, which the conversation only starts.
+struct OutputSheet: View {
+	let step: Step
+
+	var body: some View {
+		let isFile = step.kind == .read
+		let text = [step.output, step.outputTail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n…\n")
+		SheetPage(title: isFile ? step.file : step.title, note: step.subject.isEmpty ? step.tool : step.subject) {
+			if let body = step.body { Text(body.painted(as: step.language)).font(.code).lineSpacing(2.5).frame(maxWidth: .infinity, alignment: .leading).padding(13).surface(step.kind.color, radius: 15) }
+			// Only the start of a very long output: drawing all of it would take longer than reading it.
+			let shown = String(text.prefix(60_000))
+			Text(isFile ? shown.painted(as: Language(step.file.split(separator: ":").first.map(String.init) ?? "")) : shown.paintedOutput)
+				.font(.mono(12)).lineSpacing(2.5).foregroundStyle(isFile ? Color.ink : .quiet).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+			ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up").font(.text(15, .semibold)) }.foregroundStyle(Color.accent)
+		}
+	}
+}

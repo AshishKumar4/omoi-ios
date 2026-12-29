@@ -1,0 +1,280 @@
+import Foundation
+import OmpRpc
+
+/// A session of the PC, as its list shows it.
+public struct HubSession: Codable, Hashable, Sendable, Identifiable {
+	public enum Status: String, Codable, Sendable {
+		case asking, working, idle
+	}
+
+	public struct Agent: Codable, Hashable, Sendable {
+		public var id: String
+		public var name: String
+	}
+
+	public var pid: Int
+	public var sessionId: String?
+	/// What the owner calls it: the name of its tmux window.
+	public var name: String?
+	public var title: String?
+	public var project: String
+	public var cwd: String?
+	public var status: Status
+	/// The question the session waits on.
+	public var dialog: Wire.ExtensionUiRequest?
+	/// The last thing it said, or what it does now.
+	public var line: String?
+	/// The tool behind `line`, or `thinking` or `writing`; absent at rest.
+	public var doing: String?
+	/// The end of what its command puts out.
+	public var output: String?
+	public var model: String?
+	public var contextPercent: Int?
+	public var cost: Double?
+	/// Todos done, and all of them.
+	public var todos: [Int]?
+	public var todo: String?
+	/// Running agents.
+	public var agents: [Agent]?
+	/// Epoch milliseconds of the last change of `status`.
+	public var since: Double
+	public var runningAgents: Int
+	/// Why its last turn failed.
+	public var problem: String?
+	/// The question it asks in its terminal only.
+	public var asks: String?
+	/// False for a session of an older omp, which can be read but not written to.
+	public var controllable: Bool
+
+	public var id: Int { pid }
+	public var label: Title { Title(title, name: name, folder: folder) }
+	/// The folder it works in.
+	public var folder: String { project.split(separator: "/").last.map(String.init) ?? project }
+}
+
+/// The title of a session in its parts: `🏎️ media: Speed up image pipeline`.
+public struct Title: Hashable, Sendable {
+	/// An emoji or a sign of the terminal's font.
+	public var icon: String?
+	public var name: String
+	/// What it is about.
+	public var topic: String?
+
+	public init(_ title: String?, name: String? = nil, folder: String) {
+		// Only an icon tells a name from a plain title with a colon in it.
+		let card = title?.wholeMatch(of: /(\S{1,8}) ([^:]{1,40}): (\S.*)/).flatMap { $0.1.contains(where: \.isASCII) ? nil : $0 }
+		// The app cannot draw the private signs of a terminal font.
+		icon = card.flatMap { $0.1.unicodeScalars.contains { $0.properties.generalCategory == .privateUse } ? nil : String($0.1) }
+		self.name = name ?? card.map { String($0.2) } ?? title ?? folder
+		topic = card.map { String($0.3) } ?? (name == nil ? nil : title)
+	}
+}
+
+/// The whole list, or what differs from the last one.
+public struct SessionListChange: Decodable, Hashable, Sendable {
+	/// Names of the themes omp uses on the PC.
+	public struct Theme: Codable, Hashable, Sendable {
+		public var dark: String?
+		public var light: String?
+
+		public init(dark: String? = nil, light: String? = nil) {
+			self.dark = dark
+			self.light = light
+		}
+	}
+
+	public var theme: Theme?
+	public var sessions: [HubSession]?
+	public var changed: [HubSession]?
+	public var gone: [Int]?
+
+	public func apply(to list: inout [Int: HubSession]) {
+		if let sessions { list = Dictionary(sessions.map { ($0.pid, $0) }, uniquingKeysWith: { _, last in last }) }
+		for pid in gone ?? [] { list[pid] = nil }
+		for session in changed ?? [] { list[session.pid] = session }
+	}
+}
+
+/// A request to the PC itself rather than to one session.
+public struct HubRequest: Encodable, Sendable {
+	public var op: String
+	public var pid: Int?
+	public var response: JSONValue?
+	public var cwd: String?
+	public var sessionId: String?
+	public var setting: String?
+	/// `.null` puts a setting back to its default.
+	public var value: JSONValue?
+	public var provider: String?
+	public var credentialId: Int?
+	public var held: Bool?
+	public var until: Double?
+	public var family: String?
+	public var range: String?
+	public var add: Bool?
+	public var accepted: Bool?
+	public var signIn: String?
+	public var code: String?
+
+	public static let usage = HubRequest(op: "usage")
+	public static let recent = HubRequest(op: "recent")
+	public static let settings = HubRequest(op: "settings")
+
+	public static func answer(_ pid: Int, _ response: JSONValue) -> Self { .init(op: "answer", pid: pid, response: response) }
+	public static func start(in cwd: String, resuming sessionId: String? = nil) -> Self {
+		.init(op: "start", cwd: cwd, sessionId: sessionId)
+	}
+	public static func stats(over range: StatsRange) -> Self { .init(op: "stats", range: range.rawValue) }
+	public static func end(_ pid: Int) -> Self { .init(op: "end", pid: pid) }
+	public static func set(_ setting: String, to value: JSONValue) -> Self { .init(op: "set", setting: setting, value: value) }
+	/// Sets an account aside, for good or until then; for all models or one family.
+	public static func hold(_ provider: String, _ credentialId: Int, until: Date? = nil, family: String? = nil) -> Self {
+		.init(op: "hold", provider: provider, credentialId: credentialId, held: true, until: until.map { ($0.timeIntervalSince1970 * 1000).rounded() }, family: family)
+	}
+	public static func release(_ provider: String, _ credentialId: Int, family: String? = nil) -> Self {
+		.init(op: "hold", provider: provider, credentialId: credentialId, held: false, family: family)
+	}
+	/// Sessions use this account; the others of its provider are set aside.
+	public static func use(_ provider: String, _ credentialId: Int) -> Self { .init(op: "use", provider: provider, credentialId: credentialId) }
+	public static func signOut(_ provider: String, _ credentialId: Int) -> Self { .init(op: "signOut", provider: provider, credentialId: credentialId) }
+	/// Signs agy in, or one more account beside its own; answers a `SignIn`.
+	public static func signIn(adding: Bool, accepted: Bool) -> Self { .init(op: "signIn", add: adding, accepted: accepted) }
+	public static func finish(_ signIn: String, with code: String) -> Self { .init(op: "signInCode", signIn: signIn, code: code) }
+	/// Forgets the rate limits OMP waits out; holds stay.
+	public static func unblock(_ provider: String, _ credentialId: Int) -> Self { .init(op: "unblock", provider: provider, credentialId: credentialId) }
+}
+
+// MARK: Answers
+
+/// A sign-in that began: what it puts at risk, until that is accepted, or the page to open.
+public struct SignIn: Codable, Hashable, Sendable {
+	public var warning: String?
+	public var id: String?
+	public var url: String?
+}
+
+public struct Usage: Codable, Hashable, Sendable {
+	public struct Limit: Codable, Hashable, Sendable {
+		public var label: String
+		/// Percent left, 0 to 100.
+		public var left: Double?
+		public var resetsAt: Double?
+		/// The models it is for, when it is not for all of them.
+		public var family: String?
+	}
+
+	public struct Hold: Codable, Hashable, Sendable {
+		/// Epoch milliseconds; nil lasts until it is released.
+		public var until: Double?
+	}
+
+	public struct FamilyHold: Codable, Hashable, Sendable {
+		public var family: String
+		public var until: Double?
+	}
+
+	public struct Block: Codable, Hashable, Sendable {
+		/// A kind of model, or empty for all of them.
+		public var scope: String
+		public var until: Double
+	}
+
+	public struct Account: Codable, Hashable, Sendable, Identifiable {
+		public var provider: String
+		public var label: String
+		public var credentialId: Int?
+		/// An API key rather than a sign-in.
+		public var isKey: Bool?
+		/// Set aside by hand: no session uses it, until then or until it is released.
+		public var hold: Hold?
+		/// Set aside for one family of models.
+		public var familyHolds: [FamilyHold]?
+		/// Rate limits that OMP waits out.
+		public var blocks: [Block]?
+		public var problem: String?
+		public var limits: [Limit]
+		public var held: Bool { hold != nil }
+		/// Percent left of the limit that ends first; one for some of the models counts only where there is no other.
+		public var left: Double? {
+			let general = limits.filter { $0.family == nil }
+			return (general.isEmpty ? limits : general).compactMap(\.left).min()
+		}
+
+		public var id: String { "\(provider)/\(credentialId.map(String.init) ?? label)" }
+	}
+
+	/// Epoch milliseconds of the check.
+	public var at: Double
+	public var accounts: [Account]
+}
+
+public enum StatsRange: String, CaseIterable, Sendable {
+	case today = "24h", week = "7d", month = "30d", all
+}
+
+public struct Stats: Codable, Hashable, Sendable {
+	public struct Share: Codable, Hashable, Sendable {
+		public var name: String
+		public var cost: Double
+		public var tokens: Double
+	}
+
+	public struct Point: Codable, Hashable, Sendable {
+		public var at: Double
+		public var cost: Double
+	}
+
+	public var cost: Double
+	public var requests: Int
+	public var tokens: Double
+	/// 0 to 1.
+	public var cacheRate: Double
+	public var models: [Share]
+	public var projects: [Share]
+	public var series: [Point]
+}
+
+public struct RecentWork: Codable, Hashable, Sendable {
+	public struct Project: Codable, Hashable, Sendable {
+		public var cwd: String
+		public var at: Double
+	}
+
+	public struct Saved: Codable, Hashable, Sendable {
+		public var sessionId: String
+		public var title: String
+		public var cwd: String
+		public var at: Double
+	}
+
+	public var projects: [Project]
+	public var sessions: [Saved]
+}
+
+public struct Started: Decodable, Sendable { public var pid: Int }
+
+public struct Setting: Codable, Hashable, Sendable, Identifiable {
+	public struct Credential: Codable, Hashable, Sendable { public var set: Bool }
+
+	public struct Choice: Codable, Hashable, Sendable, Identifiable {
+		public var value: String
+		public var label: String
+		public var description: String?
+		public var id: String { value }
+	}
+
+	public var id: String
+	public var type: String
+	public var label: String?
+	public var description: String?
+	public var tab: String?
+	public var group: String?
+	public var choices: [Choice]?
+	/// It has another value than omp comes with.
+	public var changed: Bool?
+	/// What it puts at risk.
+	public var warning: String?
+	public var value: JSONValue?
+	/// Only whether it is set; the value never leaves the PC.
+	public var credential: Credential?
+}

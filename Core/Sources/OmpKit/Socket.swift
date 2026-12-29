@@ -1,0 +1,99 @@
+import CryptoKit
+import Foundation
+import Security
+
+public enum LinkError: Error, Equatable {
+	/// The PC said no, in its own words.
+	case refused(String)
+	/// The answer was not one this app understands.
+	case protocolMismatch
+	case disconnected
+	/// No connection came about, with the reason the system gives.
+	case unreachable(String)
+}
+
+extension LinkError: LocalizedError {
+	public var errorDescription: String? {
+		switch self {
+		case .refused(let message): message
+		case .protocolMismatch: "This app and the PC do not understand each other. Update both."
+		case .disconnected: "The connection to your PC was lost."
+		case .unreachable(let reason): "Your PC did not answer. Is it on, and does omp remote run there? (\(reason))"
+		}
+	}
+}
+
+/// Where the PC is, and the only certificate it may show.
+public struct Endpoint: Codable, Hashable, Sendable {
+	public var host: String
+	public var port: Int
+	public var fingerprint: String
+
+	public init(host: String, port: Int, fingerprint: String) {
+		self.host = host
+		self.port = port
+		self.fingerprint = fingerprint
+	}
+}
+
+/// How to reach the PC. Asked before every connection, since a network can need work first.
+public typealias NetworkPath = @Sendable () async throws -> URLSessionConfiguration
+
+/// One compressed TLS WebSocket to the PC.
+struct Socket: Sendable {
+	private let session: URLSession
+	private let task: URLSessionWebSocketTask
+
+	init(_ endpoint: Endpoint, configuration: URLSessionConfiguration) throws {
+		var address = URLComponents()
+		address.scheme = "wss"
+		address.host = endpoint.host
+		address.port = endpoint.port
+		guard let url = address.url else { throw URLError(.badURL) }
+		session = URLSession(configuration: configuration, delegate: CertificatePin(endpoint.fingerprint), delegateQueue: nil)
+		task = session.webSocketTask(with: url)
+		task.maximumMessageSize = 32 * 1024 * 1024
+		task.resume()
+	}
+
+	func send(_ message: some Encodable) async throws {
+		try await task.send(.string(String(decoding: JSONEncoder().encode(message), as: UTF8.self)))
+	}
+
+	func receive() async throws -> Data {
+		switch try await task.receive() {
+		case .string(let text): Data(text.utf8)
+		case .data(let data): data
+		@unknown default: throw LinkError.protocolMismatch
+		}
+	}
+
+	func ping() async throws {
+		try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+			task.sendPing { error in
+				if let error { done.resume(throwing: error) } else { done.resume() }
+			}
+		}
+	}
+
+	func close() {
+		task.cancel(with: .goingAway, reason: nil)
+		session.invalidateAndCancel()
+	}
+}
+
+private final class CertificatePin: NSObject, URLSessionDelegate {
+	private let fingerprint: String
+
+	init(_ fingerprint: String) { self.fingerprint = fingerprint }
+
+	func urlSession(_: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (
+		URLSession.AuthChallengeDisposition, URLCredential?
+	) {
+		guard let trust = challenge.protectionSpace.serverTrust,
+			let certificate = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+			Data(SHA256.hash(data: SecCertificateCopyData(certificate) as Data)).base64URL == fingerprint
+		else { return (.cancelAuthenticationChallenge, nil) }
+		return (.useCredential, URLCredential(trust: trust))
+	}
+}

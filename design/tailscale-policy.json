@@ -1,0 +1,15 @@
+{
+	// This PC's omp client carries tag:omp. A userspace Tailscale client passes every port on to the PC's own
+	// localhost, so nothing but the app's port may reach it.
+	"tagOwners": {"tag:omp": ["autogroup:admin"]},
+	"grants": [
+		// Your own devices reach each other as before. Tagged devices are not part of autogroup:self.
+		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]},
+		// Your devices reach omp on the PC, and only that.
+		{"src": ["autogroup:member"], "dst": ["tag:omp"], "ip": ["tcp:47821"]}
+	],
+	// Tailscale's own default for its SSH.
+	"ssh": [
+		{"action": "check", "src": ["autogroup:member"], "dst": ["autogroup:self"], "users": ["autogroup:nonroot", "root"]}
+	]
+}

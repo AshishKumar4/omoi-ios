@@ -1,0 +1,167 @@
+import SwiftUI
+
+/// A table on a phone. One that fits is a table, its columns as wide as their text asks. One of long texts in many
+/// columns turns into a list with an entry for each row; one of many short values scrolls beside its first column.
+struct TableView: View {
+	let rows: [[String]]
+	let trailing: Set<Int>
+	let size: CGFloat
+	@State private var room = Self.usualRoom
+	@Environment(\.dynamicTypeSize) private var textSize
+
+	private enum Shape { case grid([CGFloat]), entries, scroll([CGFloat]) }
+
+	private static let side: CGFloat = 10
+	private static var usualRoom: CGFloat {
+		let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.width }.first ?? 402
+		return screen - Stage.side * 2
+	}
+
+	private var columns: Int { rows.map(\.count).max() ?? 0 }
+
+	var body: some View {
+		Group {
+			switch shape {
+			case .grid(let widths): grid(widths)
+			case .entries: entries
+			case .scroll(let widths): scroll(widths)
+			}
+		}
+		.surface(radius: 14)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.onGeometryChange(for: CGFloat.self, of: \.size.width) { if abs($0 - room) > 1 { room = $0 } }
+	}
+
+	// MARK: Shape
+
+	private var shape: Shape {
+		let font = UIFont.systemFont(ofSize: (size - 2) * Look.shared.size, weight: .medium)
+		func width(_ text: some StringProtocol) -> CGFloat { ceil((String(text) as NSString).size(withAttributes: [.font: font]).width) }
+		var whole = [CGFloat](repeating: 0, count: columns)
+		var least = whole
+		for row in rows {
+			for (column, cell) in row.enumerated() {
+				// Code is set in a wider face.
+				let stretch = cell.contains("`") ? 1.14 : 1.03
+				let lines = String(MarkdownView.inline(cell).characters).split(whereSeparator: \.isNewline)
+				whole[column] = max(whole[column], (lines.map(width).max() ?? 0) * stretch)
+				let word = lines.flatMap { $0.split(whereSeparator: { " /_-.,".contains($0) }) }.map(width).max() ?? 0
+				least[column] = max(least[column], min(word * stretch + 5, 130))
+			}
+		}
+		let free = room - CGFloat(columns) * Self.side * 2
+		if whole.reduce(0, +) <= free { return .grid(whole) }
+		if least.reduce(0, +) <= free {
+			let widths = Self.share(free, whole: whole, least: least)
+			let lines = zip(whole, widths).map { $0 / $1 }.max() ?? 1
+			if lines <= (columns == 2 ? 14 : 5.5) { return .grid(widths) }
+		}
+		return whole.max() ?? 0 <= 150 && columns > 3 ? .scroll(whole) : .entries
+	}
+
+	/// Narrow columns get all they ask for; the others share what is left by how much they have to say.
+	private static func share(_ free: CGFloat, whole: [CGFloat], least: [CGFloat]) -> [CGFloat] {
+		var widths = least
+		var open = Set(widths.indices)
+		var left = free - least.reduce(0, +)
+		while left > 1, !open.isEmpty {
+			let wants = open.reduce(0) { $0 + sqrt(whole[$1] - widths[$1]) }
+			guard wants > 0 else { break }
+			var given: CGFloat = 0
+			for column in open {
+				let part = min(left * sqrt(whole[column] - widths[column]) / wants, whole[column] - widths[column])
+				widths[column] += part
+				given += part
+				if whole[column] - widths[column] < 0.5 { open.remove(column) }
+			}
+			left -= given
+			if given < 0.5 { break }
+		}
+		return widths
+	}
+
+	// MARK: Table
+
+	private func grid(_ widths: [CGFloat]) -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+				line(row, index: index, columns: Array(widths.indices), widths: widths)
+			}
+		}
+	}
+
+	private func line(_ row: [String], index: Int, columns: [Int], widths: [CGFloat], isOneLine: Bool = false) -> some View {
+		HStack(alignment: .firstTextBaseline, spacing: 0) {
+			ForEach(columns, id: \.self) { column in
+				let isRight = trailing.contains(column)
+				cell(column < row.count ? row[column] : "", isHead: index == 0)
+					.lineLimit(isOneLine ? 1 : nil)
+					.multilineTextAlignment(isRight ? .trailing : .leading)
+					.frame(width: widths[column], alignment: isRight ? .trailing : .leading)
+					.padding(.horizontal, Self.side)
+			}
+		}
+		.padding(.vertical, 8)
+		.background(index == 0 ? Color.raised : .clear)
+		.overlay(alignment: .top) { if index > 1 { Rectangle().fill(Color.hair).frame(height: 0.7) } }
+	}
+
+	private func cell(_ text: String, isHead: Bool) -> some View {
+		Text(MarkdownView.inline(text, codeSize: size - 3.5)).font(.text(size - 2, isHead ? .semibold : .regular)).lineSpacing(2.5).foregroundStyle(isHead ? Color.of(.yellow) : .ink)
+			.fixedSize(horizontal: false, vertical: true)
+	}
+
+	private func scroll(_ widths: [CGFloat]) -> some View {
+		HStack(alignment: .top, spacing: 0) {
+			VStack(alignment: .leading, spacing: 0) {
+				ForEach(Array(rows.enumerated()), id: \.offset) { index, row in line(row, index: index, columns: [0], widths: widths, isOneLine: true) }
+			}
+			.overlay(alignment: .trailing) { Rectangle().fill(Color.hair).frame(width: 1) }
+			ScrollView(.horizontal) {
+				VStack(alignment: .leading, spacing: 0) {
+					ForEach(Array(rows.enumerated()), id: \.offset) { index, row in line(row, index: index, columns: Array(widths.indices.dropFirst()), widths: widths, isOneLine: true) }
+				}
+			}
+			.scrollIndicators(.hidden)
+			.fadesAtSide()
+		}
+	}
+
+	// MARK: List
+
+	private var entries: some View {
+		VStack(alignment: .leading, spacing: 0) {
+			ForEach(Array(rows.dropFirst().enumerated()), id: \.offset) { index, row in
+				VStack(alignment: .leading, spacing: 5) {
+					if let first = row.first, !first.isEmpty { Text(MarkdownView.inline(first, codeSize: size - 2.5)).font(.text(size - 1, .bold)).foregroundStyle(Color.ink) }
+					ForEach(Array(row.enumerated().dropFirst()), id: \.offset) { column, value in
+						if !value.isEmpty {
+							let name = column < rows[0].count ? rows[0][column] : ""
+							Text("\(Text(MarkdownView.inline(name, codeSize: size - 4)).font(.text(size - 3.5, .semibold)).foregroundStyle(Color.of(.yellow)))  \(Text(MarkdownView.inline(value, codeSize: size - 3.5)))")
+								.font(.text(size - 2)).lineSpacing(3).foregroundStyle(Color.ink)
+						}
+					}
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.padding(.horizontal, 13)
+				.padding(.vertical, 11)
+				.overlay(alignment: .top) { if index > 0 { Rectangle().fill(Color.hair).frame(height: 0.7) } }
+			}
+		}
+	}
+}
+
+extension View {
+	/// What goes on beside the edge fades out there, until it is scrolled into sight.
+	func fadesAtSide() -> some View { modifier(SideFade()) }
+}
+
+private struct SideFade: ViewModifier {
+	@State private var hasMore = false
+
+	func body(content: Content) -> some View {
+		content
+			.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.x + $0.containerSize.width < $0.contentSize.width - 2 } action: { hasMore = $1 }
+			.mask { HStack(spacing: 0) { Rectangle(); LinearGradient(colors: [.black, .black.opacity(hasMore ? 0 : 1)], startPoint: .leading, endPoint: .trailing).frame(width: 26) } }
+	}
+}

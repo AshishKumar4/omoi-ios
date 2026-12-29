@@ -1,0 +1,241 @@
+import Foundation
+import Observation
+import OmpRpc
+
+/// The PC and all its sessions, as the app shows them.
+@MainActor @Observable
+public final class Remote {
+	public let pc: PairedPC
+	public internal(set) var state = Connection.State.connecting
+	/// The list is the PC's current one, not only what the phone last saw.
+	public internal(set) var isCurrent = false { didSet { watchDelay() } }
+	/// It takes longer than anyone should notice; until then there is nothing to say about it.
+	public private(set) var isLate = false
+	/// When each session was last looked at, by its id: epoch milliseconds.
+	public private(set) var seen: [String: Double]
+	public internal(set) var sessions: [HubSession] = []
+	/// The themes of its terminal, once known.
+	public private(set) var theme: SessionListChange.Theme?
+	/// What is left of each account, as last asked.
+	public internal(set) var usage: Usage?
+	private var list: [Int: HubSession] = [:]
+	var open: [Int: Session] = [:]
+	/// The session that opens with its agents, when one is on its way there.
+	@ObservationIgnored public var opensAgents: Int?
+	#if DEBUG
+		/// What a made-up PC answers.
+		@ObservationIgnored public var demoAnswer: @MainActor (HubRequest) -> Data? = { _ in nil }
+	#endif
+	/// Where a session went on that was resumed in another process.
+	@ObservationIgnored private var successors: [Int: Int] = [:]
+	@ObservationIgnored private let connection: Connection
+	@ObservationIgnored private let copy: LocalCopy
+	/// How long the app took to come back, in seconds, the last times.
+	public private(set) var returns: [Double]
+	@ObservationIgnored private var startedAt: ContinuousClock.Instant?
+	@ObservationIgnored private var listening: Task<Void, Never>?
+	@ObservationIgnored private var delay: Task<Void, Never>?
+	@ObservationIgnored private var warming: Task<Void, Never>?
+	/// The session whose copy is brought up to date right now.
+	@ObservationIgnored private var warmed: Session?
+
+	public init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
+		self.pc = pc
+		connection = Connection(to: pc, key: key, network: network)
+		copy = LocalCopy(of: pc)
+		seen = copy.seen()
+		returns = copy.returns()
+		show(copy.sessions())
+		let events = connection.events
+		listening = Task { [weak self] in
+			for await event in events { self?.receive(event) }
+		}
+	}
+
+	deinit { listening?.cancel() }
+
+	public func start() async {
+		if state != .online { startedAt = .now }
+		await connection.start()
+	}
+	public func stop() async {
+		save()
+		await connection.stop()
+	}
+	/// Keeps everything on the phone, as before it sleeps.
+	public func save() {
+		for session in open.values { session.save() }
+		copy.save(sessions)
+		copy.flush()
+	}
+	public func check() async { await connection.check() }
+
+	/// The session, opened on first use.
+	public func session(_ first: Int) -> Session {
+		let pid = current(first)
+		if let session = open[pid] { return session }
+		if let session = warmed, session.pid == pid {
+			// It is being followed already.
+			open[pid] = session
+			return session
+		}
+		let session = Session(pid: pid, sessionId: list[pid]?.sessionId, connection: connection, copy: copy)
+		open[pid] = session
+		if state == .online { follow(session) }
+		return session
+	}
+
+	/// Something came of it since the owner last looked.
+	public func isNew(_ session: HubSession) -> Bool {
+		guard session.status == .idle, let id = session.sessionId else { return false }
+		return session.since > seen[id] ?? 0
+	}
+
+	/// The owner looks at it.
+	public func look(at pid: Int) {
+		guard let id = list[current(pid)]?.sessionId else { return }
+		seen[id] = Date.now.timeIntervalSince1970 * 1000
+		copy.save(seen: seen)
+	}
+
+	private func watchDelay() {
+		delay?.cancel()
+		guard !isCurrent else { return isLate = false }
+		delay = Task { [weak self] in
+			try? await Task.sleep(for: .seconds(4))
+			if !Task.isCancelled { self?.isLate = true }
+		}
+	}
+
+	/// Brings the kept copies up to date, the sessions most likely to be opened first, so that each opens as it is now.
+	private func warm() {
+		warming?.cancel()
+		warming = Task { [weak self] in
+			let order: [HubSession.Status: Int] = [.asking: 0, .working: 1, .idle: 2]
+			let next = self?.sessions.sorted { (order[$0.status]!, -$0.since) < (order[$1.status]!, -$1.since) }.prefix(6) ?? []
+			for session in next {
+				guard let self, !Task.isCancelled, state == .online else { return }
+				guard open[session.pid] == nil else { continue }
+				let kept = Session(pid: session.pid, sessionId: session.sessionId, connection: connection, copy: copy)
+				warmed = kept
+				try? await kept.follow()
+				warmed = nil
+				// Unless it was opened for real meanwhile.
+				if open[session.pid] == nil { await connection.close(session.pid) }
+			}
+		}
+	}
+
+	/// Stops what a session does now, on screen or not.
+	public func interrupt(_ pid: Int) async throws {
+		if open[pid] == nil { try await connection.open(pid) }
+		_ = try await connection.call(Wire.Command.Abort(), in: pid)
+		if open[pid] == nil { await connection.close(pid) }
+	}
+
+	/// Stops following a session that is not on screen. What waits to be sent keeps it open.
+	public func close(_ first: Int) async {
+		let pid = current(first)
+		guard let session = open[pid], session.outbox.isEmpty else { return }
+		session.save()
+		open[pid] = nil
+		await connection.close(pid)
+	}
+
+	public func ask<Response: Decodable & Sendable>(_ request: HubRequest, for type: Response.Type = NoData.self) async throws -> Response {
+		#if DEBUG
+			if let answer = demoAnswer(request) { return try JSONDecoder().decode(Response.self, from: answer) }
+		#endif
+		return try await connection.ask(request, for: type)
+	}
+
+	/// Removes everything this phone kept of the PC.
+	public func forget() async {
+		await connection.stop()
+		copy.remove()
+	}
+
+	private func show(_ sessions: [HubSession]) {
+		list = Dictionary(sessions.map { ($0.pid, $0) }, uniquingKeysWith: { _, last in last })
+		self.sessions = sessions
+	}
+
+	/// Keeps `usage` for the ring on the home screen; the usage screen asks for itself.
+	/// What a screen just asked for is news for the others.
+	public func show(_ usage: Usage) { self.usage = usage }
+
+	public func refreshUsage() async {
+		if let fresh = try? await ask(.usage, for: Usage.self) { usage = fresh }
+	}
+
+	private func current(_ pid: Int) -> Int {
+		var pid = pid
+		while let next = successors[pid] { pid = next }
+		return pid
+	}
+
+	/// A conversation outlives its process: once the list has it in another one, it goes on there. It has stopped when
+	/// the list was without it for a while; a PC that just started fills its list bit by bit.
+	private func followOn(_ session: Session) {
+		let pid = session.pid
+		if list[pid] != nil {
+			if session.hasEnded { session.hasEnded = false; follow(session) }
+		} else if let id = session.sessionId, let next = list.values.first(where: { $0.sessionId == id })?.pid, open[next] == nil {
+			open[pid] = nil
+			open[next] = session
+			successors[pid] = next
+			successors[next] = nil
+			session.pid = next
+			session.hasEnded = false
+			follow(session)
+		} else {
+			Task {
+				try? await Task.sleep(for: .seconds(4))
+				if isCurrent, list[session.pid] == nil { session.hasEnded = true }
+			}
+		}
+	}
+
+	private func follow(_ session: Session, after seconds: Double = 0) {
+		Task {
+			if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+			guard open[session.pid] === session, state == .online, !session.isCurrent, list[session.pid] != nil || !isCurrent else { return }
+			// A lost connection follows all sessions again by itself.
+			do { try await session.follow() } catch LinkError.disconnected {} catch { follow(session, after: 2) }
+		}
+	}
+
+	private func receive(_ event: Connection.Event) {
+		switch event {
+		case .state(let next):
+			state = next
+			if next == .online {
+				for session in open.values { follow(session) }
+			} else {
+				isCurrent = false
+				for session in open.values { session.lostConnection() }
+			}
+		case .sessions(let change):
+			if let theme = change.theme { self.theme = theme }
+			change.apply(to: &list)
+			sessions = list.values.sorted { ($0.since, $0.pid) > ($1.since, $1.pid) }
+			if !isCurrent {
+				isCurrent = true
+				warm()
+				if let startedAt {
+					let took = startedAt.duration(to: .now) / .seconds(1)
+					returns = returns.suffix(29) + [(took * 1000).rounded() / 1000]
+					copy.save(returns: returns)
+				}
+				startedAt = nil
+			}
+			for session in open.values { followOn(session) }
+			copy.save(sessions)
+		case .frame(let pid, let frame): open[pid]?.receive(frame)
+		case .closed(let pid):
+			guard let session = open[pid] else { return }
+			session.interrupted()
+			follow(session, after: 1)
+		}
+	}
+}
