@@ -31,11 +31,18 @@ private struct Key: DeviceKey {
 			await Task.yield()
 		}
 	}
+	/// The try to send has failed.
+	func isOver() async throws {
+		let end = Date.now.addingTimeInterval(5)
+		while session.inFlight != nil {
+			try #require(Date.now < end, "the try ends")
+			await Task.yield()
+		}
+	}
 	func breaks(sending text: String, images: [Data] = []) async throws {
 		session.send(text, images: images)
 		try await isSent()
-		await copy.flush()
-		try await Task.sleep(for: .milliseconds(50))
+		try await isOver()
 		session.lostConnection()
 	}
 	try answer(session, in: "a")
@@ -46,7 +53,7 @@ private struct Key: DeviceKey {
 	try await isSent()
 	try answer(session, in: "a", isAll: false)
 	try #require(session.outbox[0].sent && session.outbox[0].problem == nil)
-	await copy.flush()
+	try await isOver()
 	session.discard(session.outbox[0].id)
 
 	// It arrived; or it did not, and goes out again by itself.

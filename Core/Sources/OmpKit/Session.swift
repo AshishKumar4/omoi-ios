@@ -96,7 +96,7 @@ public final class Session {
 	private var fields: [String: JSONValue] = [:]
 	private var loadingOlder = false
 	/// The message that is being sent now; until it `isOut` it is only being written down.
-	private var inFlight: (id: Pending.ID, isOut: Bool)?
+	private(set) var inFlight: (id: Pending.ID, isOut: Bool)?
 	var isOnScreen = false
 	/// Called once nothing waits to be sent any more.
 	var hasSent: () async -> Void = {}
