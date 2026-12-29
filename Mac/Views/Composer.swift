@@ -16,6 +16,8 @@ struct Composer: View {
 	let controls: () -> Void
 	@State private var text = ""
 	@State private var pictures: [Picture] = []
+	/// Pictures being read from what was pasted: nothing is sent until they are in, or they would join the next message.
+	@State private var reading = 0
 	@State private var commands: [Wire.AvailableSlashCommand] = []
 	@State private var stopping = false
 	@State private var isTargeted = false
@@ -27,6 +29,12 @@ struct Composer: View {
 		let id = UUID()
 		var data: Data
 		var preview: NSImage
+
+		/// Models read no more than about 1568 points; the rest would only cost data.
+		init?(_ data: Data) {
+			guard let sent = data.jpeg(within: 1568), let preview = NSImage(data: sent) else { return nil }
+			(self.data, self.preview) = (sent, preview)
+		}
 	}
 
 	/// What was written in each conversation of each computer and not sent, for as long as the app runs. A draft stays
@@ -139,31 +147,33 @@ struct Composer: View {
 	}
 
 	private func send() {
-		guard !isEmpty else { return }
+		guard !isEmpty, reading == 0 else { return }
 		session.send(text.trimmingCharacters(in: .whitespacesAndNewlines), images: pictures.map(\.data))
 		text = ""
 		pictures = []
 		Self.drafts[key(session.sessionId)] = nil
 	}
 
+	/// A pasted picture belongs to the draft it was pasted into, also when another conversation shows by the time it is
+	/// read.
 	private func paste(_ providers: [NSItemProvider]) {
+		let draft = key(session.sessionId)
 		for provider in providers {
+			reading += 1
 			_ = provider.loadDataRepresentation(for: .image) { data, _ in
-				guard let data else { return }
-				Task { @MainActor in _ = add([data]) }
+				Task { @MainActor in
+					reading -= 1
+					guard let data, let picture = Picture(data) else { return }
+					if key(session.sessionId) == draft { pictures.append(picture) } else { Self.drafts[draft, default: ("", [])].pictures.append(picture) }
+				}
 			}
 		}
 	}
 
-	/// Models read no more than about 1568 points; the rest would only cost data.
 	private func add(_ items: [Data]) -> Bool {
-		var added = false
-		for data in items {
-			guard let sent = data.jpeg(within: 1568), let preview = NSImage(data: sent) else { continue }
-			pictures.append(Picture(data: sent, preview: preview))
-			added = true
-		}
-		return added
+		let added = items.compactMap(Picture.init)
+		pictures += added
+		return !added.isEmpty
 	}
 }
 

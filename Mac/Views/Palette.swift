@@ -55,7 +55,7 @@ struct Palette: View {
 						// It opens where it was asked for, if that part still shows what it showed then.
 						let (part, shown) = (workspace.focus, workspace.focused?.item)
 						Task {
-							guard let pid = try? await computer.remote.ask(.start(in: saved.cwd, resuming: saved.sessionId), for: Started.self).pid else { return }
+							guard let pid = try? await computer.remote.ask(.start(in: saved.cwd, resuming: saved.sessionId), for: Started.self).pid, desk.computer(computer.id) === computer else { return }
 							workspace.open(.session(computer: computer.id, conversation: saved.sessionId, pid: pid), in: part, replacing: shown)
 						}
 					})

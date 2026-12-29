@@ -185,12 +185,14 @@ struct HomeStage: View {
 	private func start(in folder: String?) {
 		guard let folder, !starting else { return }
 		starting = true
+		let asked = path
 		Task {
 			defer { starting = false }
 			do {
 				let started = try await remote.ask(.startTerminal(in: folder), for: StartedTerminal.self)
 				self.folder = folder
-				path.append(.terminal(started.terminal.id, pane: nil, startedHere: true))
+				// It opens where it was asked for; one who went elsewhere meanwhile finds it in the list.
+				if path == asked { path.append(.terminal(started.terminal.id, pane: nil, startedHere: true)) }
 			} catch { problem = error.localizedDescription }
 		}
 	}

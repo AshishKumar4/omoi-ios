@@ -89,12 +89,15 @@ private struct Asked: View {
 			if let computer = desk.computer(id) {
 				// It opens where it was asked for, if that part still shows what it showed then.
 				NewSessionSheet(remote: computer.remote) { [part = workspace.focus, shown = workspace.focused?.item] pid in
+					// Not for a computer removed meanwhile.
+					guard desk.computer(id) === computer else { return }
 					workspace.open(.session(computer: id, conversation: computer.remote.sessions.first { $0.pid == pid }?.sessionId, pid: pid), in: part, replacing: shown)
 				}
 			}
 		case .newTerminal(let id):
 			if let computer = desk.computer(id) {
 				NewTerminalSheet(computer: computer) { [part = workspace.focus, shown = workspace.focused?.item] terminal in
+					guard desk.computer(id) === computer else { return }
 					workspace.open(.terminal(computer: id, id: terminal.id), in: part, replacing: shown)
 				}
 			}

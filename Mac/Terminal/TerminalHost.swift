@@ -26,6 +26,8 @@ struct TerminalHost: NSViewRepresentable {
 		func takeSize() { view?.takeSize() }
 		func reopen() { view?.reopen() }
 		func send(_ input: ScreenInput, to pane: Terminal.Pane) { view?.send(input, to: pane.id) }
+		/// The screen of a pane shown here.
+		func screen(of pane: Terminal.Pane) -> Screen? { view?.screen(pane.id) }
 	}
 
 	let computer: Computer
@@ -231,6 +233,8 @@ final class TerminalWindowView: NSView {
 		guard let keyboard, let entry = panes[keyboard] else { return }
 		entry.screen.reopen(terminal?.panes.first { $0.id == keyboard })
 	}
+
+	func screen(_ id: String) -> Screen? { panes[id]?.screen }
 
 	func send(_ input: ScreenInput, to id: String) { if panes[id]?.screen.send([input]) != true { state?.refused += 1 } }
 

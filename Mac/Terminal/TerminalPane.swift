@@ -81,9 +81,11 @@ struct TerminalPane: View {
 	}
 
 	private func act(_ action: TmuxKeys.Action, on pane: Terminal.Pane) {
-		let (item, part, computer) = (Item.terminal(computer: computer.id, id: terminal.id), part, computer)
-		control.act(action, on: pane, of: terminal) { [workspace] other in
-			// Where the keys were typed, if that part still shows this window.
+		guard let screen = host.screen(of: pane) else { return keys.say("That pane is not shown any more.") }
+		let (item, part, computer, desk) = (Item.terminal(computer: computer.id, id: terminal.id), part, computer, desk)
+		control.act(action, on: screen, of: terminal) { [workspace] other in
+			// Where the keys were typed, if that part still shows this window of a computer that is still there.
+			guard desk.computer(computer.id) === computer else { return }
 			workspace.open(.terminal(computer: computer.id, id: other.id), in: part, replacing: item)
 		} own: { action in
 			switch action {

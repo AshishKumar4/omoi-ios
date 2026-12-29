@@ -112,7 +112,7 @@ struct TerminalStage: View {
 		Button("Smaller Text", systemImage: "textformat.size.smaller") { fontSize = max(fontSize - 1, 7) }
 		if let terminal {
 			Button("Rename…", systemImage: "pencil") { control.renaming = .init(id: terminal.id, name: terminal.name ?? terminal.title) }
-			Button("Close Terminal…", systemImage: "xmark", role: .destructive) { control.askToClose(terminal) }
+			Button("Close Terminal…", systemImage: "xmark", role: .destructive) { control.askToClose(terminal, screen: screen) }
 		}
 	}
 
@@ -187,8 +187,8 @@ struct TerminalStage: View {
 	}
 
 	private func act(_ action: TmuxKeys.Action) {
-		guard let terminal, let pane else { return }
-		control.act(action, on: pane, of: terminal) { [model, go] other in
+		guard let terminal, let screen else { return }
+		control.act(action, on: screen, of: terminal) { [model, go] other in
 			// Only while this screen is still the one shown.
 			if model.isOnScreen { go(other) }
 		} own: { action in
