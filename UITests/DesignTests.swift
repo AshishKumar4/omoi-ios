@@ -116,6 +116,72 @@ final class DesignTests: XCTestCase {
 		XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 3), "a pull closes the sheet")
 	}
 
+	/// Held text opens as a page with that part selected; comments on it go out as one message.
+	@MainActor func testTextIsSelectedCopiedAndCommentedOn() {
+		let app = XCUIApplication()
+		app.launchEnvironment["OMP_DEMO"] = "chat"
+		app.launch()
+		let said = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'keeps a pool of its own'")).firstMatch
+		XCTAssertTrue(said.waitForExistence(timeout: 6), "a conversation")
+		said.press(forDuration: 0.7)
+		let page = app.textViews["reader"]
+		XCTAssertTrue(page.waitForExistence(timeout: 4), "its page")
+		XCTAssertTrue((page.value as? String ?? "").contains("keeps a pool of its own"), "with its text")
+		XCTAssertTrue(app.buttons["Copy the selection"].waitForExistence(timeout: 3), "what was held is selected")
+		add(XCTAttachment(screenshot: app.screenshot()).kept("reader-selected"))
+		let comment = app.descendants(matching: .any)["comment"].firstMatch
+		func write(_ text: String) {
+			comment.tap()
+			comment.typeText(text)
+			add(XCTAttachment(screenshot: app.screenshot()).kept("reader-writing"))
+			app.buttons["Add comment"].tap()
+		}
+		write("Count them twice")
+		XCTAssertTrue(app.buttons["Send the comment"].waitForExistence(timeout: 3), "one comment")
+		XCTAssertTrue(app.buttons["Copy all"].exists, "nothing is selected any more")
+		// A comment without a selection is about all of it.
+		write("Good otherwise")
+		add(XCTAttachment(screenshot: app.screenshot()).kept("reader-notes"))
+		// Notes stay when the page is closed.
+		app.buttons["Close"].tap()
+		XCTAssertTrue(page.waitForNonExistence(timeout: 4))
+		said.press(forDuration: 0.7)
+		XCTAssertTrue(app.buttons["Send 2 comments"].waitForExistence(timeout: 4), "both are kept")
+		// The menu of the system comments, too, on what it selects.
+		page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.1)).doubleTap()
+		let entry = app.menuItems["Comment"].exists ? app.menuItems["Comment"] : app.buttons["Comment"]
+		XCTAssertTrue(entry.waitForExistence(timeout: 4), "Comment in the menu")
+		entry.tap()
+		XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "it leads to the comment")
+		app.buttons["Send 2 comments"].tap()
+		XCTAssertTrue(page.waitForNonExistence(timeout: 4), "sent")
+		XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Feedback on your reply'")).firstMatch.waitForExistence(timeout: 4), "in the conversation")
+		add(XCTAttachment(screenshot: app.screenshot()).kept("reader-sent"))
+	}
+
+	/// Lists, code and tables open like plain text does, each with what was held selected.
+	@MainActor func testEveryKindOfTextOpens() {
+		let app = XCUIApplication()
+		app.launchEnvironment["OMP_DEMO"] = "text"
+		app.launch()
+		func holds(_ words: String, selects part: String) {
+			let text = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+			XCTAssertTrue(text.waitForExistence(timeout: 6), words)
+			text.press(forDuration: 0.7)
+			XCTAssertTrue(app.buttons["Copy the selection"].waitForExistence(timeout: 4), "\(words): selected")
+			add(XCTAttachment(screenshot: app.screenshot()).kept("text-\(part)"))
+			app.buttons["Close"].tap()
+			XCTAssertTrue(app.textViews["reader"].waitForNonExistence(timeout: 4), words)
+		}
+		XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Shall I go on'")).firstMatch.waitForExistence(timeout: 6))
+		add(XCTAttachment(screenshot: app.screenshot()).kept("text-chat"))
+		holds("Shall I go on", selects: "end")
+		holds("leak.test.ts", selects: "table")
+		holds("createPool({ size", selects: "code")
+		holds("reset it between", selects: "item")
+		holds("holds its workers", selects: "quote")
+	}
+
 	@MainActor func testTheWorkOpensInPlace() {
 		let app = XCUIApplication()
 		app.launchEnvironment["OMP_DEMO"] = "long"
@@ -204,5 +270,13 @@ extension XCUIApplication {
 		guard let pixels = context.data?.bindMemory(to: UInt8.self, capacity: 64 * 32) else { return false }
 		let light = UnsafeBufferPointer(start: pixels, count: 64 * 32)
 		return Int(light.max() ?? 0) - Int(light.min() ?? 0) > 60
+	}
+}
+
+extension XCTAttachment {
+	fileprivate func kept(_ name: String) -> XCTAttachment {
+		self.name = name
+		lifetime = .keepAlways
+		return self
 	}
 }

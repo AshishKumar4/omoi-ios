@@ -8,15 +8,20 @@ struct MarkdownView: View, Equatable {
 	var size: CGFloat = 16.5
 	/// As wide as there is room, or as its text.
 	var fills = true
+	/// All of it, where `text` is only the start.
+	var whole: String?
+	/// Whose text it is, when it is not the session's own.
+	var source: String?
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 12) {
 			let blocks = MarkdownBlock.blocks(of: text)
-			ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in view(of: block, isWet: isWet && index == blocks.count - 1) }
+			ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+				view(of: block, isWet: isWet && index == blocks.count - 1).opensToRead(whole ?? text, block: index, from: source)
+			}
 		}
 		.font(.text(size))
 		.foregroundStyle(Color.ink)
-		.textSelection(.enabled)
 		.frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
 	}
 
@@ -55,7 +60,7 @@ struct MarkdownView: View, Equatable {
 	}
 
 	/// As in OMP's terminal: a hue for each depth.
-	private static func heading(_ level: Int) -> Color { .of(level < 2 ? .magenta : level == 2 ? .yellow : .blue2) }
+	static func heading(_ level: Int) -> Color { .of(level < 2 ? .magenta : level == 2 ? .yellow : .blue2) }
 
 	/// Emphasis, code and links in the colors OMP's terminal gives them.
 	static func inline(_ text: String, codeSize: CGFloat = 14) -> AttributedString {

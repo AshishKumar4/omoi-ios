@@ -39,7 +39,7 @@ struct PromptBubble: View {
 		VStack(alignment: .leading, spacing: 8) {
 			if prompt.images > 0 { Tag(text: prompt.images == 1 ? "1 photo" : "\(prompt.images) photos", icon: "photo.fill", color: .accent) }
 			if !prompt.text.isEmpty {
-				MarkdownView(text: isLong && !isOpen ? prompt.text.start(of: 520, lines: 12) : prompt.text, fills: false).equatable()
+				MarkdownView(text: isLong && !isOpen ? prompt.text.start(of: 520, lines: 12) : prompt.text, fills: false, whole: prompt.text, source: "my message").equatable()
 				if isLong { Button(isOpen ? "Show less" : "Show all") { reveal { isOpen.toggle() } }.font(.meta).foregroundStyle(Color.accent).buttonStyle(.plain) }
 			}
 		}
@@ -53,7 +53,6 @@ struct PromptBubble: View {
 		.frame(maxWidth: .infinity, alignment: .trailing)
 		.padding(.top, 18)
 		.padding(.bottom, 6)
-		.contextMenu { Button("Copy", systemImage: "square.on.square") { UIPasteboard.general.string = prompt.text } }
 	}
 }
 
@@ -62,11 +61,6 @@ struct SaidRow: View {
 
 	var body: some View {
 		MarkdownView(text: text).equatable()
-			.contentShape(.rect)
-			.contextMenu {
-				Button("Copy", systemImage: "square.on.square") { UIPasteboard.general.string = text }
-				ShareLink(item: text)
-			}
 	}
 }
 
@@ -96,6 +90,7 @@ struct ThoughtRow: View {
 		.overlay(alignment: .leading) { Capsule().fill(Color.of(.magenta2).opacity(isLive ? 0.8 : 0.35)).frame(width: 2) }
 		.contentShape(.rect)
 		.onTapGesture { if isLong, !isLive { reveal { isOpen.toggle() } } }
+		.opensToRead(text, from: "your thoughts")
 		.accessibilityElement(children: .combine)
 	}
 }
@@ -232,12 +227,12 @@ private struct ItemRow: View {
 	@ViewBuilder private func event(_ event: Turn.Event) -> some View {
 		switch event.kind {
 		case .message(let from, let text):
-			line(icon: "", color: .quiet, title: from, detail: text.firstLine, face: from) { MarkdownView(text: text, size: 15).equatable() }
+			line(icon: "", color: .quiet, title: from, detail: text.firstLine, face: from) { MarkdownView(text: text, size: 15, source: "the message from \(from)").equatable() }
 		case .report(let job):
 			let name = job.id ?? "Agent"
 			line(icon: "", color: .quiet, title: name, detail: job.status == "completed" ? "finished" : job.status ?? "ended", face: name) {
 				VStack(alignment: .leading, spacing: 10) {
-					if let text = job.output, !text.isEmpty { MarkdownView(text: text, size: 15).equatable() }
+					if let text = job.output, !text.isEmpty { MarkdownView(text: text, size: 15, source: "the report of \(name)").equatable() }
 					Button("See what it did") { context.openAgent(name) }.font(.text(14, .semibold)).foregroundStyle(Color.own(name)).buttonStyle(.plain)
 				}
 			}
@@ -253,7 +248,7 @@ private struct ItemRow: View {
 			}
 		case .advice(let notes):
 			line(icon: "lightbulb.fill", color: .attention, title: "Advisor", detail: notes.first?.note?.firstLine) {
-				VStack(alignment: .leading, spacing: 8) { ForEach(Array(notes.enumerated()), id: \.offset) { _, note in MarkdownView(text: note.note ?? "", size: 15).equatable() } }
+				VStack(alignment: .leading, spacing: 8) { ForEach(Array(notes.enumerated()), id: \.offset) { _, note in MarkdownView(text: note.note ?? "", size: 15, source: "the advice").equatable() } }
 			}
 		case .files(let files):
 			line(icon: "stethoscope", color: .attention, title: files.first?.path?.split(separator: "/").last.map(String.init) ?? "Files", detail: files.first?.summary) {
@@ -271,7 +266,7 @@ private struct ItemRow: View {
 					.contentShape(.rect)
 				}
 				.buttonStyle(.plain)
-				if isOpen { MarkdownView(text: summary, size: 14.5).equatable() }
+				if isOpen { MarkdownView(text: summary, size: 14.5, source: "the summary of the context").equatable() }
 			}
 		case .model(let name): notice("cpu", name.split(separator: "/").last.map(String.init) ?? name)
 		case .thinking(let level): notice("sparkles", "Thinking \(level)")
@@ -359,9 +354,9 @@ private struct StepDetail: View {
 			case .message: MarkdownView(text: step.body ?? "", size: 15).equatable()
 			case .web where step.facts.sources != nil: sources(step.facts.sources ?? [])
 			default:
-				if let body = step.body ?? (step.subject.isEmpty ? nil : step.subject) { Text(body.painted(as: step.language)).font(.code).lineSpacing(2.5).foregroundStyle(Color.ink).lineLimit(24) }
+				if let body = step.body ?? (step.subject.isEmpty ? nil : step.subject) { Text(body.painted(as: step.language)).font(.code).lineSpacing(2.5).foregroundStyle(Color.ink).lineLimit(24).opensToRead(body, isPlain: true, from: "the \(step.kind == .run ? "command" : "code")") }
 				let output = [step.output, step.outputTail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n…\n")
-				if !output.isEmpty { Output(text: output) }
+				if !output.isEmpty { Output(text: output).opensToRead(output, isPlain: true, from: "the output") }
 			}
 			HStack(spacing: 16) {
 				if isLoading { ProgressView().controlSize(.small) }

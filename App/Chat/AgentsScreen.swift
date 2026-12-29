@@ -134,6 +134,10 @@ private struct AgentTranscript: View {
 			) { if isRunning { Shimmer { Text(agent?.doing ?? "Working").font(.text(14)).lineLimit(2) }.padding(.vertical, 6) } }
 			.ignoresSafeArea()
 			.fadesUnderEars(reach: 34)
+			// An agent that has finished reads nothing more; its session does.
+			.readsTexts(of: isRunning ? "your reply" : "what \(id) wrote") { text in
+				if isRunning { run(Wire.Command.SteerSubagent(subagentId: id, message: text)) } else { session.send(text) }
+			}
 		}
 		.background { ZStack(alignment: .top) { Color.page; EllipticalGradient(colors: [.own(id).opacity(0.22), .clear], center: .top, endRadiusFraction: 0.9).frame(height: 360) }.ignoresSafeArea() }
 		.overlay { if turns.isEmpty { if let problem { Text(problem).foregroundStyle(Color.quiet) } else { ProgressView() } } }

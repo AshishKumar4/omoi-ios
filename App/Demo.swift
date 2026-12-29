@@ -3,7 +3,7 @@
 	import OmpRpc
 	import SwiftUI
 
-	/// One state of the design, chosen with OMP_DEMO: home, chat, think, done, open, island.
+	/// One state of the design, chosen with OMP_DEMO: home, chat, text, think, done, open, island.
 	struct DemoScreen: View {
 		let name: String
 		private let remote: Remote
@@ -87,6 +87,35 @@
 				let earlier = ["x", "y", "z"].map { past.replacing(#""id":""#, with: #""id":"\#($0)"#).replacing(#""toolCallId":""#, with: #""toolCallId":"\#($0)"#) }.joined(separator: ",")
 				remote.demo(2, entries: "[\(earlier),\(past)\(running)]", status: status(true), reply: nil, tools: [:])
 				if let wait = ProcessInfo.processInfo.environment["OMP_WRITES"].flatMap(Double.init) { remote.demoWrites(2, after: wait) }
+			case "text":
+				// Every kind of text there is.
+				let text = """
+					## What I found
+
+					The pool starts **once for each file**. See `pool.ts` and [the docs](https://example.com/pools), which say:
+
+					> A pool holds its workers until it is closed.
+
+					1. Create the pool in one place
+					   - reset it between tests
+					   - close it at the end
+					2. Give the *leak test* its own
+
+					```ts
+					export const pool = createPool({ size: 4 });
+					afterAll(() => pool.close()); // the only place that closes it
+					```
+
+					| File | Before | After |
+					|---|---:|---:|
+					| resize.test.ts | 41 s | 6 s |
+					| leak.test.ts | 12 s | 12 s |
+
+					Shall I go on?
+					"""
+				let entry: [String: Any] = ["type": "message", "id": "t", "timestamp": time(-14), "message": ["role": "assistant", "content": [["type": "text", "text": text]]]]
+				let json = String(decoding: try! JSONSerialization.data(withJSONObject: entry), as: UTF8.self)
+				remote.demo(2, entries: "[\(past),\(json)]", status: status(false), reply: nil, tools: [:])
 			case "done": remote.demo(2, entries: "[\(past)]", status: status(false), reply: nil, tools: [:])
 			case "think":
 				remote.demo(

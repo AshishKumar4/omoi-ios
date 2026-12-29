@@ -28,6 +28,7 @@ struct ChatStage: View {
 
 	private var row: HubSession? { remote.sessions.first { $0.pid == session.pid } }
 	private var isWorking: Bool { session.status.working == true }
+	private var canWrite: Bool { !session.hasEnded && row?.controllable != false }
 	/// What one talks about here: sessions, folders and models.
 	private var names: Set<String> { Set(remote.sessions.flatMap { [$0.label.name, $0.folder, $0.model].compactMap(\.self) }) }
 	/// The list knows the name of the window; the session knows its newest title first.
@@ -36,6 +37,7 @@ struct ChatStage: View {
 	var body: some View {
 		GeometryReader { space in
 			Conversation(session: session, clear: space.safeAreaInsets.bottom + footerHeight, isAtEnd: $isAtEnd, jump: jump, openAgent: { showing = .agents($0) })
+				.readsTexts(send: canWrite ? { session.send($0) } : nil)
 				.ignoresSafeArea()
 		}
 			.background { backdrop }
