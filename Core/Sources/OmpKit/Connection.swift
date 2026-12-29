@@ -30,6 +30,19 @@ public actor Connection {
 	private var socket: Socket?
 	/// The connection that is being made.
 	private var attempt: (socket: Socket, since: ContinuousClock.Instant)?
+	/// The way out of the phone: the interface it uses first, and the routers behind it.
+	private struct Route: Equatable {
+		let leadsOut: Bool
+		private let interface: String?
+		private let routers: [NWEndpoint]
+
+		init(_ path: NWPath) {
+			leadsOut = path.status == .satisfied
+			interface = path.availableInterfaces.first?.name
+			routers = path.gateways
+		}
+	}
+
 	private struct Waiting {
 		/// The session that was asked; nil for the PC itself.
 		var pid: Int?
@@ -66,7 +79,14 @@ public actor Connection {
 				// A monitor that was stopped tells nothing more, so each start has its own.
 				let paths = NWPathMonitor()
 				await withTaskCancellationHandler {
-					for await path in paths.dropFirst() where path.status == .satisfied { await self.check() }
+					// iOS tells of every change, such as of the signal, about every three seconds. Only another way out of the
+					// phone, or one after none, can have ended a connection without a word.
+					var known: Route?
+					for await path in paths {
+						let route = Route(path)
+						if let known, route != known, route.leadsOut { await self.check(within: 3) }
+						known = route
+					}
 				} onCancel: { paths.cancel() }
 			}
 			group.addTask {

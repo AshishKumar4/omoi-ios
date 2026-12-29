@@ -80,11 +80,13 @@ struct Socket: Sendable {
 		task.sendPing { once($0 == nil) }
 		let limit = Task {
 			try await Task.sleep(for: .seconds(seconds))
-			close()
 			once(false)
 		}
 		defer { limit.cancel() }
-		return await answers.first { _ in true } ?? false
+		// Nothing when nobody waits any more, which says nothing about the connection.
+		guard let isAlive = await answers.first(where: { _ in true }) else { return false }
+		if !isAlive { close() }
+		return isAlive
 	}
 
 	func close() {

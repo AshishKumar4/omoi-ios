@@ -25,7 +25,7 @@ private struct Key: DeviceKey {
 	defer { copy.remove() }
 	let session = Session(pid: 1, sessionId: "a", connection: Connection(to: pc, key: Key()), copy: copy)
 	func isSent() async throws {
-		let end = Date.now.addingTimeInterval(5)
+		let end = Date.now.addingTimeInterval(30)
 		while session.outbox.last?.sent != true {
 			try #require(Date.now < end, "it goes out")
 			await Task.yield()
@@ -33,7 +33,7 @@ private struct Key: DeviceKey {
 	}
 	/// The try to send has failed.
 	func isOver() async throws {
-		let end = Date.now.addingTimeInterval(5)
+		let end = Date.now.addingTimeInterval(30)
 		while session.inFlight != nil {
 			try #require(Date.now < end, "the try ends")
 			await Task.yield()

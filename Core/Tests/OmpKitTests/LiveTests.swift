@@ -103,7 +103,7 @@ private final class Valve: @unchecked Sendable {
 	try await wait("the session list") { remote.isCurrent && !remote.sessions.isEmpty }
 	let pid = try #require(remote.sessions.first { $0.controllable }).pid
 
-	let session = remote.session(pid)
+	var session = remote.session(pid)
 	try await wait("the session") { session.isCurrent }
 	#expect(session.status.model?.id == "fake")
 
@@ -128,6 +128,16 @@ private final class Valve: @unchecked Sendable {
 	// The terminal can show another conversation by the time a message arrives.
 	await #expect(throws: LinkError.refused("Another conversation is open there now")) {
 		_ = try await session.run(Wire.Command.Prompt(message: "for another one", sessionId: "another"))
+	}
+
+	// Stopped and opened at the same moment, both get their answer.
+	for _ in 0..<5 {
+		await remote.close(pid)
+		async let stopped: Void = remote.interrupt(pid)
+		await Task.yield()
+		session = remote.session(pid)
+		try await stopped
+		try await wait("the session, opened while it was stopped") { session.isCurrent }
 	}
 
 	// After a lost connection nothing is missing and nothing is there twice.
