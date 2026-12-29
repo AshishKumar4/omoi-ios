@@ -69,6 +69,11 @@ final class HandLink: Link, Sendable {
 	/// The ids of the requests of this type to a session, in their order.
 	func requests(_ type: String) -> [String] { sessionFrames.filter { $0["type"] as? String == type }.compactMap { $0["id"] as? String } }
 
+	/// The requests to the hub itself of this op, in their order.
+	func sent(op: String) -> [[String: Any]] {
+		state.withLock { $0.sent }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.filter { $0["op"] as? String == op }
+	}
+
 	/// What was sent to the sessions as messages.
 	var prompts: [String] { sessionFrames.filter { $0["type"] as? String == "prompt" }.compactMap { $0["message"] as? String } }
 
