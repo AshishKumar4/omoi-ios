@@ -39,16 +39,19 @@ private func snapshot(_ conversation: String, entries: [String] = [], reset: Boo
 	try tell(one, #"{"type":"status","status":{"taken":[{"submission":"\#(number)","text":"waits in line"}]}}"#)
 	#expect(one.outbox.first?.isTaken == true)
 
-	// The file's page tells of a fork and of a newer entry: shown only.
+	// The file's page tells of a fork and of a newer entry: kept unseen; the known copy shows.
 	try tell(one, snapshot("b", entries: ["e1", "e2"], reset: true, asking: true))
-	#expect(one.entries.map(\.id) == ["e1", "e2"])
+	#expect(one.entries.map(\.id) == ["e1"] && one.sessionId == "a")
 	#expect(one.outbox.map(\.submission) == [number] && one.outbox.first?.isTaken == true)
 	#expect(copy.conversation("a")?.entries.map(\.id) == ["e1"] && copy.conversation("b") == nil)
 
-	// The session's own snapshot: the fork keeps the line, number and all.
-	try tell(one, snapshot("b", entries: ["e2"], taken: [number]))
+	// The session's own snapshot, an increment on that page: read together with it, once. The fork keeps the line,
+	// number and all, and A's copy keeps only A's entries.
+	try tell(one, snapshot("b", entries: ["e3"], taken: [number]))
+	#expect(one.entries.map(\.id) == ["e1", "e2", "e3"] && one.sessionId == "b")
 	#expect(one.outbox.map(\.submission) == [number] && one.outbox.first?.isTaken == true)
-	#expect(copy.conversation("b")?.entries.map(\.id).contains("e2") == true)
+	#expect(copy.conversation("a")?.entries.map(\.id) == ["e1"])
+	#expect(copy.conversation("b")?.entries.map(\.id) == ["e1", "e2", "e3"])
 }
 
 /// A break whose history is not read yet holds back only what went out before it: a message sent after it, and taken

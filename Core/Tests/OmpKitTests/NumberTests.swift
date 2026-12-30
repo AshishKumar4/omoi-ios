@@ -297,7 +297,9 @@ private final class Links: Sendable {
 
 	link.give(pc.writes(number, as: "old words", entry: "u1"))
 	try await until("its entry") { session.outbox.isEmpty }
-	#expect(session.editsNotTaken.map(\.text) == ["new words"])
+	#expect(session.editsNotTaken.map(\.edit.text) == ["new words"] && session.editsNotTaken.first?.submission == number)
+	await LocalCopy(id: name).flush()
+	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.map(\.submission) == [number])
 	await remote.forget()
 	_ = await change.result
 }

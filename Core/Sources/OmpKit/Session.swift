@@ -119,14 +119,21 @@ public final class Session {
 	}
 	/// The next try of a message that could not be written down.
 	@ObservationIgnored private var again: Task<Void, Never>?
-	/// What was known before the PC answered from the session's file while it asks the session (CONTRACT 3d): what comes
-	/// then is shown and nothing else, not on disk and not settled; the session's own snapshot decides once.
-	@ObservationIgnored private var confirmed: (entries: [Entry], hasMore: Bool, leaf: String?)?
+	/// The page the PC answered from the session's file while it asks the session (CONTRACT 3d, the app's rule): kept
+	/// unseen, in memory only, and read together with the session's own snapshot, which comes as an increment on it.
+	@ObservationIgnored private var early: (entries: [Entry], reset: Bool, hasMore: Bool, leaf: String?)?
 	/// Whether a follow's work is under way: one at a time.
 	@ObservationIgnored private var isDelivering = false
-	/// Changes of our waiting messages whose answer did not come, and whose message came into the conversation with other
-	/// words: the change did not take. The view offers the words again, once.
-	public private(set) var editsNotTaken: [Pending.Edit] = []
+	/// Changes of our waiting messages that did not take: the agent had the message already, or it came into the
+	/// conversation in its old words. Kept on disk, by number, until the view gave the words back to the user, once: this
+	/// is the one place they come from.
+	public private(set) var editsNotTaken: [EditNotTaken] = []
+
+	public struct EditNotTaken: Codable, Hashable, Sendable, Identifiable {
+		public let submission: String
+		public let edit: Pending.Edit
+		public var id: String { submission }
+	}
 	/// The PC answered from the session's file and asks the session meanwhile (CONTRACT 3d): the conversation shows, the
 	/// user can write, and nothing is concluded of messages on their way until the session itself answers.
 	public var isAsking: Bool { status.asking == true }
@@ -177,6 +184,7 @@ public final class Session {
 		hasMore = kept?.hasMore ?? false
 		leaf = kept?.leaf
 		gap = kept?.gap
+		editsNotTaken = kept?.editsNotTaken ?? []
 		outbox = kept?.outbox ?? []
 		isKept = kept != nil
 		isCopyClosed = kept == nil && sessionId.map(copy.isClosed) ?? false
@@ -191,8 +199,8 @@ public final class Session {
 		tellsAgentsByChange = false
 		// The session tells it again right after the answer, from the process it runs in now.
 		canEditWaiting = false
-		let known = confirmed ?? (entries, hasMore, leaf)
-		try await connection.call(Wire.Command.Follow(after: known.entries.isEmpty ? nil : known.leaf, early: true), in: pid, opens: true) { [weak self] snapshot in
+		early = nil
+		try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf, early: true), in: pid, opens: true) { [weak self] snapshot in
 			self?.apply(snapshot)
 		}
 	}
@@ -220,9 +228,7 @@ public final class Session {
 		}
 		guard !isCopyClosed, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
 		isKept = true
-		// While the PC asks, only what was known before is kept: what the file told meanwhile is not the session's word yet.
-		let kept = confirmed ?? (entries, hasMore, leaf)
-		copy.save(LocalCopy.Conversation(entries: kept.entries, hasMore: kept.hasMore, leaf: kept.leaf, outbox: outbox, gap: gap), of: sessionId, settling: isNoted ? pid : nil)
+		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox, gap: gap, editsNotTaken: editsNotTaken), of: sessionId, settling: isNoted ? pid : nil)
 		isNoted = false
 	}
 
@@ -294,30 +300,33 @@ public final class Session {
 		tellsAgentsByChange = snapshot.agentChanges == true
 		if isCopyClosed { openCopy() }
 		if isAsking {
-			// From the file, while the PC asks the session: shown, and nothing else. No change of conversation, no leaf, no
-			// settling, nothing on disk: the session's own snapshot decides, once.
-			if confirmed == nil { confirmed = (entries, hasMore, leaf) }
-			show(received, reset: snapshot.reset, hasMore: snapshot.hasMore)
-			reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
+			// From the file, while the PC asks the session: kept unseen. The copy the app knows shows meanwhile, with the
+			// early status's title and state; nothing else changes (CONTRACT 3d, the app's rule).
+			early = (received, snapshot.reset, snapshot.hasMore, snapshot.leaf ?? received.last?.id)
 			isCurrent = true
 			return
 		}
-		// What the app knew for sure before; what came on top of it, the file's page too, is read now as news.
-		let before = confirmed ?? (entries, hasMore, leaf)
-		confirmed = nil
+		// The session's own snapshot: an increment on the early page, or the conversation anew. Read together, once.
+		var (page, reset, more) = (received, snapshot.reset, snapshot.hasMore)
+		if let early, !snapshot.reset {
+			let ids = Set(early.entries.map(\.id))
+			(page, reset, more) = (early.entries + received.filter { !ids.contains($0.id) }, early.reset, early.hasMore)
+		}
+		early = nil
+		let before = entries.last?.id
 		// A fork goes on from the same entries, and is another conversation all the same.
 		if let now = status.sessionId, now != sessionId { change(to: now) }
-		let known = Set(before.entries.map(\.id))
-		show(received, reset: snapshot.reset, hasMore: snapshot.hasMore)
+		let known = Set(entries.map(\.id))
+		show(page, reset: reset, hasMore: more)
 		reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
-		leaf = snapshot.leaf ?? received.last?.id ?? entries.last?.id ?? before.leaf
+		leaf = snapshot.leaf ?? page.last?.id ?? leaf
 		// Only the newest page came, and where the app was before the break is not on it: what came between is read first,
 		// for what went out before the break. A gap stays open until it is read, also through another follow; all of the
 		// history closes it. One with nothing waiting for it is not kept.
-		if snapshot.reset {
-			let end = gap ?? before.entries.last?.id
+		if reset {
+			let end = gap ?? before
 			let outstanding = outbox.indices.filter { outbox[$0].sent || outbox[$0].isTaken || outbox[$0].isBeforeGap }
-			gap = snapshot.hasMore && !outstanding.isEmpty ? end.flatMap { id in received.contains { $0.id == id } ? nil : id } : nil
+			gap = more && !outstanding.isEmpty ? end.flatMap { id in page.contains { $0.id == id } ? nil : id } : nil
 			for index in outbox.indices { outbox[index].isBeforeGap = gap != nil && outstanding.contains(index) }
 		}
 		// What is new is read as if it came by itself, and so is the line: all of it is news to a follow.
@@ -385,6 +394,7 @@ public final class Session {
 		guard let sessionId else { return }
 		let kept = copy.conversation(sessionId)
 		gap = kept?.gap
+		editsNotTaken = kept?.editsNotTaken ?? []
 		isKept = kept != nil
 		isCopyClosed = kept == nil && copy.isClosed(sessionId)
 		// What went out of it, and what the PC took, is settled by the follow, which tells what came since.
@@ -431,7 +441,8 @@ public final class Session {
 
 	/// Loads the page above the first entry.
 	public func loadOlder() async throws {
-		guard hasMore, isCurrent, !loadingOlder, let first = entries.first else { return }
+		// While the PC asks the session, the conversation can be another by its answer: nothing is read before it.
+		guard hasMore, isCurrent, !isAsking, !loadingOlder, let first = entries.first else { return }
 		loadingOlder = true
 		defer { loadingOlder = false }
 		let page = try await connection.call(Wire.Command.GetHistoryPage(before: first.id, limit: 30, compact: true), in: pid)
@@ -439,8 +450,6 @@ public final class Session {
 		let older = page.entries.compactMap { try? Entry(json: $0) }
 		entries.insert(contentsOf: older, at: 0)
 		hasMore = page.hasMore
-		// While the PC asks the session, older pages are shown and nothing else: the session's own snapshot decides.
-		guard !isAsking else { return }
 		// What came during a break, after the entry the app knew last, is read as if it came by itself.
 		if let end = gap { arrived(older.firstIndex { $0.id == end }.map { Array(older[($0 + 1)...]) } ?? older) }
 		// A number found later always wins.
@@ -508,16 +517,35 @@ public final class Session {
 		let change = Pending.Edit(text: text, images: images)
 		outbox[index].editing = change
 		save()
-		if let sessionId { try await copy.flush(sessionId) }
-		let pictures = images.map { $0.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") } }
-		let edited = try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures)).edited
-		guard let at = outbox.firstIndex(where: { $0.submission == submission }) else { return edited }
-		if edited {
-			outbox[at].text = text
-			if let images { outbox[at].images = images }
+		// Each way it ends for sure takes the change off again; only a lost answer leaves it, until the entry tells.
+		func settled(_ edited: Bool) {
+			guard let at = outbox.firstIndex(where: { $0.submission == submission }) else { return }
+			if edited {
+				outbox[at].text = text
+				if let images { outbox[at].images = images }
+			}
+			outbox[at].editing = nil
+			save()
 		}
-		outbox[at].editing = nil
-		save()
+		do {
+			if let sessionId { try await copy.flush(sessionId) }
+		} catch {
+			// Not written down: it does not go.
+			settled(false)
+			throw error
+		}
+		let pictures = images.map { $0.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") } }
+		let edited: Bool
+		do {
+			edited = try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures)).edited
+		} catch LinkError.refused(let reason) {
+			// The PC said no: nothing changed.
+			settled(false)
+			notTaken(submission, change)
+			throw LinkError.refused(reason)
+		}
+		settled(edited)
+		if !edited { notTaken(submission, change) }
 		return edited
 	}
 
@@ -532,8 +560,17 @@ public final class Session {
 		canEditWaiting && !isAsking && outbox.contains { $0.submission == submission && $0.editing == nil }
 	}
 
-	/// The view offered the words of a change that did not take.
-	public func forgetEditNotTaken(_ change: Pending.Edit) { editsNotTaken.removeAll { $0 == change } }
+	/// The view gave the words of a change that did not take back to the user.
+	public func forgetEditNotTaken(_ submission: String) {
+		editsNotTaken.removeAll { $0.submission == submission }
+		save()
+	}
+
+	private func notTaken(_ submission: String, _ change: Pending.Edit) {
+		guard !editsNotTaken.contains(where: { $0.submission == submission }) else { return }
+		editsNotTaken.append(EditNotTaken(submission: submission, edit: change))
+		save()
+	}
 
 	public func discard(_ message: Pending.ID) {
 		outbox.removeAll { $0.id == message }
@@ -554,7 +591,7 @@ public final class Session {
 		for entry in received {
 			if let number = entry.submitted {
 				// A change whose answer never came: the entry tells whether it took. One that did not is offered again.
-				if let change = outbox.first(where: { $0.submission == number })?.editing, entry.text != change.text { editsNotTaken.append(change) }
+				if let change = outbox.first(where: { $0.submission == number })?.editing, entry.text != change.text { notTaken(number, change) }
 				outbox.removeAll { $0.submission == number }
 				continue
 			}
