@@ -37,7 +37,7 @@ struct TerminalStage: View {
 		VStack(spacing: 0) {
 			ZStack {
 				Color(platform: TerminalColors.background)
-				if let screen { TerminalScreen(screen: screen, model: model, fontSize: fontSize, typed: type, zoomed: { fontSize = $0 }) }
+				if let screen { TerminalScreen(screen: screen, model: model, fontSize: fontSize, typed: type, stepped: { control.shows($0) }, zoomed: { fontSize = $0 }) }
 			}
 			.overlay(alignment: .top) { condition }
 			.overlay(alignment: .bottomTrailing) { if model.isBack { toTheEnd } }
@@ -170,14 +170,21 @@ struct TerminalStage: View {
 		model.showKeyboard()
 	}
 
-	/// What was typed, with Ctrl and Alt of the row, through the user's tmux keys to the program.
+	/// What was typed, with Ctrl and Alt of the row, through the user's tmux keys to the program. Behind a command of
+	/// those keys it waits for the pane where tmux left the keys; here, where one pane shows at a time, it goes only
+	/// if that is this one, and otherwise is dropped where the user sees it.
 	private func type(_ input: ScreenInput) {
 		let input = latch.apply(to: input)
-		_ = keys.take(input, run: act) { send($0) }
+		guard let screen else { return }
+		let panes = TerminalControl.Panes(screen: { named in screen.pane.named == named ? screen : nil }, focus: { _ in }, act: { action, _ in act(action) })
+		if !control.type(input, in: screen, panes: panes) { refused() }
 	}
 
 	private func send(_ input: ScreenInput) {
-		guard screen?.send([input]) != true else { return }
+		if screen?.send([input]) != true { refused() }
+	}
+
+	private func refused() {
 		keys.say(remote.isCurrent ? "Not sent: the terminal is not open yet." : "Not sent: \(remote.name) is not reached.")
 	}
 
@@ -205,6 +212,8 @@ struct TerminalStage: View {
 	private func step(_ by: Int) {
 		guard let terminal, terminal.panes.count > 1 else { return }
 		let here = terminal.panes.firstIndex { $0.id == pane?.id } ?? 0
+		// What waits behind a command is not for the pane the user goes to.
+		control.moved()
 		shown = terminal.panes[(here + by + terminal.panes.count) % terminal.panes.count].id
 	}
 }
