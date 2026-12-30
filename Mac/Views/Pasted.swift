@@ -16,7 +16,7 @@ enum Pasted {
 	/// What can be dropped on a conversation.
 	static let types = [.fileURL] + (NSFilePromiseReceiver.readableDraggedTypes + NSImage.imageTypes).map { NSPasteboard.PasteboardType($0) }
 
-	/// What a pasteboard holds now; promised files come after, through `received`.
+	/// What a pasteboard holds now; promised files come after, through `receive`.
 	struct Reading {
 		var items: [Item]
 		var promises: [NSFilePromiseReceiver]
@@ -25,8 +25,9 @@ enum Pasted {
 	/// Each item of the pasteboard once, read now, while the pasteboard still holds it: a file by its contents or its
 	/// place, a promise kept to be received, picture data as it is.
 	@MainActor static func read(_ pasteboard: NSPasteboard) -> Reading {
-		let promises = (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]) ?? []
-		let promised = Set(NSFilePromiseReceiver.readableDraggedTypes)
+		// Only a drop can ask for what was promised: anywhere else, what the pasteboard holds is taken as it is.
+		let promises = pasteboard.name == .drag ? (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]) ?? [] : []
+		let promised = promises.isEmpty ? [] : Set(NSFilePromiseReceiver.readableDraggedTypes)
 		var items: [Item] = []
 		for item in pasteboard.pasteboardItems ?? [] where !item.types.contains(where: { promised.contains($0.rawValue) }) {
 			if let link = item.string(forType: .fileURL), let file = URL(string: link), file.isFileURL {
@@ -41,7 +42,7 @@ enum Pasted {
 	/// Files chosen with the paper clip.
 	static func read(_ files: [URL]) -> [Item] { files.map(read) }
 
-	private static func read(_ file: URL) -> Item {
+	static func read(_ file: URL) -> Item {
 		let isAllowed = file.startAccessingSecurityScopedResource()
 		defer { if isAllowed { file.stopAccessingSecurityScopedResource() } }
 		let type = (try? file.resourceValues(forKeys: [.contentTypeKey]))?.contentType ?? UTType(filenameExtension: file.pathExtension)
@@ -49,37 +50,32 @@ enum Pasted {
 		return .picture(data)
 	}
 
-	/// The files the promises bring, each read as a dropped file is, once all have come.
-	static func received(_ promises: [NSFilePromiseReceiver]) async -> [Item] {
-		guard !promises.isEmpty else { return [] }
+	/// Asks for the files the promises stand for, each told as it comes. Within the drop itself: AppKit ends the app of who
+	/// asks a moment later.
+	static func receive(_ promises: [NSFilePromiseReceiver]) -> AsyncStream<URL> {
+		let (files, came) = AsyncStream<URL>.makeStream()
 		let folder = FileManager.default.temporaryDirectory.appending(path: "omoi-dropped-\(UUID().uuidString)")
 		try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-		var items: [Item] = []
+		let left = Countdown(promises.reduce(0) { $0 + max(1, $1.fileTypes.count) }, came)
 		for promise in promises {
-			let count = max(1, promise.fileTypes.count)
-			let (files, came) = AsyncStream<URL?>.makeStream()
-			let left = Countdown(count, came)
 			// Told on the main queue, where it is read.
-			promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: .main) { file, error in
-				left.one(error == nil ? file : nil)
-			}
-			for await file in files { if let file { items.append(read(file)) } }
+			promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: .main) { file, error in left.one(error == nil ? file : nil) }
 		}
-		return items
+		return files
 	}
 
 	/// Gives each promised file as it comes, and ends after the last.
 	private final class Countdown: Sendable {
 		private let left: Mutex<Int>
-		private let came: AsyncStream<URL?>.Continuation
+		private let came: AsyncStream<URL>.Continuation
 
-		init(_ count: Int, _ came: AsyncStream<URL?>.Continuation) {
+		init(_ count: Int, _ came: AsyncStream<URL>.Continuation) {
 			left = Mutex(count)
 			self.came = came
 		}
 
 		func one(_ file: URL?) {
-			came.yield(file)
+			if let file { came.yield(file) }
 			if left.withLock({ left in
 				left -= 1
 				return left

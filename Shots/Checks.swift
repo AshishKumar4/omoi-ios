@@ -883,7 +883,7 @@ import UniformTypeIdentifiers
 		let (begin, stop) = (piece.index(at: CGPoint(x: 0, y: lines[1].midY)), piece.index(at: CGPoint(x: 60, y: lines[2].midY)))
 		expect("before the start of a line", NSRange(location: begin, length: stop - begin))
 		// Begun beside the text, to the left of it: to the right the scroller is near.
-		drag([at(-30, line: 0), at(-20, line: 0), at(60, line: 2)])
+		drag([at(-15, line: 0), at(-10, line: 0), at(60, line: 2)])
 		expect("begun beside the text", NSRange(location: 0, length: stop))
 
 		// What the drag began in scrolls away, and stays selected.
@@ -915,8 +915,8 @@ import UniformTypeIdentifiers
 	}
 
 	/// A picture dropped on the message field itself is a picture of the message, not its path in the text: as a file
-	/// from Finder, and as a file promised, as the screenshot thumbnail and Photos give one. The field with the keyboard
-	/// takes no files; the drop goes to the view AppKit would give it, found as AppKit does, up from the field.
+	/// from Finder, and as picture data, as a browser gives one. The drop goes to the view AppKit would give it, found as
+	/// AppKit does. A promised file, as the screenshot thumbnail gives one, needs a real drag: AppKit refuses it here.
 	private static func aDropOnTheFieldIsAPicture() -> Bool {
 		let (window, remote, _, _) = longConversation()
 		defer { window.close() }
@@ -954,10 +954,9 @@ import UniformTypeIdentifiers
 		guard waits(window, until: { Drafts.shared[key].pictures.count == 1 }) else {
 			return fail("drop", "a dropped picture file left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
 		}
-		let writer = PromiseWriter(png)
-		guard drop([NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: writer)]) else { return fail("drop", "\(type(of: target)) did not take a promised file") }
+		guard let picture = NSImage(data: png), drop([picture]) else { return fail("drop", "\(type(of: target)) did not take a picture") }
 		guard waits(window, until: { Drafts.shared[key].pictures.count == 2 }) else {
-			return fail("drop", "a promised picture left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
+			return fail("drop", "picture data left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
 		}
 		guard Drafts.shared[key].text.isEmpty, field.string.isEmpty else { return fail("drop", "the text holds \"\(Drafts.shared[key].text)\", the field \"\(field.string)\"") }
 		print("check drop on the field: ok")
@@ -989,19 +988,6 @@ import UniformTypeIdentifiers
 			options _: NSDraggingItemEnumerationOptions, for _: NSView?, classes _: [AnyClass], searchOptions _: [NSPasteboard.ReadingOptionKey: Any],
 			using _: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
 		) {}
-	}
-
-	/// Writes the promised picture where the drop asks for it.
-	private nonisolated final class PromiseWriter: NSObject, NSFilePromiseProviderDelegate, Sendable {
-		private let picture: Data
-		init(_ picture: Data) { self.picture = picture }
-		func filePromiseProvider(_: NSFilePromiseProvider, fileNameForType _: String) -> String { "promised.png" }
-		func filePromiseProvider(_: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping ((any Error)?) -> Void) {
-			do {
-				try picture.write(to: url)
-				completionHandler(nil)
-			} catch { completionHandler(error) }
-		}
 	}
 
 	private static func longConversation() -> (NSWindow, Remote, NSScrollView?, String) {
