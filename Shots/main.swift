@@ -213,6 +213,8 @@ final class AnySize: NSWindow {
 	guard let texture = device.makeTexture(descriptor: description), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
 	layer.removeFromSuperlayer()
 	let root = CALayer()
+	// The scale below goes from the root's anchor: at its corner, so that a Retina picture is not moved by half its size.
+	root.anchorPoint = .zero
 	root.frame = CGRect(x: 0, y: 0, width: width, height: height)
 	// Where its anchor is: AppKit's layers have theirs at a corner, others in the middle.
 	layer.position = CGPoint(x: size.width * layer.anchorPoint.x, y: size.height * layer.anchorPoint.y)
