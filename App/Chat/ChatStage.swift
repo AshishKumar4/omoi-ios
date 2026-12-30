@@ -64,11 +64,12 @@ struct ChatStage: View {
 			.overlay(alignment: .bottom) { footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 } }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 			.environment(\.keepsInField, keepsHere)
-			// A change whose answer never came, and that the message's entry shows did not take: its words go into the field.
+			// A change that did not take (the agent had it, the PC said no, or its entry came in other words): its words go into
+			// the field.
 			.onChange(of: session.editsNotTaken, initial: true) { _, changes in
 				for change in changes {
-					keepsHere()(change.text)
-					session.forgetEditNotTaken(change)
+					keepsHere()(change.edit.text)
+					session.forgetEditNotTaken(change.submission)
 				}
 			}
 			.ownHead()

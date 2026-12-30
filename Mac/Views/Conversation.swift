@@ -48,11 +48,12 @@ struct ConversationPane: View {
 		// A change that came too late for a waiting message, in the list or the dock, goes into the message field of the
 		// conversation it began in.
 		.environment(\.keepsInField, keepsHere)
-		// A change whose answer never came, and that the message's entry shows did not take: its words go into the field.
+		// A change that did not take (the agent had it, the PC said no, or its entry came in other words): its words go into
+		// the field.
 		.onChange(of: session.editsNotTaken, initial: true) { _, changes in
 			for change in changes {
-				Origin(computer: computer.id, session: session).keep(change.text)
-				session.forgetEditNotTaken(change)
+				Origin(computer: computer.id, session: session).keep(change.edit.text)
+				session.forgetEditNotTaken(change.submission)
 			}
 		}
 		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }

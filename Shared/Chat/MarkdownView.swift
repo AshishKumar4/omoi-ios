@@ -353,8 +353,8 @@ struct WaitingField: View {
 
 	func cancel() { if !isSending { text = nil } }
 
-	/// The message cannot be changed any more: a change not sent goes back to its field; nothing goes back for a field
-	/// that was opened and not changed.
+	/// The message cannot be changed any more: a change never sent goes back to its field from here; nothing goes back for
+	/// a field that was opened and not changed.
 	func left() {
 		guard let text, !isSending else { return }
 		self.text = nil
@@ -369,27 +369,23 @@ struct WaitingField: View {
 		isSending = true
 		Task { [self] in
 			defer { isSending = false }
+			// A change that went is the session's: it settles it, and gives back what did not take (editsNotTaken).
 			do {
 				let isChanged = try await session.edit(submission, to: new)
 				text = nil
-				// The agent has it: the session keeps nothing of the change, so it goes back from here.
-				if !isChanged { give(new) }
+				if !isChanged { outcome = "The agent has it already. Your change goes back into the message field." }
 			} catch {
-				// Once the session holds the change, it settles it and gives it back if it did not take (editsNotTaken);
-				// refused before it went, the change is still here, in the field.
-				if session.outbox.contains(where: { $0.submission == submission && $0.editing != nil }) {
-					text = nil
-				} else {
-					outcome = "Not changed: \(error.localizedDescription)"
-				}
+				let isHeld = session.outbox.contains { $0.submission == submission && $0.editing != nil }
+				let isGivenBack = session.editsNotTaken.contains { $0.submission == submission }
+				if isGivenBack || isHeld { text = nil }
+				// Refused before it went, or not written down: the change is still here, in the field.
+				outcome = "Not changed: \(error.localizedDescription)" + (isGivenBack ? " Your change goes back into the message field." : "")
 			}
 		}
 	}
 
-	/// The agent has it already: the change is not sent by itself, it goes into the message field it was written for.
 	private func give(_ new: String) {
 		guard !new.isEmpty else { return }
 		keep?(new)
-		outcome = keep == nil ? "The agent has it already. Your change was not sent." : "The agent has it already. Your change is in the message field."
 	}
 }
