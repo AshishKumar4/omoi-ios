@@ -7,8 +7,15 @@ import SwiftUI
 // Draws the real windows of the app with made-up computers, offscreen, into pictures of the size of a window. Nothing
 // shows on the screen: the window is never put there, and the app can never become active.
 //   OmoiShots <folder> [state ...]
+//   OmoiShots <folder> checks
+//   OmoiShots road <pairing link> <log file>
 
 NSApplication.shared.setActivationPolicy(.prohibited)
+
+// The paired road in an app bundle: `road <pairing link> <log file>`.
+if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "road" {
+	MainActor.assumeIsolated { Road.main(link: CommandLine.arguments[2], log: URL(filePath: CommandLine.arguments[3])) }
+}
 
 /// Where the pictures go, and which states are drawn: all when none is named.
 enum Run {
