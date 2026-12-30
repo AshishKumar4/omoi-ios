@@ -160,6 +160,8 @@ jobs:
           mkdir -p out/pictures
           system_profiler SPDisplaysDataType 2>&1 | head -40
           screencapture -x out/pictures/screen.png && sips -g pixelWidth -g pixelHeight out/pictures/screen.png
+          # The real window in front, with the system's bar, as the tool takes it on a runner.
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/pictures" screen 2>&1 | tail -20
 
       - name: Pictures of every state
         if: inputs.version == ''
