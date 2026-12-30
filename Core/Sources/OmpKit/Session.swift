@@ -119,9 +119,14 @@ public final class Session {
 	}
 	/// The next try of a message that could not be written down.
 	@ObservationIgnored private var again: Task<Void, Never>?
-	/// What came while the PC asked the session and answered from its file: a message on its way found in there arrived,
-	/// once the session itself answered.
-	@ObservationIgnored private var heard: [Entry] = []
+	/// What was known before the PC answered from the session's file while it asks the session (CONTRACT 3d): what comes
+	/// then is shown and nothing else, not on disk and not settled; the session's own snapshot decides once.
+	@ObservationIgnored private var confirmed: (entries: [Entry], hasMore: Bool, leaf: String?)?
+	/// Whether a follow's work is under way: one at a time.
+	@ObservationIgnored private var isDelivering = false
+	/// Changes of our waiting messages whose answer did not come, and whose message came into the conversation with other
+	/// words: the change did not take. The view offers the words again, once.
+	public private(set) var editsNotTaken: [Pending.Edit] = []
 	/// The PC answered from the session's file and asks the session meanwhile (CONTRACT 3d): the conversation shows, the
 	/// user can write, and nothing is concluded of messages on their way until the session itself answers.
 	public var isAsking: Bool { status.asking == true }
@@ -186,7 +191,8 @@ public final class Session {
 		tellsAgentsByChange = false
 		// The session tells it again right after the answer, from the process it runs in now.
 		canEditWaiting = false
-		try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf, early: true), in: pid, opens: true) { [weak self] snapshot in
+		let known = confirmed ?? (entries, hasMore, leaf)
+		try await connection.call(Wire.Command.Follow(after: known.entries.isEmpty ? nil : known.leaf, early: true), in: pid, opens: true) { [weak self] snapshot in
 			self?.apply(snapshot)
 		}
 	}
@@ -214,7 +220,9 @@ public final class Session {
 		}
 		guard !isCopyClosed, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
 		isKept = true
-		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox, gap: gap), of: sessionId, settling: isNoted ? pid : nil)
+		// While the PC asks, only what was known before is kept: what the file told meanwhile is not the session's word yet.
+		let kept = confirmed ?? (entries, hasMore, leaf)
+		copy.save(LocalCopy.Conversation(entries: kept.entries, hasMore: kept.hasMore, leaf: kept.leaf, outbox: outbox, gap: gap), of: sessionId, settling: isNoted ? pid : nil)
 		isNoted = false
 	}
 
@@ -281,40 +289,41 @@ public final class Session {
 
 	private func apply(_ snapshot: Wire.FollowSnapshot) {
 		let received = snapshot.entries.compactMap { try? Entry(json: $0) }
-		let before = entries.last?.id
 		fields = [:]
 		merge((try? [String: JSONValue](json: snapshot.status)) ?? [:], isWhole: true)
 		tellsAgentsByChange = snapshot.agentChanges == true
+		if isCopyClosed { openCopy() }
+		if isAsking {
+			// From the file, while the PC asks the session: shown, and nothing else. No change of conversation, no leaf, no
+			// settling, nothing on disk: the session's own snapshot decides, once.
+			if confirmed == nil { confirmed = (entries, hasMore, leaf) }
+			show(received, reset: snapshot.reset, hasMore: snapshot.hasMore)
+			reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
+			isCurrent = true
+			return
+		}
+		// What the app knew for sure before; what came on top of it, the file's page too, is read now as news.
+		let before = confirmed ?? (entries, hasMore, leaf)
+		confirmed = nil
 		// A fork goes on from the same entries, and is another conversation all the same.
 		if let now = status.sessionId, now != sessionId { change(to: now) }
-		if isCopyClosed { openCopy() }
-		let known = Set(entries.map(\.id))
-		if snapshot.reset {
-			entries = received
-			hasMore = snapshot.hasMore
-			tools = [:]
-		} else {
-			append(received)
-		}
+		let known = Set(before.entries.map(\.id))
+		show(received, reset: snapshot.reset, hasMore: snapshot.hasMore)
 		reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
-		leaf = snapshot.leaf ?? received.last?.id ?? leaf
-		// Only the newest page came, and where the app was before the break is not on it: what came between is read first.
-		// A gap stays open until it is read, also through another follow; all of the history closes it.
+		leaf = snapshot.leaf ?? received.last?.id ?? entries.last?.id ?? before.leaf
+		// Only the newest page came, and where the app was before the break is not on it: what came between is read first,
+		// for what went out before the break. A gap stays open until it is read, also through another follow; all of the
+		// history closes it. One with nothing waiting for it is not kept.
 		if snapshot.reset {
-			let end = gap ?? before
-			gap = snapshot.hasMore ? end.flatMap { id in received.contains { $0.id == id } ? nil : id } : nil
+			let end = gap ?? before.entries.last?.id
+			let outstanding = outbox.indices.filter { outbox[$0].sent || outbox[$0].isTaken || outbox[$0].isBeforeGap }
+			gap = snapshot.hasMore && !outstanding.isEmpty ? end.flatMap { id in received.contains { $0.id == id } ? nil : id } : nil
+			for index in outbox.indices { outbox[index].isBeforeGap = gap != nil && outstanding.contains(index) }
 		}
-		let new = heard + received.filter { !known.contains($0.id) }
-		if isAsking {
-			// From the file only: the line, and whether the session took what went out, come with its own answer.
-			heard = new
-		} else {
-			heard = []
-			// What is new is read as if it came by itself, and so is the line: all of it is news to a follow.
-			arrived(new)
-			line = []
-			if knowsNumbers { listed(afterFollow: true) } else { inLine(); settle() }
-		}
+		// What is new is read as if it came by itself, and so is the line: all of it is news to a follow.
+		arrived(entries.filter { !known.contains($0.id) })
+		line = []
+		if knowsNumbers { listed(afterFollow: true) } else { inLine(); settle() }
 		isCurrent = true
 		save()
 		Task {
@@ -323,10 +332,21 @@ public final class Session {
 		}
 	}
 
+	/// What a snapshot brings, in place of what shows or after it.
+	private func show(_ received: [Entry], reset: Bool, hasMore: Bool) {
+		if reset {
+			entries = received
+			self.hasMore = hasMore
+			tools = [:]
+		} else {
+			append(received)
+		}
+	}
+
 	/// Reads the pages between the newest one and the entry the app knew last before the break, so that what is waited
 	/// for is found by its number before anything is taken for taken back or for never arrived.
 	private func fillGap() async {
-		guard gap != nil, outbox.contains(where: { $0.sent || $0.isTaken }) else { return }
+		guard gap != nil, outbox.contains(where: \.isBeforeGap) else { return }
 		while gap != nil, isCurrent {
 			let first = entries.first?.id
 			do { try await loadOlder() } catch { return }
@@ -417,6 +437,10 @@ public final class Session {
 		let page = try await connection.call(Wire.Command.GetHistoryPage(before: first.id, limit: 30, compact: true), in: pid)
 		guard entries.first?.id == first.id else { return }
 		let older = page.entries.compactMap { try? Entry(json: $0) }
+		entries.insert(contentsOf: older, at: 0)
+		hasMore = page.hasMore
+		// While the PC asks the session, older pages are shown and nothing else: the session's own snapshot decides.
+		guard !isAsking else { return }
 		// What came during a break, after the entry the app knew last, is read as if it came by itself.
 		if let end = gap { arrived(older.firstIndex { $0.id == end }.map { Array(older[($0 + 1)...]) } ?? older) }
 		// A number found later always wins.
@@ -425,12 +449,12 @@ public final class Session {
 			outbox.removeAll { numbers.contains($0.submission) }
 			save()
 		}
-		entries.insert(contentsOf: older, at: 0)
-		hasMore = page.hasMore
 		// What came during the break is all here now: what waited for it is decided.
 		if let end = gap, !hasMore || entries.contains(where: { $0.id == end }) {
 			gap = nil
+			for index in outbox.indices { outbox[index].isBeforeGap = false }
 			if knowsNumbers { listed(afterFollow: true) }
+			save()
 		}
 	}
 
@@ -467,23 +491,34 @@ public final class Session {
 		Task { await deliver() }
 	}
 
-	/// Changes a message that waits in the PC's line, where it stands: the same number, the same place (CONTRACT 3e). True
-	/// once it is changed; false when the agent has it already and nothing changed: the new text is then the caller's to
-	/// keep in the message field, never sent by itself.
-	/// Offered only where `canEditWaiting`.
+	/// Changes a message of ours that waits in the PC's line, where it stands: the same number, the same place (CONTRACT
+	/// 3e). True once it is changed; false when the agent has it already and nothing changed: the new words are then the
+	/// caller's to keep in the message field, never sent by themselves. The change is on disk before it goes, and stays
+	/// there until its outcome is known: an answer, or the message's own entry.
 	/// - Parameters:
-	///   - submission: the number the message went out with, as `status.waiting` or `status.taken` names it.
+	///   - submission: the number the message went out with, as `status.waiting` names it.
 	///   - images: none keeps its pictures, an empty list takes them away, a list puts these in their place.
+	/// - Throws: `LinkError.refused` when it cannot go now: not followed, the PC still asking, a session that does not take
+	///   edits, not ours, or a change of it still open.
 	public func edit(_ submission: String, to text: String, images: [Data]? = nil) async throws -> Bool {
-		let pictures = images.map { $0.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") } }
-		guard try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures)).edited else { return false }
-		// Ours keeps the new text, on disk too: it is that message until its entry comes, with the same number.
-		if let index = outbox.firstIndex(where: { $0.submission == submission }) {
-			outbox[index].text = text
-			if let images { outbox[index].images = images }
-			save()
+		guard isCurrent, !isAsking else { throw LinkError.refused("The session is not followed now.") }
+		guard canEdit(submission), let index = outbox.firstIndex(where: { $0.submission == submission }) else {
+			throw LinkError.refused("This message cannot be changed here.")
 		}
-		return true
+		let change = Pending.Edit(text: text, images: images)
+		outbox[index].editing = change
+		save()
+		if let sessionId { try await copy.flush(sessionId) }
+		let pictures = images.map { $0.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") } }
+		let edited = try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures)).edited
+		guard let at = outbox.firstIndex(where: { $0.submission == submission }) else { return edited }
+		if edited {
+			outbox[at].text = text
+			if let images { outbox[at].images = images }
+		}
+		outbox[at].editing = nil
+		save()
+		return edited
 	}
 
 	/// The session's own process changes a waiting message where it stands: its `ready`, which comes right after each
@@ -493,7 +528,12 @@ public final class Session {
 
 	/// This waiting message can be changed here: the session takes edits, and the message is ours, whose whole text and
 	/// pictures the app has by its number. `status.waiting` tells only a label of the others.
-	public func canEdit(_ submission: String) -> Bool { canEditWaiting && outbox.contains { $0.submission == submission } }
+	public func canEdit(_ submission: String) -> Bool {
+		canEditWaiting && !isAsking && outbox.contains { $0.submission == submission && $0.editing == nil }
+	}
+
+	/// The view offered the words of a change that did not take.
+	public func forgetEditNotTaken(_ change: Pending.Edit) { editsNotTaken.removeAll { $0 == change } }
 
 	public func discard(_ message: Pending.ID) {
 		outbox.removeAll { $0.id == message }
@@ -513,6 +553,8 @@ public final class Session {
 	private func arrived(_ received: [Entry]) {
 		for entry in received {
 			if let number = entry.submitted {
+				// A change whose answer never came: the entry tells whether it took. One that did not is offered again.
+				if let change = outbox.first(where: { $0.submission == number })?.editing, entry.text != change.text { editsNotTaken.append(change) }
 				outbox.removeAll { $0.submission == number }
 				continue
 			}
@@ -566,8 +608,8 @@ public final class Session {
 				(outbox[index].sent, outbox[index].isTaken, outbox[index].isListed) = (true, true, true)
 				(outbox[index].problem, outbox[index].isTakenBack, outbox[index].isInDoubt) = (nil, false, false)
 				changed = true
-			} else if message.id == inFlight?.id || gap != nil {
-				// Until what came during a break is all here, a status without it tells nothing either.
+			} else if message.id == inFlight?.id || gap != nil && message.isBeforeGap {
+				// On its way, or out before a break whose history is not all read: a status without it tells nothing yet.
 				continue
 			} else if message.isListed || afterFollow && message.isNumbered && message.isTaken {
 				// Its entry comes before the status that drops it: without one, it was taken back at the terminal.
@@ -592,6 +634,8 @@ public final class Session {
 	private func answered(_ message: Pending, _ answer: Wire.PromptAck) {
 		guard let index = outbox.firstIndex(where: { $0.id == message.id }) else { return }
 		let isThere = knowsNumbers ? message.isCommand || !(status.taken ?? []).contains { $0.submission == message.submission } : inFlight?.seen == true
+		// Answered: from here on a status that drops it tells of it, also before the next one goes.
+		if inFlight?.id == message.id { inFlight = nil }
 		if answer.cancelled == true {
 			// An interrupt or a change of conversation reached the session first: it never takes this one.
 			outbox[index].takenBack()
@@ -626,11 +670,12 @@ public final class Session {
 	private func deliver() async {
 		// While the PC asks the session, what an answer means for a message is not known: it goes once the session
 		// answered itself (its snapshot delivers again).
-		guard inFlight == nil, !isAsking else { return }
+		guard !isDelivering, !isAsking else { return }
+		isDelivering = true
 		again?.cancel()
 		again = nil
 		defer {
-			inFlight = nil
+			(isDelivering, inFlight) = (false, nil)
 			if !isSending { Task { await hasSent() } }
 		}
 		while isCurrent, let index = outbox.firstIndex(where: { $0.problem == nil && !$0.sent }) {

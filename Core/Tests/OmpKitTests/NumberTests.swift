@@ -265,3 +265,39 @@ private final class Links: Sendable {
 	try give(#"{"type":"status","status":{"sessionId":"c","taken":[]}}"#)
 	#expect(session.outbox.first?.isTakenBack == true)
 }
+
+/// A change of a waiting message is on disk before it goes and stays until its outcome is known: here no answer comes,
+/// and the message's entry comes in its old words, so the change did not take and is offered again.
+@Test @MainActor func aChangeIsKeptUntilItsOutcomeIsKnown() async throws {
+	let pc = NumberedPC()
+	let link = HandLink(first: [ready, listed]) { data in
+		let answer = pc.respond(data)
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let command = frame["f"] as? [String: Any],
+			command["type"] as? String == "follow"
+		else { return answer }
+		return answer + [#"{"s":7,"f":{"type":"ready","supportsEditQueuedMessage":true}}"#]
+	}
+	let name = "test-\(UUID().uuidString)"
+	let remote = computer(link, copy: name)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let session = remote.session(7)
+	try await until("the follow and its ready") { session.isCurrent && session.canEditWaiting }
+	await #expect(throws: LinkError.self) { _ = try await session.edit(UUID().uuidString, to: "not ours") }
+
+	session.send("old words")
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].submission
+	#expect(session.canEdit(number))
+	let change = Task { try await session.edit(number, to: "new words") }
+	try await until("the change on its way") { session.outbox.first?.editing?.text == "new words" }
+	#expect(!session.canEdit(number))
+	await LocalCopy(id: name).flush()
+	#expect(LocalCopy(id: name).conversation("a")?.outbox.first?.editing?.text == "new words")
+
+	link.give(pc.writes(number, as: "old words", entry: "u1"))
+	try await until("its entry") { session.outbox.isEmpty }
+	#expect(session.editsNotTaken.map(\.text) == ["new words"])
+	await remote.forget()
+	_ = await change.result
+}
