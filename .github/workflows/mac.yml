@@ -43,8 +43,11 @@ jobs:
           repository: AshishKumar4/omoi-ios
           ref: ${{ inputs.ref || github.sha }}
 
-      - name: The machine
+      # The newest Xcode 27 the image has: an older Swift breaks on code the owner's newer one builds.
+      - name: The machine, with the newest Xcode 27
         run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
           sw_vers
           xcodebuild -version
           uname -m
@@ -140,11 +143,13 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|CDHash"
 
+      # A check that hangs is ended here, not after the job's 90 minutes.
       - name: Checks in an offscreen window
+        timeout-minutes: 6
         run: |
           set -o pipefail
           mkdir -p home
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/checks" checks 2>&1 | tee checks.log
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/checks" checks 2>&1 | tee checks.log
           grep -q "check keys: ok" checks.log
 
       # What the runner's own screen allows, for pictures of the real window with the system's bar.
@@ -152,21 +157,23 @@ jobs:
         if: inputs.version == ''
         continue-on-error: true
         run: |
-          mkdir -p shots
+          mkdir -p out/pictures
           system_profiler SPDisplaysDataType 2>&1 | head -40
-          screencapture -x shots/screen.png && sips -g pixelWidth -g pixelHeight shots/screen.png
+          screencapture -x out/pictures/screen.png && sips -g pixelWidth -g pixelHeight out/pictures/screen.png
 
       - name: Pictures of every state
         if: inputs.version == ''
+        timeout-minutes: 15
         continue-on-error: true
         run: |
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/shots" 2>&1 | tail -60
-          ls -la shots | head -60
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/pictures" 2>&1 | tail -60
+          ls -la out/pictures | head -60
 
       - name: How a long conversation scrolls
         if: inputs.version == ''
+        timeout-minutes: 10
         continue-on-error: true
-        run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/measure" measure 2>&1 | grep -E "^measure" || echo "this build does not measure"
+        run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/measure" measure 2>&1 | grep -E "^measure" || echo "this build does not measure"
 
       # Also after a build that failed: what it did build shortens the next one.
       - name: Derived data, kept for the next runs
@@ -201,5 +208,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pictures-${{ github.sha }}
-          path: shots
+          # Not "shots": a Mac's file names know no case, and Shots holds the tool's sources.
+          path: out/pictures
           if-no-files-found: warn
