@@ -98,8 +98,9 @@ struct Dock: View {
 					}
 					.fixedSize(horizontal: true, vertical: false)
 				}
-				.scrollIndicators(.hidden)
-				.scrollClipDisabled()
+				// Never a scroll bar, also with a mouse, whose bars macOS shows otherwise: what does not fit fades at the edge.
+				.scrollIndicators(.never)
+				.fadesAtSide()
 			}
 		}
 		.animation(.reveal, value: agents.count)

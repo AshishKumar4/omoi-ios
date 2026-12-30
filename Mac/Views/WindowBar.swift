@@ -26,7 +26,21 @@ struct DeskToolbar: ToolbarContent {
 			}
 			.controlGroupStyle(.navigation)
 		}
+		// Text, not a control: no capsule around it.
 		ToolbarItem(placement: .navigation) { TitleLine(title: focus.title, detail: focus.detail) }
+			.sharedBackgroundVisibility(.hidden)
+		// The actions stand at the right edge.
+		ToolbarSpacer(.flexible)
+		if let row = focus.session, row.runningAgents > 0 || row.contextPercent != nil || (row.cost ?? 0) > 0 {
+			ToolbarItem(placement: .primaryAction) { SessionFacts(row: row) }
+				.sharedBackgroundVisibility(.hidden)
+		}
+		if focus.session?.status == .working {
+			ToolbarItem(placement: .primaryAction) {
+				Button { focus.stop() } label: { Label("Stop", systemImage: "stop.circle") }
+					.help("Stop what it does (⌘.)")
+			}
+		}
 		ToolbarItemGroup(placement: .primaryAction) {
 			if let row = focus.session, focus.item?.agent == nil, focus.computer?.terminal(of: row) != nil {
 				Picker("Show", selection: Binding(get: { workspace.showing?.showsTerminal == true }, set: { if $0 != (workspace.showing?.showsTerminal == true) { workspace.toggleTerminal() } })) {
@@ -36,11 +50,6 @@ struct DeskToolbar: ToolbarContent {
 				.pickerStyle(.segmented)
 				.labelStyle(.iconOnly)
 				.help("Conversation or terminal (⌘J)")
-			}
-			if let row = focus.session, row.runningAgents > 0 || row.contextPercent != nil || (row.cost ?? 0) > 0 { SessionFacts(row: row) { workspace.inspects = true } }
-			if focus.session?.status == .working {
-				Button { focus.stop() } label: { Label("Stop", systemImage: "stop.circle") }
-					.help("Stop what it does (⌘.)")
 			}
 			Menu {
 				Button { workspace.split(.across) } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
@@ -129,18 +138,13 @@ private struct TitleLine: View {
 	}
 }
 
-/// A session's facts that fit a toolbar, as one plain line: its agents, the context it uses, what it cost. A click shows
-/// them all in the inspector.
+/// A session's facts that fit a toolbar, as one line of text: its agents, the context it uses, what it cost. The
+/// inspector beside it shows them all.
 private struct SessionFacts: View {
 	let row: HubSession
-	let open: () -> Void
 
 	var body: some View {
-		Button(action: open) {
-			Text(line).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-		}
-		.buttonStyle(.plain)
-		.help(help)
+		Text(line).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize().help(help)
 	}
 
 	private var line: String {
@@ -155,7 +159,7 @@ private struct SessionFacts: View {
 		var parts: [String] = []
 		if row.runningAgents > 0 { parts.append("\(row.runningAgents) agents working") }
 		if let context = row.contextPercent { parts.append("\(context)% of the context used") }
-		return (parts + ["the session's facts (⌥⌘I)"]).joined(separator: ", ")
+		return (parts + ["all of it in the inspector (⌥⌘I)"]).joined(separator: ", ")
 	}
 }
 

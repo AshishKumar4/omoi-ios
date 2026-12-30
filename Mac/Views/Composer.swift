@@ -65,10 +65,23 @@ struct Composer: View {
 			}
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
 				Text("›").font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(Color.accent)
-				TextField(isWorking ? "Steer \(name)" : "Message \(name)", text: typed, axis: .vertical)
+				// Its own placeholder on one line, ending in "…": the field's own wraps letter by letter in a narrow part.
+				TextField("", text: typed, axis: .vertical)
 					.textFieldStyle(.plain)
 					.font(.system(size: 14))
 					.lineLimit(1...12)
+					.overlay(alignment: .topLeading) {
+						if drafts[key].text.isEmpty {
+							Text(isWorking ? "Steer \(name)" : "Message \(name)")
+								.font(.system(size: 14))
+								.foregroundStyle(Color(nsColor: .placeholderTextColor))
+								.lineLimit(1)
+								.truncationMode(.tail)
+								.allowsHitTesting(false)
+								.accessibilityHidden(true)
+						}
+					}
+					.layoutPriority(1)
 					.focused($hasKeyboard)
 					.onKeyPress(.return, phases: .down) { press in
 						if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
