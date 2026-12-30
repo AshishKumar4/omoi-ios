@@ -1,0 +1,265 @@
+import AppKit
+import OmpKit
+import SwiftUI
+
+/// Where a text of the conversation stands: its row, and its place in the row (the block, and in a table the line and the
+/// column). What is selected and what has comments is kept by it, so that it outlives the views that show it.
+struct PieceKey: Hashable {
+	let row: String
+	let path: [Int]
+
+	/// Cells of one line of a table: what is copied over them goes with a tab between.
+	func isBeside(_ other: PieceKey) -> Bool { row == other.row && path.count == 3 && other.path.count == 3 && path.dropLast() == other.path.dropLast() }
+	/// Lines of one table: what is copied over them goes line by line.
+	func isBelow(_ other: PieceKey) -> Bool { row == other.row && path.count == 3 && other.path.count == 3 && path[0] == other.path[0] }
+}
+
+/// One text of the conversation as the Mac selects it: a paragraph, a heading, an item, a quote, the lines of a code
+/// block, a cell. The conversation's `Selecting` selects over all of them, as one text.
+struct TextPiece: NSViewRepresentable {
+	let key: PieceKey
+	let text: NSAttributedString
+	/// Whose text it is, in words to the one who gets the comments.
+	var source: String?
+	/// Lines break at the edge; code that does not is as wide as its longest line.
+	var wraps = true
+	/// The lines it shows at most, the last one ending in "…".
+	var lineLimit: Int?
+	/// A click that selects nothing, opens no link and no comment.
+	var clicked: (@MainActor () -> Void)?
+	@Environment(\.selecting) private var selecting
+
+	func makeNSView(context: Context) -> PieceView { PieceView() }
+
+	func updateNSView(_ view: PieceView, context: Context) {
+		view.clicked = clicked
+		view.show(key: key, text: text, source: source, wraps: wraps, lineLimit: lineLimit, in: selecting)
+	}
+
+	func sizeThatFits(_ proposal: ProposedViewSize, nsView view: PieceView, context: Context) -> CGSize? { view.fit(width: proposal.width) }
+
+	static func dismantleNSView(_ view: PieceView, coordinator: ()) { view.leave() }
+}
+
+/// The view of a piece: TextKit lays it out and draws it, with what is selected and what has comments behind the letters.
+final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
+	private(set) var key = PieceKey(row: "", path: [])
+	private(set) var text = NSAttributedString()
+	private(set) var source: String?
+	var clicked: (@MainActor () -> Void)?
+	private var wraps = true
+	private var lineLimit: Int?
+	private(set) weak var selecting: Selecting?
+	private let content = NSTextContentStorage()
+	private let lines = NSTextLayoutManager()
+	private let container = NSTextContainer(size: .zero)
+	/// The width it was laid out for.
+	private var laid: CGFloat = -1
+	/// Measured for SwiftUI apart from what is drawn: SwiftUI asks for other widths than the one it then gives.
+	private let measuring = NSTextContentStorage()
+	private let measurer = NSTextLayoutManager()
+	private let measured = NSTextContainer(size: .zero)
+	private var sizes: [CGFloat: CGSize] = [:]
+
+	override init(frame: NSRect) {
+		super.init(frame: frame)
+		for (storage, layout, box) in [(content, lines, container), (measuring, measurer, measured)] {
+			box.lineFragmentPadding = 0
+			layout.textContainer = box
+			storage.addTextLayoutManager(layout)
+		}
+		setAccessibilityRole(.staticText)
+	}
+
+	required init?(coder: NSCoder) { nil }
+
+	override var isFlipped: Bool { true }
+	override var acceptsFirstResponder: Bool { true }
+
+	func show(key: PieceKey, text: NSAttributedString, source: String?, wraps: Bool, lineLimit: Int?, in selecting: Selecting?) {
+		if key != self.key || selecting !== self.selecting {
+			self.selecting?.forget(self)
+			(self.key, self.selecting) = (key, selecting)
+			selecting?.know(self)
+		}
+		self.source = source
+		guard wraps != self.wraps || lineLimit != self.lineLimit || !text.isEqual(to: self.text) else { return }
+		(self.text, self.wraps, self.lineLimit, laid, sizes) = (text, wraps, lineLimit, -1, [:])
+		for box in [container, measured] {
+			box.maximumNumberOfLines = lineLimit ?? 0
+			box.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
+		}
+		content.attributedString = text
+		measuring.attributedString = text
+		setAccessibilityValue(text.string)
+		needsDisplay = true
+		window?.invalidateCursorRects(for: self)
+	}
+
+	/// Gone from the conversation: it is selected no more.
+	func leave() {
+		selecting?.forget(self)
+		selecting = nil
+	}
+
+	// MARK: Layout
+
+	/// Its size for `width`: as wide as its longest line there, so that a text that does not fill the room hugs it, as
+	/// SwiftUI's text does.
+	func fit(width: CGFloat?) -> CGSize {
+		let room = width.flatMap { $0.isFinite && wraps ? $0 : nil }
+		let key = room ?? -1
+		if let size = sizes[key] { return size }
+		measured.size = CGSize(width: room ?? .greatestFiniteMagnitude, height: 0)
+		measurer.ensureLayout(for: measurer.documentRange)
+		let used = measurer.usageBoundsForTextContainer
+		let size = CGSize(width: min(room ?? .greatestFiniteMagnitude, ceil(used.width)), height: ceil(max(used.height, 1)))
+		sizes[key] = size
+		return size
+	}
+
+	/// Laid out for the width it has, before anything is drawn or found in it.
+	private func layNow() { lay(wraps ? bounds.width : .greatestFiniteMagnitude) }
+
+	private func lay(_ width: CGFloat) {
+		guard width != laid else { return }
+		laid = width
+		container.size = CGSize(width: width, height: 0)
+		lines.ensureLayout(for: lines.documentRange)
+	}
+
+	override func setFrameSize(_ size: NSSize) {
+		super.setFrameSize(size)
+		lay(wraps ? size.width : .greatestFiniteMagnitude)
+	}
+
+	/// Its baselines, for the marks of a list and the cells of a line to stand on.
+	override var firstBaselineOffsetFromTop: CGFloat { baseline(ofFirst: true) }
+	override var lastBaselineOffsetFromBottom: CGFloat { bounds.height - baseline(ofFirst: false) }
+
+	private func baseline(ofFirst first: Bool) -> CGFloat {
+		layNow()
+		var found: CGFloat = 0
+		let from = first ? lines.documentRange.location : lines.documentRange.endLocation
+		lines.enumerateTextLayoutFragments(from: from, options: first ? [.ensuresLayout] : [.ensuresLayout, .reverse]) { fragment in
+			guard let line = first ? fragment.textLineFragments.first : fragment.textLineFragments.last else { return true }
+			found = fragment.layoutFragmentFrame.minY + line.typographicBounds.minY + line.glyphOrigin.y
+			return false
+		}
+		return found
+	}
+
+	// MARK: Drawing
+
+	override func draw(_ dirty: NSRect) {
+		guard let context = NSGraphicsContext.current?.cgContext else { return }
+		layNow()
+		for (range, color) in selecting?.paint(of: key) ?? [] {
+			color.setFill()
+			for rect in rects(of: range) { NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: 0), xRadius: 3, yRadius: 3).fill() }
+		}
+		lines.enumerateTextLayoutFragments(from: lines.documentRange.location, options: [.ensuresLayout]) { fragment in
+			let frame = fragment.layoutFragmentFrame
+			if frame.minY > dirty.maxY { return false }
+			if frame.maxY >= dirty.minY { fragment.draw(at: frame.origin, in: context) }
+			return true
+		}
+	}
+
+	/// Where the letters of `range` are, line by line.
+	func rects(of range: NSRange) -> [CGRect] {
+		layNow()
+		guard range.length > 0, let start = content.location(content.documentRange.location, offsetBy: range.location), let end = content.location(start, offsetBy: range.length),
+			let part = NSTextRange(location: start, end: end)
+		else { return [] }
+		var rects: [CGRect] = []
+		lines.enumerateTextSegments(in: part, type: .selection, options: [.rangeNotRequired]) { _, rect, _, _ in
+			rects.append(rect)
+			return true
+		}
+		return rects
+	}
+
+	/// The letter at `point`, or the start or the end where it is above or below them.
+	func index(at point: CGPoint) -> Int {
+		if point.y < 0 { return 0 }
+		if point.y > bounds.height { return text.length }
+		layNow()
+		let found = lines.textSelectionNavigation.textSelections(interactingAt: point, inContainerAt: lines.documentRange.location, anchors: [], modifiers: [], selecting: false, bounds: bounds)
+		guard let location = found.first?.textRanges.first?.location else { return 0 }
+		return content.offset(from: content.documentRange.location, to: location)
+	}
+
+	/// The word at `index`, or its line.
+	func unit(at index: Int, lines byLine: Bool) -> NSRange {
+		guard text.length > 0 else { return NSRange(location: 0, length: 0) }
+		let at = min(index, text.length - 1)
+		if !byLine { return text.doubleClick(at: at) }
+		let line = (text.string as NSString).paragraphRange(for: NSRange(location: at, length: 0))
+		let ends = line.length > 0 && (text.string as NSString).character(at: NSMaxRange(line) - 1) == 10
+		return NSRange(location: line.location, length: line.length - (ends ? 1 : 0))
+	}
+
+	func link(at index: Int) -> URL? {
+		guard index < text.length else { return nil }
+		return text.attribute(.link, at: index, effectiveRange: nil) as? URL
+	}
+
+	// MARK: The hand
+
+	override func resetCursorRects() {
+		addCursorRect(bounds, cursor: .iBeam)
+		text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { link, range, _ in
+			guard link != nil else { return }
+			for rect in rects(of: range) { addCursorRect(rect, cursor: .pointingHand) }
+		}
+	}
+
+	override func mouseDown(with event: NSEvent) {
+		guard let selecting else { return super.mouseDown(with: event) }
+		selecting.track(event, from: self)
+	}
+
+	override func menu(for event: NSEvent) -> NSMenu? {
+		guard let selecting else { return nil }
+		return selecting.menu(for: event, in: self)
+	}
+
+	/// A key that is not a comment moves the conversation, as the system binds it: Page Up and Down, Home and End,
+	/// ⌘↑ and ⌘↓, the arrows, Space and Shift-Space.
+	override func keyDown(with event: NSEvent) {
+		if selecting?.type(event) != true { interpretKeyEvents([event]) }
+	}
+
+	override func insertText(_ text: Any) {
+		guard (text as? String) == " ", let scroller = outermostScrollView else { return super.insertText(text) }
+		NSApp.currentEvent?.modifierFlags.contains(.shift) == true ? scroller.scrollPageUp(nil) : scroller.scrollPageDown(nil)
+	}
+
+	override func moveUp(_ sender: Any?) { outermostScrollView?.scrollLineUp(sender) }
+	override func moveDown(_ sender: Any?) { outermostScrollView?.scrollLineDown(sender) }
+	override func moveToBeginningOfDocument(_ sender: Any?) { outermostScrollView?.scrollToBeginningOfDocument(sender) }
+	override func moveToEndOfDocument(_ sender: Any?) { outermostScrollView?.scrollToEndOfDocument(sender) }
+
+	@objc func copy(_ sender: Any?) { selecting?.copy() }
+
+	override func selectAll(_ sender: Any?) { selecting?.selectAll(of: key.row) }
+
+	func validateMenuItem(_ item: NSMenuItem) -> Bool {
+		switch item.action {
+		case #selector(copy(_:)): selecting?.hasSelection == true
+		default: true
+		}
+	}
+
+	override func validRequestor(forSendType send: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
+		if send == .string, returnType == nil, selecting?.hasSelection == true { return self }
+		return super.validRequestor(forSendType: send, returnType: returnType)
+	}
+
+	func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+		guard let selected = selecting?.selected, !selected.isEmpty else { return false }
+		pasteboard.clearContents()
+		return pasteboard.setString(selected, forType: .string)
+	}
+}

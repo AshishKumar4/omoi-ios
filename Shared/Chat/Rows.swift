@@ -32,6 +32,10 @@ struct RowView: View {
 
 struct PromptBubble: View {
 	let prompt: Turn.Prompt
+	/// A click on its text, where the text is not selected.
+	var clicked: (@MainActor () -> Void)?
+	/// Its text as it is, not selectable: a message that is not in the conversation yet.
+	var isPlain = false
 	@State private var isOpen = false
 	@Environment(\.reveal) private var reveal
 
@@ -41,7 +45,11 @@ struct PromptBubble: View {
 		VStack(alignment: .leading, spacing: 8) {
 			if prompt.images > 0 { Tag(text: prompt.images == 1 ? "1 photo" : "\(prompt.images) photos", icon: "photo.fill", color: .accent) }
 			if !prompt.text.isEmpty {
-				MarkdownView(text: isLong && !isOpen ? prompt.text.start(of: 520, lines: 12) : prompt.text, fills: false, whole: prompt.text, source: "my message").equatable()
+				if isPlain {
+					Text(isLong && !isOpen ? prompt.text.start(of: 520, lines: 12) : prompt.text).font(.reading).foregroundStyle(Color.ink).lineSpacing(4.5)
+				} else {
+					MarkdownView(text: isLong && !isOpen ? prompt.text.start(of: 520, lines: 12) : prompt.text, fills: false, whole: prompt.text, source: "my message", clicked: clicked)
+				}
 				if isLong { Button(isOpen ? "Show less" : "Show all") { reveal { isOpen.toggle() } }.font(.meta).foregroundStyle(Color.accent).buttonStyle(.plain) }
 			}
 		}
@@ -74,17 +82,28 @@ struct ThoughtRow: View {
 	var isLive = false
 	@State private var isOpen = false
 	@Environment(\.reveal) private var reveal
+	#if os(macOS)
+		@Environment(\.row) private var row
+	#endif
 
 	var body: some View {
 		let lines = isNewest ? 6 : 2
 		let isLong = text.count > lines * 44 || text.count { $0 == "\n" } >= lines
+		let shown = MarkdownView.inline(isLive ? text.end(of: 420) : isLong && !isOpen ? String(text.prefix(700)).tight : text.tight)
+		let limit = isLive || isOpen || Look.shared.detail == .everything ? nil : lines
 		VStack(alignment: .leading, spacing: 5) {
-			Text(MarkdownView.inline(isLive ? text.end(of: 420) : isLong && !isOpen ? String(text.prefix(700)).tight : text.tight))
-				.italic()
-				.font(.text(14.5))
-				.lineSpacing(3)
-				.foregroundStyle(Color.of(.thought))
-				.lineLimit(isLive || isOpen || Look.shared.detail == .everything ? nil : lines)
+			#if os(macOS)
+				let letters = Lettering.letters(shown, font: Lettering.text(14.5).italic, color: .of(.thought))
+				let _ = letters.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: 3), range: NSRange(location: 0, length: letters.length))
+				TextPiece(key: PieceKey(row: row ?? "", path: [0]), text: letters, source: "your thoughts", lineLimit: limit, clicked: isLong && !isLive ? { reveal { isOpen.toggle() } } : nil)
+			#else
+				Text(shown)
+					.italic()
+					.font(.text(14.5))
+					.lineSpacing(3)
+					.foregroundStyle(Color.of(.thought))
+					.lineLimit(limit)
+			#endif
 			if isLive { Shimmer { Text("Thinking").font(.text(13, .semibold)).foregroundStyle(Color.of(.magenta2)) } }
 		}
 		.frame(maxWidth: .infinity, alignment: .leading)

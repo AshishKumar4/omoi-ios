@@ -1,0 +1,127 @@
+import AppKit
+import OmpKit
+import QuartzCore
+import SwiftUI
+
+/// How a long conversation scrolls, measured in the real window offscreen: `OmoiShots <folder> measure`. Each step of a
+/// wheel is timed on the main thread, from the scroll to what Core Animation is handed.
+@MainActor enum Measure {
+	static func all() {
+		opening()
+		scrolling()
+		growing()
+	}
+
+	/// From opening the long conversation to its rows laid out and drawn, three times: what the reader waits for.
+	private static func opening() {
+		var times: [Double] = []
+		for _ in 0..<3 {
+			let start = CACurrentMediaTime()
+			let (window, _, _) = conversation(pairs: 80, settles: false)
+			while CACurrentMediaTime() - start < 20 {
+				window.displayIfNeeded()
+				CATransaction.flush()
+				RunLoop.main.run(mode: .default, before: .now)
+				// The conversation's scroll view, once it is there: others come first.
+				let scroll = window.contentView?.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width }
+				if (scroll?.documentView?.frame.height ?? 0) > 2000 { break }
+			}
+			times.append((CACurrentMediaTime() - start) * 1000)
+			window.close()
+		}
+		report("open", times, over: "3 openings of 160 messages")
+	}
+
+	/// From the end to the top, 120 points at a time, as a wheel turns.
+	private static func scrolling() {
+		let (window, _, scroll) = conversation(pairs: 80)
+		defer { window.close() }
+		guard let scroll, let paper = scroll.documentView else { return print("measure scroll: no conversation shows") }
+		var steps: [Double] = []
+		var top = scroll.contentView.bounds.minY
+		while top > 0 {
+			top = max(0, top - 120)
+			let start = CACurrentMediaTime()
+			scroll.contentView.scroll(to: CGPoint(x: 0, y: top))
+			scroll.reflectScrolledClipView(scroll.contentView)
+			window.displayIfNeeded()
+			CATransaction.flush()
+			RunLoop.main.run(mode: .default, before: .now)
+			steps.append((CACurrentMediaTime() - start) * 1000)
+			// The rest of a frame at 60 a second.
+			RunLoop.main.run(until: .now + 0.012)
+		}
+		report("scroll", steps, over: "\(Int(paper.frame.height)) points")
+	}
+
+	/// A reply that grows at the end of the long conversation a word at a time, as one streams in: how long each word
+	/// takes, from the change to what Core Animation is handed.
+	private static func growing() {
+		let (window, remote, _) = conversation(pairs: 80)
+		defer { window.close() }
+		var said = ""
+		var steps: [Double] = []
+		for word in 0..<120 {
+			said += word % 12 == 11 ? "word\(word).\n\n" : "word\(word) "
+			let start = CACurrentMediaTime()
+			remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+			RunLoop.main.run(mode: .default, before: .now)
+			window.displayIfNeeded()
+			CATransaction.flush()
+			steps.append((CACurrentMediaTime() - start) * 1000)
+			RunLoop.main.run(until: .now + 0.012)
+		}
+		report("grow", steps, over: "120 words of a reply")
+	}
+
+	private static func report(_ name: String, _ steps: [Double], over: String) {
+		let sorted = steps.sorted()
+		guard !sorted.isEmpty else { return print("measure \(name): nothing measured") }
+		let mean = sorted.reduce(0, +) / Double(sorted.count)
+		let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+		print(String(format: "measure %@: %d steps over %@; mean %.1f ms, p95 %.1f ms, worst %.1f ms, %d over 8 ms", name, sorted.count, over, mean, p95, sorted.last ?? 0, sorted.count { $0 > 8 }))
+	}
+
+	/// A conversation of `pairs` questions and answers, each answer with a paragraph, a table and code, open in a window.
+	private static func conversation(pairs: Int, settles: Bool = true) -> (NSWindow, Remote, NSScrollView?) {
+		let remote = Remote(name: "studio", copy: "measure-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+		let answer = """
+			Here is the plan for step %d, as the tests asked for it.
+
+			| Step | What | Where | Time |
+			|---|---|---|---|
+			| 1 | Read the retries | `billing/retry.ts` | 5 min |
+			| 2 | Fix the double charge when the provider times out | `billing/charge.ts` | 20 min |
+			| 3 | Test it with a provider that answers late | `billing/tests/charge.test.ts` | 10 min |
+
+			```ts
+			export async function charge(order: Order): Promise<Receipt> {
+			  const key = idempotencyKey(order)
+			  return await provider.charge(order.total, { key, timeout: 30_000 })
+			}
+			```
+
+			Then **every test passes**, and the provider sees one charge for each order, also after a retry.
+			"""
+		var entries: [[String: Any]] = []
+		for number in 1...pairs {
+			for (role, text) in [("user", "Step \(number): what is left of the plan, and where?"), ("assistant", String(format: answer, number))] {
+				entries.append(["type": "message", "id": "\(role)\(number)", "timestamp": "2026-12-29T10:00:00Z", "message": ["role": role, "content": [["type": "text", "text": text]]]])
+			}
+		}
+		let json = String(decoding: (try? JSONSerialization.data(withJSONObject: entries)) ?? Data("[]".utf8), as: UTF8.self)
+		remote.demo(11, entries: json, status: #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: nil, pid: 11))
+		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.contentView = host
+		for _ in 0..<(settles ? 8 : 0) {
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.25)
+		}
+		return (window, remote, host.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width })
+	}
+}

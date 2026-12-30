@@ -46,3 +46,37 @@ import Testing
 			Shorter, please.
 			""")
 }
+
+@Test func commentsOnSeveralTextsSayWhichTheyAreOn() {
+	let notes = [
+		Note(quote: "retry twice", text: "Why twice?", source: "your reply"),
+		Note(quote: nil, text: "Good table.", source: "the table"),
+		Note(quote: "Fix it.\nNow.", text: "And test it.", source: "my message"),
+	]
+	#expect(
+		notes.feedback == """
+			# Feedback
+
+			## 1. Feedback on this part of your reply:
+
+			"retry twice"
+
+			Why twice?
+
+			## 2. Feedback on all of the table
+
+			Good table.
+
+			## 3. Feedback on this part of my message:
+
+			```text
+			Fix it.
+			Now.
+			```
+
+			And test it.
+			""")
+	// On one text, as on the iPhone's page.
+	let one = Array(notes.prefix(1))
+	#expect(one.feedback == one.feedback(on: "your reply"))
+}

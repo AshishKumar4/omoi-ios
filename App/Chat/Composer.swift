@@ -10,6 +10,8 @@ struct Composer: View {
 	let names: [String]
 	@FocusState.Binding var isWriting: Bool
 	let stop: () async -> Void
+	/// A text given back to the field, as a change that came too late for a waiting message.
+	@Binding var kept: String
 	@State private var text = ""
 	@State private var photos: [Photo] = []
 	@State private var picked: [PhotosPickerItem] = []
@@ -72,6 +74,8 @@ struct Composer: View {
 				TextField(dictation.isListening ? "Listening" : dictation.isOn ? "Getting ready to listen" : isWorking ? "Steer this session" : "Message", text: $text, axis: .vertical)
 					.lineLimit(1...8)
 					.focused($isWriting)
+					// ↑ on a keyboard, in an empty field, changes the newest message that waits on the PC.
+					.onKeyPress(.upArrow) { text.isEmpty && WaitingEdits.shared.askLast(in: session) ? .handled : .ignored }
 					.accessibilityIdentifier("composer")
 					.padding(.vertical, 8)
 				microphone
@@ -122,6 +126,11 @@ struct Composer: View {
 			}
 		}
 		.onChange(of: text) { Self.drafts[session.sessionId ?? ""] = text.isEmpty ? nil : text }
+		.onChange(of: kept) {
+			guard !kept.isEmpty else { return }
+			text = [text, kept].filter { !$0.isEmpty }.joined(separator: "\n\n")
+			kept = ""
+		}
 	}
 
 	/// What was typed in each session and not sent.

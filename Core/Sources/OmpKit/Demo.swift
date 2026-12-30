@@ -39,14 +39,20 @@
 			open[pid] = session
 		}
 
-		/// The reply as it is being written, or none once it is done: for the checks of the Mac app.
-		public func demo(_ pid: Int, reply: [(Session.Reply.Kind, String)]?) {
-			open[pid]?.reply = reply.map { Session.Reply(demo: $0) }
-		}
-
 		/// What the computer tells of an open session later.
 		public func demo(_ pid: Int, status: String) {
 			open[pid]?.status = try! JSONDecoder().decode(Wire.FollowStatus.self, from: Data(status.utf8))
+		}
+
+		/// A page of earlier entries comes in above those of an open session.
+		public func demo(_ pid: Int, earlier entries: String, hasMore: Bool) {
+			open[pid]?.entries.insert(contentsOf: try! JSONDecoder().decode([Entry].self, from: Data(entries.utf8)), at: 0)
+			open[pid]?.hasMore = hasMore
+		}
+
+		/// The reply an open session writes now.
+		public func demo(_ pid: Int, reply: Session.Reply?) {
+			open[pid]?.reply = reply
 		}
 
 		/// Writes a reply line by line, and saves it once it is complete.

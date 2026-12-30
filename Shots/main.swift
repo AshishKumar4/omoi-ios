@@ -8,12 +8,15 @@ import SwiftUI
 // shows on the screen: the window is never put there, and the app can never become active.
 //   OmoiShots <folder> [state ...]
 //   OmoiShots <folder> checks
+//   OmoiShots <folder> measure
 //   OmoiShots road <pairing link> <log file>
 
 /// On GitHub's runner only: there the windows of `screen` are put on its screen and taken by the system's screencapture.
 /// Never on anyone's own Mac.
 let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
 NSApplication.shared.setActivationPolicy(onRunner && CommandLine.arguments.contains("screen") ? .accessory : .prohibited)
+// Each line out at once: a run that is stopped still says how far it got.
+setvbuf(stdout, nil, _IONBF, 0)
 
 // The paired road in an app bundle: `road <pairing link> <log file>`.
 if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "road" {
@@ -286,6 +289,7 @@ extension NSView {
 
 let failed = MainActor.assumeIsolated {
 	Shots.all()
+	if Run.wanted.contains("measure") { Measure.all() }
 	return Run.wanted.contains("checks") ? Checks.all() : 0
 }
 exit(failed == 0 ? 0 : 1)

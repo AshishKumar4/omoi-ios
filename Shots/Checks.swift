@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -476,6 +476,180 @@ import SwiftUI
 	/// A long conversation with more before it opens at its end, and stays there when the todos show above the message
 	/// field a moment later: neither is the reader scrolling away.
 	private static func aConversationOpensAtItsEnd() -> Bool {
+		let (window, remote, scroll, status) = longConversation()
+		defer { window.close() }
+		guard let paper = scroll?.documentView, let scroll else { return fail("end", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
+		guard paper.frame.height > 2000 else { return fail("end", "the conversation is \(Int(paper.frame.height)) high, too short to tell") }
+		guard left < 40 else { return fail("end", "it opened \(Int(left)) above its end") }
+		remote.demo(11, status: #"{\#(status),"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]}"#)
+		settle(window)
+		guard left < 40 else { return fail("end", "with the todos it is \(Int(left)) above its end") }
+		print("check end: ok")
+		return true
+	}
+
+	/// The reader scrolls away from the end in the moment the todos show above the message field: they stay where they
+	/// scrolled to, the room that changed does not take them back.
+	private static func theReaderLeavesTheEnd() -> Bool {
+		let (window, remote, scroll, status) = longConversation()
+		defer { window.close() }
+		guard let paper = scroll?.documentView, let scroll else { return fail("leave", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
+		guard left < 40 else { return fail("leave", "it opened \(Int(left)) above its end") }
+		// The reader's own scroll up, by the keys, as wheel and trackpad end in the same place; the todos come in the same
+		// moment.
+		scroll.scrollPageUp(nil)
+		remote.demo(11, status: #"{\#(status),"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"}]}]}"#)
+		settle(window)
+		guard left > 300 else { return fail("leave", "the reader scrolled up, and it went back to \(Int(left)) above its end") }
+		print("check leave: ok")
+		return true
+	}
+
+	/// Who reads the end follows it while a reply grows in many small steps, two of them in one frame now and then, while
+	/// its tail goes away and while the message field grows; only the reader's own scroll up leaves it, and their scroll
+	/// down to the end follows it again.
+	private static func theEndIsFollowed() -> Bool {
+		let (window, remote, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let scroll, let paper = scroll.documentView else { return fail("follow", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
+		var said = ""
+		func grow(_ words: Int) {
+			for word in 0..<words {
+				said += word % 8 == 7 ? "word\(word).\n\n" : "word\(word) "
+				remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+				// Every other word comes in the same frame as the next.
+				if word % 2 == 1 {
+					window.displayIfNeeded()
+					RunLoop.main.run(until: .now + 0.02)
+				}
+			}
+			settle(window)
+		}
+		grow(40)
+		guard left < 40 else { return fail("follow", "a reply that grew word by word left it \(Int(left)) above its end") }
+		remote.demo(11, reply: nil)
+		settle(window)
+		guard left < 40 else { return fail("follow", "a tail that went away left it \(Int(left)) above its end") }
+		Drafts.shared[Drafts.key(computer: Place.here.id, session: remote.session(11))].text = "One\ntwo\nthree\nfour\nfive"
+		settle(window)
+		guard left < 40 else { return fail("follow", "a message field that grew left it \(Int(left)) above its end") }
+		scroll.scrollPageUp(nil)
+		settle(window)
+		guard left > 200 else { return fail("follow", "the reader scrolled up and is \(Int(left)) above its end") }
+		let sight = scroll.contentView.bounds.minY
+		grow(20)
+		guard abs(scroll.contentView.bounds.minY - sight) < 2 else { return fail("follow", "the reader scrolled up, and growth moved them by \(Int(scroll.contentView.bounds.minY - sight)) points") }
+		scroll.scrollToEndOfDocument(nil)
+		settle(window)
+		grow(20)
+		guard left < 40 else { return fail("follow", "back at the end by the reader's scroll, growth was not followed: \(Int(left)) above") }
+		print("check follow: ok")
+		return true
+	}
+
+	/// In the middle of a long conversation, a page that comes in above leaves the text under the eye where it is; a
+	/// narrower window leaves the row under the eye where it begins.
+	private static func theTextUnderTheEyeStays() -> Bool {
+		let (window, remote, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let scroll, let paper = scroll.documentView else { return fail("still", "no conversation shows") }
+		scroll.contentView.scroll(to: NSPoint(x: 0, y: paper.frame.height / 2))
+		scroll.reflectScrolledClipView(scroll.contentView)
+		settle(window)
+		guard let (key, top) = underTheEye(in: window, scroll) else { return fail("still", "no text in sight") }
+		let earlier = (1...10).flatMap { number in
+			["user", "assistant"].map { role in
+				#"{"type":"message","id":"early-\#(role)\#(number)","timestamp":"2026-12-29T09:00:00Z","message":{"role":"\#(role)","content":[{"type":"text","text":"Earlier \#(number), long enough to take a few lines of its own in the column."}]}}"#
+			}
+		}
+		remote.demo(11, earlier: "[\(earlier.joined(separator: ","))]", hasMore: false)
+		settle(window)
+		guard let moved = place(of: key, in: window).map({ $0 - top }), abs(moved) < 2 else {
+			return fail("still", "a page above moved the text under the eye by \(place(of: key, in: window).map { Int($0 - top) } ?? 9999) points")
+		}
+		guard let (row, rowTop) = underTheEye(in: window, scroll, firstOfRow: true) else { return fail("still", "no row in sight") }
+		window.setContentSize(NSSize(width: 980, height: 800))
+		settle(window)
+		guard let after = place(of: row, in: window), abs(after - rowTop) < 2 else {
+			return fail("still", "a narrower window moved the row under the eye by \(place(of: row, in: window).map { Int($0 - rowTop) } ?? 9999) points")
+		}
+		print("check still: ok")
+		return true
+	}
+
+	/// The text nearest the top of the sight, and where its top is in the window; with `firstOfRow`, the first text of
+	/// the row there, which begins where the row begins.
+	private static func underTheEye(in window: NSWindow, _ scroll: NSScrollView, firstOfRow: Bool = false) -> (PieceKey, CGFloat)? {
+		let sight = scroll.convert(scroll.contentView.frame, to: nil)
+		let shown = (window.contentView?.descendants(PieceView.self) ?? []).map { ($0.key, $0.convert($0.bounds, to: nil).maxY) }.filter { $0.1 <= sight.maxY && $0.1 > sight.minY }
+		guard let nearest = shown.max(by: { $0.1 < $1.1 }) else { return nil }
+		guard firstOfRow else { return nearest }
+		return shown.filter { $0.0.row == nearest.0.row }.max { $0.1 < $1.1 }
+	}
+
+	private static func place(of key: PieceKey, in window: NSWindow) -> CGFloat? {
+		window.contentView?.descendants(PieceView.self).first { $0.key == key && $0.window != nil }.map { $0.convert($0.bounds, to: nil).maxY }
+	}
+
+	/// A long conversation with more before it, open in a window: its scroll view, and its status without todos.
+	/// What the owner sees, not a flag: after every step of a growing reply its last line is inside the visible rect. The
+	/// reply grows in small steps, two of them now and then within one frame, with a table and code that take their height
+	/// after layout; the status of seven working agents comes twice a second; the to-dos come halfway; the thinking folds
+	/// at step 20. Then one real scroll up leaves the end, and more does not move the reader.
+	private static func theLastLineShows() -> Bool {
+		let (window, remote, scroll, status) = longConversation()
+		defer { window.close() }
+		guard let scroll, let paper = scroll.documentView else { return fail("last line", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
+		var text = ""
+		let agents = (1...7).map { #"{"id":"Agent\#($0)","name":"task","status":"running","task":"Part \#($0)","doing":"bash"}"# }.joined(separator: ",")
+		func grow(_ step: Int) {
+			text += step % 6 == 0
+				? "| file | before | after |\n|---|---|---|\n| resize.test.ts | \(step) s | 0.4 s |\n\n```swift\nlet pool = try await sharedPool()\n```\n\n"
+				: "Line \(step) of a reply that grows while it is read.\n\n"
+			let thinking = String(repeating: "It weighs the pool against a fresh one per test. ", count: 12)
+			remote.demo(11, reply: Session.Reply(demo: step < 20 ? [(.thinking, thinking), (.text, text)] : [(.text, text)]))
+		}
+		func working(todos: Bool) {
+			let list = todos ? #","todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]"# : ""
+			remote.demo(11, status: #"{\#(status),"working":true,"agents":[\#(agents)]\#(list)}"#)
+		}
+		for step in 1...36 {
+			grow(step)
+			if step % 2 == 0 { working(todos: step >= 10) }
+			// Every third step comes in the same frame as the one before.
+			guard step % 3 != 2 else { continue }
+			for _ in 0..<3 {
+				window.displayIfNeeded()
+				RunLoop.main.run(until: .now + 0.05)
+			}
+			guard left < 12 else { return fail("last line", "at step \(step) the last line is \(Int(left)) below the visible rect") }
+		}
+		settle(window)
+		guard left < 12 else { return fail("last line", "after the reply the last line is \(Int(left)) below the visible rect") }
+		let clip = scroll.contentView
+		clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 900)))
+		scroll.reflectScrolledClipView(clip)
+		settle(window)
+		let read = clip.bounds.minY
+		guard left > 300 else { return fail("last line", "a scroll up did not leave the end (\(Int(left)) above it)") }
+		for step in 37...50 {
+			grow(step)
+			if step % 2 == 0 { working(todos: true) }
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.05)
+		}
+		settle(window)
+		guard abs(clip.bounds.minY - read) < 2, left > 300 else { return fail("last line", "more pulled the reader from \(Int(read)) to \(Int(clip.bounds.minY)), \(Int(left)) above the end") }
+		remote.demo(11, reply: nil)
+		print("check last line: ok")
+		return true
+	}
+
+	private static func longConversation() -> (NSWindow, Remote, NSScrollView?, String) {
 		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
 		let said = (1...24).flatMap { number in
 			["user", "assistant"].map { role in
@@ -491,62 +665,9 @@ import SwiftUI
 		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
 		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 		window.contentView = host
-		defer { window.close() }
 		settle(window)
 		settle(window)
-		guard let scroll = host.descendants(NSScrollView.self).max(by: { $0.frame.width < $1.frame.width }), let paper = scroll.documentView else { return fail("end", "no conversation shows") }
-		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
-		guard paper.frame.height > 2000 else { return fail("end", "the conversation is \(Int(paper.frame.height)) high, too short to tell") }
-		guard left < 40 else { return fail("end", "it opened \(Int(left)) above its end") }
-		// What the owner sees, not a flag: after every step the last line of the live reply is inside the visible rect.
-		// A reply that grows in small steps, two of them now and then within one frame, with a table and code that take
-		// their height after layout; the status of seven working agents twice a second; the to-dos coming halfway; the
-		// thinking folding at step 20. The position says the bottom edge from the start: asking for it again moves nothing.
-		var text = ""
-		let agents = (1...7).map { #"{"id":"Agent\#($0)","name":"task","status":"running","task":"Part \#($0)","doing":"bash"}"# }.joined(separator: ",")
-		func grow(_ step: Int) {
-			text += step % 6 == 0
-				? "| file | before | after |\n|---|---|---|\n| resize.test.ts | \(step) s | 0.4 s |\n\n```swift\nlet pool = try await sharedPool()\n```\n\n"
-				: "Line \(step) of a reply that grows while it is read.\n\n"
-			let thinking = String(repeating: "It weighs the pool against a fresh one per test. ", count: 12)
-			remote.demo(11, reply: step < 20 ? [(.thinking, thinking), (.text, text)] : [(.text, text)])
-		}
-		func working(todos: Bool) {
-			let list = todos ? #","todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]"# : ""
-			remote.demo(11, status: #"{\#(status),"working":true,"agents":[\#(agents)]\#(list)}"#)
-		}
-		for step in 1...36 {
-			grow(step)
-			if step % 2 == 0 { working(todos: step >= 10) }
-			// Every third step comes in the same frame as the one before.
-			guard step % 3 != 2 else { continue }
-			for _ in 0..<3 {
-				window.displayIfNeeded()
-				RunLoop.main.run(until: .now + 0.05)
-			}
-			guard left < 12 else { return fail("end", "at step \(step) the last line is \(Int(left)) below the visible rect") }
-		}
-		settle(window)
-		guard left < 12 else { return fail("end", "after the reply the last line is \(Int(left)) below the visible rect") }
-
-		// One real scroll up: the reader leaves the end, and stays where they are while more comes.
-		let clip = scroll.contentView
-		clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 900)))
-		scroll.reflectScrolledClipView(clip)
-		settle(window)
-		let read = clip.bounds.minY
-		guard left > 300 else { return fail("end", "a scroll up did not leave the end (\(Int(left)) above it)") }
-		for step in 37...50 {
-			grow(step)
-			if step % 2 == 0 { working(todos: true) }
-			window.displayIfNeeded()
-			RunLoop.main.run(until: .now + 0.05)
-		}
-		settle(window)
-		guard abs(clip.bounds.minY - read) < 2, left > 300 else { return fail("end", "more pulled the reader from \(Int(read)) to \(Int(clip.bounds.minY)), \(Int(left)) above the end") }
-		remote.demo(11, reply: nil)
-		print("check end: ok")
-		return true
+		return (window, remote, host.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width }, status)
 	}
 
 	private static func make(_ terminal: String) -> (NSWindow, Workspace, ScriptedLink) {

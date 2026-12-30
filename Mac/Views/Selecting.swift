@@ -1,0 +1,607 @@
+import AppKit
+import OmpKit
+import SwiftUI
+
+extension EnvironmentValues {
+	/// What is selected in the conversation the view is in.
+	@Entry var selecting: Selecting?
+}
+
+/// What is selected in a conversation: one selection over all of its texts, as the Mac selects in a document. A click and
+/// a drag select, two clicks a word, three a line, Shift extends, ⌘A takes the message. The moment a selection stands, a
+/// bubble at its end offers to comment on it or copy it, and what is typed then is the comment.
+@MainActor @Observable final class Selecting {
+	struct Spot: Equatable {
+		var piece: PieceKey
+		var index: Int
+	}
+
+	/// At the end of what is selected: offered, or with the comment being written.
+	struct Bubble: Equatable {
+		/// Below the last line of it, in the window from its top left, as SwiftUI's global space has it.
+		var place: CGPoint
+		var writing: String?
+		/// The comment it changes.
+		var remark: Remarks.Remark.ID?
+	}
+
+	private(set) var bubble: Bubble?
+	let remarks: Remarks
+	/// Whose texts these are, when a piece does not say.
+	@ObservationIgnored let source: String
+
+	@ObservationIgnored private var known: [ObjectIdentifier: Weak] = [:]
+	@ObservationIgnored private var anchor: Spot?
+	@ObservationIgnored private var focus: Spot?
+	/// The word or line the selection began in, which it keeps whole.
+	@ObservationIgnored private var anchorUnit = NSRange()
+	@ObservationIgnored private var unit = Unit.letter
+	/// The pieces in the order of the conversation, as at the last change.
+	@ObservationIgnored private var order: [PieceKey] = []
+	@ObservationIgnored private var selection: [PieceKey: NSRange] = [:]
+	/// Where the whole of a text is commented on, without a selection.
+	@ObservationIgnored private var whole: [PieceKey: NSRange] = [:]
+	/// What the bubble stands at, to find it again when the conversation scrolls.
+	@ObservationIgnored private var anchored: [PieceKey: NSRange] = [:]
+	@ObservationIgnored private var scrolling: (NSView, NSObjectProtocol)?
+
+	private enum Unit { case letter, word, line }
+
+	private final class Weak {
+		weak var piece: PieceView?
+		init(_ piece: PieceView) { self.piece = piece }
+	}
+
+	/// The pointer is over the bubble: a click there is for it.
+	@ObservationIgnored var isOverBubble = false
+	@ObservationIgnored private var monitor: Any?
+
+	private init(remarks: Remarks, source: String) {
+		(self.remarks, self.source) = (remarks, source)
+		// A click beside the texts lets go of what is selected, as in any document; a comment being written is kept.
+		monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+			MainActor.assumeIsolated { self?.pressed(event) }
+			return event
+		}
+	}
+
+	private func pressed(_ event: NSEvent) {
+		guard hasSelection || !whole.isEmpty || bubble != nil, !isOverBubble, let frame = event.window?.contentView?.superview else { return }
+		guard !(frame.hitTest(event.locationInWindow) is PieceView) else { return }
+		keepWriting()
+		letGo()
+	}
+
+	private static var conversations: [String: Selecting] = [:]
+
+	/// That of a conversation, on whichever computer it is; `source` names its texts to the one who gets the comments.
+	static func of(_ conversation: String, source: String) -> Selecting {
+		if let found = conversations[conversation] { return found }
+		let made = Selecting(remarks: Remarks.of(conversation), source: source)
+		conversations[conversation] = made
+		return made
+	}
+
+	func know(_ piece: PieceView) { known[ObjectIdentifier(piece)] = Weak(piece) }
+	func forget(_ piece: PieceView) { known[ObjectIdentifier(piece)] = nil }
+
+	var hasSelection: Bool { selection.values.contains { $0.length > 0 } }
+
+	/// What is selected, as it is copied: a tab between the cells of a line, a line between the lines of a table, an empty
+	/// line between texts.
+	var selected: String { text(of: selection) }
+
+	/// What to paint behind the letters of a piece: its comments, and what is selected or being commented on.
+	func paint(of key: PieceKey) -> [(NSRange, NSColor)] {
+		var paint = remarks.all.compactMap { remark in remark.marks[key].map { ($0, NSColor(Color.attention.opacity(remark.id == bubble?.remark ? 0.45 : 0.28))) } }
+		if let range = selection[key] ?? whole[key] { paint.append((range, NSColor(Color.accent.opacity(0.3)))) }
+		return paint
+	}
+
+	// MARK: The hand
+
+	func track(_ event: NSEvent, from piece: PieceView) {
+		guard let window = piece.window else { return }
+		keepWriting()
+		window.makeFirstResponder(piece)
+		let pieces = ordered()
+		let start = Spot(piece: piece.key, index: piece.index(at: piece.convert(event.locationInWindow, from: nil)))
+		let extends = event.modifierFlags.contains(.shift) && anchor != nil
+		unit = event.clickCount >= 3 ? .line : event.clickCount == 2 ? .word : .letter
+		if !extends {
+			anchor = start
+			anchorUnit = self.unit(of: start, in: piece)
+		}
+		focus = start
+		whole = [:]
+		select(in: pieces)
+		var moved = false
+		var last = event
+		let scroller = piece.outermostScrollView
+		NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.05)
+		defer { NSEvent.stopPeriodicEvents() }
+		tracking: while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
+			switch next.type {
+			case .leftMouseUp: break tracking
+			case .periodic: guard moved else { continue }
+			default: (moved, last) = (true, next)
+			}
+			// Held beyond the edge, the conversation scrolls on.
+			_ = scroller?.contentView.autoscroll(with: last)
+			focus = spot(at: last.locationInWindow, in: pieces)
+			select(in: pieces)
+		}
+		guard moved || unit != .letter || extends else { return click(at: start, in: piece) }
+		offer()
+	}
+
+	/// A click without a drag: a comment opens, a link opens, and anything else lets go of what was selected.
+	private func click(at spot: Spot, in piece: PieceView) {
+		if let remark = remarks.all.first(where: { $0.marks[spot.piece].map { NSLocationInRange(spot.index, $0) } == true }) { return open(remark) }
+		letGo()
+		if let link = piece.link(at: spot.index) { NSWorkspace.shared.open(link) } else { piece.clicked?() }
+	}
+
+	/// The piece and letter at a point of the window: on a piece, beside the pieces of its line, or after the last one
+	/// above it.
+	private func spot(at point: CGPoint, in pieces: [PieceView]) -> Spot? {
+		let frames = pieces.map { ($0, $0.convert($0.bounds, to: nil)) }
+		func inside(_ piece: PieceView) -> Spot { Spot(piece: piece.key, index: piece.index(at: piece.convert(point, from: nil))) }
+		if let (piece, _) = frames.first(where: { $0.1.contains(point) }) { return inside(piece) }
+		let level = frames.filter { $0.1.minY <= point.y && point.y <= $0.1.maxY }
+		if let (piece, frame) = level.min(by: { abs($0.1.midX - point.x) < abs($1.1.midX - point.x) }) {
+			return Spot(piece: piece.key, index: point.x < frame.minX ? 0 : piece.text.length)
+		}
+		if let (piece, _) = frames.last(where: { $0.1.minY > point.y }) { return Spot(piece: piece.key, index: piece.text.length) }
+		return frames.first.map { Spot(piece: $0.0.key, index: 0) }
+	}
+
+	private func unit(of spot: Spot, in piece: PieceView?) -> NSRange {
+		guard unit != .letter, let piece else { return NSRange(location: spot.index, length: 0) }
+		return piece.unit(at: spot.index, lines: unit == .line)
+	}
+
+	/// The pieces that are there, in the order of the conversation: top to bottom, and left to right on a line.
+	private func ordered() -> [PieceView] {
+		let pieces = known.values.compactMap(\.piece).filter { $0.window != nil }
+		let frames = Dictionary(uniqueKeysWithValues: pieces.map { (ObjectIdentifier($0), $0.convert($0.bounds, to: nil)) })
+		let sorted = pieces.sorted { a, b in
+			let (one, two) = (frames[ObjectIdentifier(a)] ?? .zero, frames[ObjectIdentifier(b)] ?? .zero)
+			return abs(one.maxY - two.maxY) > 0.5 ? one.maxY > two.maxY : one.minX < two.minX
+		}
+		order = sorted.map(\.key)
+		return sorted
+	}
+
+	/// The piece of `key` in the window: one measured for a list's rows outside it has the same key.
+	private func piece(_ key: PieceKey) -> PieceView? { known.values.lazy.compactMap(\.piece).first { $0.key == key && $0.window != nil } }
+
+	/// From the anchor to the focus, each piece between them whole.
+	private func select(in pieces: [PieceView]) {
+		var next: [PieceKey: NSRange] = [:]
+		if let anchor, let focus, let from = order.firstIndex(of: anchor.piece), let to = order.firstIndex(of: focus.piece) {
+			let focusUnit = unit(of: focus, in: pieces.first { $0.key == focus.piece })
+			let backwards = to < from || to == from && focusUnit.location < anchorUnit.location
+			let (first, last) = backwards ? (to, from) : (from, to)
+			let start = backwards ? focusUnit.location : anchorUnit.location
+			let end = backwards ? NSMaxRange(anchorUnit) : NSMaxRange(focusUnit)
+			for index in first...last {
+				let key = order[index]
+				let length = pieces.first { $0.key == key }?.text.length ?? 0
+				let lower = index == first ? start : 0
+				let upper = index == last ? end : length
+				if upper > lower { next[key] = NSRange(location: lower, length: upper - lower) }
+			}
+		}
+		let changed = Set(selection.keys).union(next.keys)
+		selection = next
+		for piece in pieces where changed.contains(piece.key) { piece.needsDisplay = true }
+	}
+
+	private func repaint() { for piece in known.values.compactMap(\.piece) { piece.needsDisplay = true } }
+
+	// MARK: Keys
+
+	/// What is typed while a selection stands is a comment on it; Esc lets go of it.
+	func type(_ event: NSEvent) -> Bool {
+		guard hasSelection || !whole.isEmpty || bubble != nil else { return false }
+		if event.keyCode == 53 {
+			letGo()
+			return true
+		}
+		if event.modifierFlags.intersection([.command, .control]).isEmpty, event.specialKey == nil, let letters = event.characters, !letters.isEmpty,
+			letters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+		{
+			write(letters)
+			return true
+		}
+		if event.keyCode == 36 {
+			write("")
+			return true
+		}
+		return false
+	}
+
+	func selectAll(of row: String) {
+		let pieces = ordered()
+		let mine = pieces.filter { $0.key.row == row }
+		guard let first = mine.first, let last = mine.last else { return }
+		(anchor, focus, unit) = (Spot(piece: first.key, index: 0), Spot(piece: last.key, index: last.text.length), .letter)
+		anchorUnit = NSRange(location: 0, length: 0)
+		whole = [:]
+		select(in: pieces)
+		offer()
+	}
+
+	/// What a drag from one letter to another selects, with its bubble.
+	func select(from start: (piece: PieceView, index: Int), to end: (piece: PieceView, index: Int)) {
+		let pieces = ordered()
+		(anchor, focus, unit, whole) = (Spot(piece: start.piece.key, index: start.index), Spot(piece: end.piece.key, index: end.index), .letter, [:])
+		anchorUnit = NSRange(location: start.index, length: 0)
+		select(in: pieces)
+		offer()
+	}
+
+	func copy() { Platform.copy(selected) }
+
+	/// Nothing is selected any more, and nothing is being written.
+	func letGo() {
+		(anchor, focus, bubble) = (nil, nil, nil)
+		whole = [:]
+		select(in: ordered())
+		repaint()
+	}
+
+	// MARK: The bubble
+
+	/// The bubble at the end of what is selected.
+	private func offer() {
+		anchored = selection.isEmpty ? whole : selection
+		guard let place = end(of: anchored) else { return bubble = nil }
+		bubble = Bubble(place: place)
+	}
+
+	/// Below the last line of `ranges`, in the window from its top left. The bubble moves with it while the conversation
+	/// scrolls.
+	private func end(of ranges: [PieceKey: NSRange]) -> CGPoint? {
+		guard let key = order.last(where: { (ranges[$0]?.length ?? 0) > 0 }), let range = ranges[key], let piece = piece(key),
+			let line = piece.rects(of: range).last, let root = piece.window?.contentView
+		else { return nil }
+		follow(piece.outermostScrollView?.contentView)
+		let rect = root.convert(piece.convert(line, to: nil), from: nil)
+		return CGPoint(x: rect.maxX, y: root.isFlipped ? rect.maxY : root.bounds.height - rect.minY)
+	}
+
+	/// The bubble goes where its text went.
+	private func follow(_ clip: NSView?) {
+		guard let clip, scrolling?.0 !== clip else { return }
+		if let (_, watching) = scrolling { NotificationCenter.default.removeObserver(watching) }
+		clip.postsBoundsChangedNotifications = true
+		let watching = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+			MainActor.assumeIsolated {
+				guard let self, self.bubble != nil, let place = self.end(of: self.anchored) else { return }
+				self.bubble?.place = place
+			}
+		}
+		scrolling = (clip, watching)
+	}
+
+	/// The comment begins with what was typed.
+	func write(_ letters: String = "") {
+		if bubble == nil { offer() }
+		let before = bubble?.writing ?? ""
+		bubble?.writing = before + letters
+	}
+
+	/// The whole of these pieces, as one text: a message, a code block, a table.
+	func comment(onWhole keys: [PieceKey]) {
+		keepWriting()
+		(anchor, focus) = (nil, nil)
+		let pieces = ordered()
+		selection = [:]
+		whole = Dictionary(uniqueKeysWithValues: keys.compactMap { key in pieces.first { $0.key == key }.map { (key, NSRange(location: 0, length: $0.text.length)) } })
+		repaint()
+		offer()
+		bubble?.writing = ""
+	}
+
+	func change(_ text: String) { bubble?.writing = text }
+
+	/// Return: the comment is kept, and marks what it is on.
+	func keep() {
+		guard let bubble, let writing = bubble.writing else { return }
+		let comment = writing.trimmingCharacters(in: .whitespacesAndNewlines)
+		if let id = bubble.remark {
+			comment.isEmpty ? remarks.remove(id) : remarks.change(id, to: comment)
+		} else if !comment.isEmpty {
+			let marks = selection.isEmpty ? whole : selection
+			let source = order.first { marks[$0] != nil }.flatMap { piece($0)?.source } ?? self.source
+			remarks.add(Remarks.Remark(quote: text(of: marks), comment: comment, marks: marks, source: source))
+		}
+		letGo()
+	}
+
+	/// A click elsewhere while a comment is written keeps it, as Return does.
+	private func keepWriting() { if bubble?.writing?.isEmpty == false { keep() } }
+
+	/// A comment opens again where it is.
+	func open(_ remark: Remarks.Remark) {
+		(anchor, focus, selection, whole) = (nil, nil, [:], [:])
+		_ = ordered()
+		anchored = remark.marks
+		guard let place = end(of: remark.marks) else { return }
+		bubble = Bubble(place: place, writing: remark.comment, remark: remark.id)
+		repaint()
+	}
+
+	private func text(of ranges: [PieceKey: NSRange]) -> String {
+		var result = ""
+		var previous: PieceKey?
+		for key in order {
+			guard let range = ranges[key], range.length > 0, let piece = piece(key), NSMaxRange(range) <= piece.text.length else { continue }
+			if let previous { result += key.isBeside(previous) ? "\t" : key.isBelow(previous) ? "\n" : "\n\n" }
+			result += (piece.text.string as NSString).substring(with: range)
+			previous = key
+		}
+		return result
+	}
+
+	// MARK: The menu
+
+	/// The menu of the system for what is selected.
+	func menu(for event: NSEvent, in piece: PieceView) -> NSMenu? {
+		if !hasSelection {
+			let point = piece.convert(event.locationInWindow, from: nil)
+			let spot = Spot(piece: piece.key, index: piece.index(at: point))
+			(anchor, focus, unit) = (spot, spot, .word)
+			anchorUnit = piece.unit(at: spot.index, lines: false)
+			select(in: ordered())
+		}
+		guard hasSelection else { return nil }
+		let menu = NSMenu()
+		menu.addItem(withTitle: "Comment", action: #selector(Actions.comment), keyEquivalent: "").target = actions
+		menu.addItem(withTitle: "Copy", action: #selector(PieceView.copy(_:)), keyEquivalent: "")
+		menu.addItem(.separator())
+		let words = selected.count > 24 ? selected.prefix(21) + "…" : Substring(selected)
+		menu.addItem(withTitle: "Look Up “\(words)”", action: #selector(Actions.lookUp), keyEquivalent: "").target = actions
+		menu.addItem(NSSharingServicePicker(items: [selected]).standardShareMenuItem)
+		return menu
+	}
+
+	@ObservationIgnored private lazy var actions = Actions(self)
+
+	private final class Actions: NSObject {
+		unowned let selecting: Selecting
+
+		init(_ selecting: Selecting) { self.selecting = selecting }
+
+		@MainActor @objc func comment() { selecting.write() }
+
+		/// The dictionary's panel, at the first selected words.
+		@MainActor @objc func lookUp() {
+			guard let key = selecting.order.first(where: { (selecting.selection[$0]?.length ?? 0) > 0 }), let range = selecting.selection[key], let piece = selecting.piece(key) else { return }
+			let first = piece.rects(of: range).first ?? .zero
+			piece.showDefinition(for: piece.text.attributedSubstring(from: range), at: CGPoint(x: first.minX, y: first.maxY - 4))
+		}
+	}
+}
+
+/// Comments on what was read in one conversation, for as long as the app runs: marked where they are, listed above the
+/// message field, and sent together.
+@MainActor @Observable final class Remarks {
+	struct Remark: Identifiable, Equatable {
+		let id = UUID()
+		var quote: String
+		var comment: String
+		var marks: [PieceKey: NSRange]
+		var source: String
+	}
+
+	private(set) var all: [Remark] = []
+	private(set) var isSending = false
+	private(set) var problem: String?
+
+	private static var conversations: [String: Remarks] = [:]
+
+	/// Those of a conversation, on whichever computer it is.
+	static func of(_ conversation: String) -> Remarks {
+		if let found = conversations[conversation] { return found }
+		let made = Remarks()
+		conversations[conversation] = made
+		return made
+	}
+
+	func add(_ remark: Remark) { all.append(remark) }
+	func change(_ id: Remark.ID, to comment: String) { if let index = all.firstIndex(where: { $0.id == id }) { all[index].comment = comment } }
+	func remove(_ id: Remark.ID) { all.removeAll { $0.id == id } }
+
+	/// As one message, each comment with what it is on.
+	var feedback: String { all.map { Note(quote: $0.quote, text: $0.comment, source: $0.source) }.feedback }
+
+	/// They stay until they have arrived.
+	func send(_ send: @escaping @MainActor (String) async throws -> Void) {
+		guard !all.isEmpty, !isSending else { return }
+		let (sent, message) = (all, feedback)
+		(isSending, problem) = (true, nil)
+		Task {
+			do {
+				try await send(message)
+				all.removeAll { remark in sent.contains { $0.id == remark.id && $0.comment == remark.comment } }
+			} catch { problem = error.localizedDescription }
+			isSending = false
+		}
+	}
+}
+
+/// The bubble at what is selected: Comment and Copy, or the comment being written.
+struct SelectionBubble: View {
+	@Environment(\.selecting) private var selecting
+	@State private var caret: TextSelection?
+	@State private var width: CGFloat = 0
+	@FocusState private var isWriting: Bool
+
+	var body: some View {
+		GeometryReader { space in
+			Color.clear.overlay(alignment: .topLeading) {
+				if let selecting, let bubble = selecting.bubble {
+					let origin = space.frame(in: .global).origin
+					let place = CGPoint(x: bubble.place.x - origin.x, y: bubble.place.y - origin.y)
+					// Out of sight once its text is scrolled away; back with it.
+					if (0...space.size.height).contains(place.y) {
+						// Its end at the end of the selection, inside the conversation.
+						shown(bubble, in: selecting).offset(x: min(max(8, place.x - width), space.size.width - width - 8), y: place.y + 6)
+					}
+				}
+			}
+		}
+	}
+
+	private func shown(_ bubble: Selecting.Bubble, in selecting: Selecting) -> some View {
+		Group {
+			if let writing = bubble.writing {
+				HStack(spacing: 8) {
+					Image(systemName: "text.bubble").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.attention)
+					TextField("Comment", text: Binding(get: { writing }, set: { selecting.change($0) }), selection: $caret)
+						.textFieldStyle(.plain)
+						.font(.system(size: 13))
+						.frame(width: 260)
+						.focused($isWriting)
+						.onSubmit(selecting.keep)
+						.onExitCommand(perform: selecting.letGo)
+					Button(bubble.remark == nil ? "Keep" : "Save", action: selecting.keep).buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accent)
+				}
+				.padding(.horizontal, 12)
+				.frame(height: 34)
+				.onAppear {
+					caret = TextSelection(insertionPoint: writing.endIndex)
+					isWriting = true
+				}
+			} else {
+				HStack(spacing: 0) {
+					Button { selecting.write() } label: { Label("Comment", systemImage: "text.bubble").padding(.horizontal, 11).frame(height: 28) }
+					Rectangle().fill(Color.hair).frame(width: 0.7, height: 16)
+					Button(action: selecting.copy) { Label("Copy", systemImage: "square.on.square").padding(.horizontal, 11).frame(height: 28) }
+				}
+				.buttonStyle(.plain)
+				.labelStyle(TightLabel())
+				.font(.system(size: 12, weight: .semibold))
+				.foregroundStyle(Color.ink)
+			}
+		}
+		.background(Color.card, in: .rect(cornerRadius: 10, style: .continuous))
+		.overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.hair, lineWidth: 0.7) }
+		.shadow(color: .black.opacity(0.18), radius: 10, y: 3)
+		.fixedSize()
+		.onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+		.onHover { selecting.isOverBubble = $0 }
+		.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+	}
+}
+
+/// The comments of the conversation above its message field: each can be opened, changed or removed, and all go out
+/// together.
+struct RemarksBar: View {
+	let remarks: Remarks
+	/// Nil where nobody can be written to.
+	let send: (@MainActor (String) async throws -> Void)?
+	@Environment(\.selecting) private var selecting
+
+	var body: some View {
+		if !remarks.all.isEmpty {
+			VStack(alignment: .leading, spacing: 6) {
+				ScrollView(.horizontal) {
+					HStack(spacing: 6) {
+						ForEach(remarks.all) { remark in
+							HStack(spacing: 6) {
+								Image(systemName: "text.quote").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.attention)
+								Text(remark.comment).font(.system(size: 12)).foregroundStyle(Color.ink).lineLimit(1).frame(maxWidth: 220, alignment: .leading).fixedSize()
+								Button("Remove comment", systemImage: "xmark") { remarks.remove(remark.id) }
+									.labelStyle(.iconOnly).font(.system(size: 9, weight: .bold)).foregroundStyle(Color.faint).buttonStyle(.plain)
+							}
+							.padding(.horizontal, 10)
+							.frame(height: 26)
+							.background(Color.attention.opacity(0.14), in: .capsule)
+							.contentShape(.capsule)
+							.onTapGesture { selecting?.open(remark) }
+							.help(remark.quote)
+						}
+					}
+				}
+				.scrollIndicators(.hidden)
+				HStack(spacing: 10) {
+					if let problem = remarks.problem { Text(problem).font(.system(size: 11.5)).foregroundStyle(Color.bad).lineLimit(1) }
+					Spacer()
+					if let send {
+						Button(remarks.all.count == 1 ? "Send the comment" : "Send \(remarks.all.count) comments") { remarks.send(send) }
+							.buttonStyle(.borderedProminent)
+							.controlSize(.small)
+							.disabled(remarks.isSending)
+					}
+				}
+			}
+		}
+	}
+}
+
+extension NSView {
+	/// The scroll view the conversation scrolls in, around those of code and tables.
+	var outermostScrollView: NSScrollView? {
+		var found: NSScrollView?
+		var view = superview
+		while let next = view {
+			if let scroll = next as? NSScrollView { found = scroll }
+			view = next.superview
+		}
+		return found
+	}
+}
+
+extension View {
+	/// The pointer resting at its left edge offers a comment on all of it: a message, a code block, a table. `paths` are
+	/// where its texts stand in the row; `behind` lets the edges of what is in it come first.
+	func commentsOnWhole(_ paths: [[Int]], behind: Bool = false) -> some View { modifier(WholeComment(paths: paths, behind: behind)) }
+}
+
+private struct WholeComment: ViewModifier {
+	let paths: [[Int]]
+	let behind: Bool
+	@Environment(\.selecting) private var selecting
+	@Environment(\.row) private var row
+	@State private var isNear = false
+	@State private var resting: Task<Void, Never>?
+
+	func body(content: Content) -> some View {
+		if behind { content.background(alignment: .topLeading) { edge } } else { content.overlay(alignment: .topLeading) { edge } }
+	}
+
+	/// A strip beside the text, in the margin of the conversation.
+	private var edge: some View {
+		Color.clear
+			.frame(width: 22)
+			.frame(maxHeight: .infinity)
+			.contentShape(.rect)
+			.overlay(alignment: .top) {
+				if isNear, let selecting {
+					Button("Comment on all of it", systemImage: "text.bubble") { selecting.comment(onWhole: paths.map { PieceKey(row: row ?? "", path: $0) }) }
+						.labelStyle(.iconOnly)
+						.font(.system(size: 10.5, weight: .bold))
+						.foregroundStyle(Color.attention)
+						.frame(width: 20, height: 20)
+						.background(Color.card, in: .circle)
+						.overlay { Circle().strokeBorder(Color.hair, lineWidth: 0.7) }
+						.buttonStyle(.plain)
+						.help("Comment on all of it")
+						.transition(.opacity)
+				}
+			}
+			.onHover { inside in
+				resting?.cancel()
+				guard inside else { return isNear = false }
+				resting = Task {
+					try? await Task.sleep(for: .milliseconds(350))
+					if !Task.isCancelled { withAnimation(.easeOut(duration: 0.12)) { isNear = true } }
+				}
+			}
+			.offset(x: -26)
+	}
+}

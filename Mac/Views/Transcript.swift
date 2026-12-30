@@ -1,0 +1,485 @@
+import AppKit
+import OmpKit
+import os
+import SwiftUI
+
+/// Where the time goes when a conversation opens, step by step, for Instruments' Points of Interest and `log stream`.
+private let signposts = OSSignposter(subsystem: "dev.omp-remote.mac", category: .pointsOfInterest)
+
+/// The rows of a conversation, top to bottom, in the Mac's own list: it scrolls with the system's momentum, bounce and
+/// scroller, lays out only the rows in sight, keeps the text under the eye where it is when a page comes in above or the
+/// window changes its width, and follows the end while the reader is there.
+struct Transcript: NSViewRepresentable {
+	let session: Session
+	@Binding var isAtEnd: Bool
+	/// Each change goes to the end.
+	let jump: Int
+	let openAgent: (String) -> Void
+	@Environment(\.accessibilityReduceMotion) private var still
+
+	/// The widest a column of text is still easy to read.
+	static let column: CGFloat = 860
+	/// The margin beside the column: less where the part is narrow, so that the text keeps its room.
+	static func side(for width: CGFloat) -> CGFloat { min(28, max(12, (width * 0.06).rounded())) }
+
+	func makeNSView(context: Context) -> TranscriptView { TranscriptView() }
+
+	func updateNSView(_ view: TranscriptView, context: Context) {
+		var environment = context.environment
+		environment.reveal = still ? Reveal(run: { _, change in change() }) : Reveal()
+		let isAtEnd = $isAtEnd
+		view.show(session, in: environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
+		view.jump(jump)
+	}
+}
+
+/// The list itself. Each row is a SwiftUI view in a cell, measured once for each width and each change of what it shows.
+final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
+	private let table = NSTableView()
+	private let sizer = NSHostingController(rootView: AnyView(EmptyView()))
+	private var session: Session?
+	private var environment = EnvironmentValues()
+	private var openAgent: (String) -> Void = { _ in }
+	private var tellsEnd: (Bool) -> Void = { _ in }
+	private var items: [Item] = []
+	/// Heights by item, for the version and width they were measured at; one measured at another serves for a guess.
+	private var heights: [String: (version: Int, width: CGFloat, height: CGFloat)] = [:]
+	/// Rows that are guessed are measured soon, a few at a time.
+	private var isRefining = false
+	/// The width the rows are measured for: the table's, which it gets when the list lays itself out.
+	private var width: CGFloat = 0
+	/// Turns whose work shows although the look folds them, or the other way round.
+	private var turned: Set<String> = []
+	/// The reader reads the end: what comes is followed. Only the reader's own scrolling changes it: growth, shrinking,
+	/// a new size or a reload never do.
+	private var isFollowing = true
+	private var jumped = 0
+	private var isObserving = false
+	/// From the session given to the rows in sight measured and laid out.
+	private var opening: OSSignpostIntervalState?
+	private var loadingOlder: Task<Void, Never>?
+
+	/// What a line of the list is.
+	private enum Item {
+		case older
+		case row(Row)
+		case tail(Int)
+
+		var id: String {
+			switch self {
+			case .older: "older"
+			case .row(let row): row.id
+			case .tail: "tail"
+			}
+		}
+
+		/// Changes with what it shows.
+		var version: Int {
+			switch self {
+			case .older: 0
+			case .row(let row): row.hashValue
+			case .tail(let version): version
+			}
+		}
+	}
+
+	init() {
+		super.init(frame: .zero)
+		let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("rows"))
+		column.resizingMask = .autoresizingMask
+		table.addTableColumn(column)
+		table.headerView = nil
+		table.style = .plain
+		table.selectionHighlightStyle = .none
+		table.backgroundColor = .clear
+		table.intercellSpacing = NSSize(width: 0, height: 13)
+		table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+		table.focusRingType = .none
+		table.dataSource = self
+		table.delegate = self
+		documentView = table
+		(drawsBackground, hasVerticalScroller, hasHorizontalScroller, autohidesScrollers) = (false, true, false, true)
+		(verticalLineScroll, verticalPageScroll) = (24, 40)
+		automaticallyAdjustsContentInsets = false
+		contentInsets = NSEdgeInsets(top: 22, left: 0, bottom: 12, right: 0)
+		contentView.postsBoundsChangedNotifications = true
+		NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
+		// The scroller, dragged by the reader.
+		NotificationCenter.default.addObserver(self, selector: #selector(readerMoved), name: NSScrollView.didLiveScrollNotification, object: self)
+		table.postsFrameChangedNotifications = true
+		NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: table)
+	}
+
+	required init?(coder: NSCoder) { nil }
+
+	func show(_ session: Session, in environment: EnvironmentValues, openAgent: @escaping (String) -> Void, tellsEnd: @escaping (Bool) -> Void) {
+		if self.session !== session {
+			(self.session, items, heights, turned, isFollowing) = (session, [], [:], [], true)
+			loadingOlder?.cancel()
+			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
+		}
+		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
+		refresh()
+		if !isObserving { observe() }
+	}
+
+	/// Each jump goes to the end.
+	func jump(_ count: Int) {
+		guard count != jumped else { return }
+		jumped = count
+		isFollowing = true
+		tellsEnd(true)
+		toEnd(animated: true)
+	}
+
+	// MARK: What it shows
+
+	/// The session tells of each change: the list follows it once for all that changed at once.
+	private func observe() {
+		guard let session else { return }
+		isObserving = true
+		withObservationTracking {
+			_ = rows(of: session)
+			_ = tail(of: session)
+			_ = (session.hasMore, session.isCurrent)
+		} onChange: { [weak self] in
+			Task { @MainActor in
+				guard let self else { return }
+				self.isObserving = false
+				self.refresh()
+				self.observe()
+			}
+		}
+	}
+
+	private func rows(of session: Session) -> [Row] {
+		let look = Look.shared
+		return Row.rows(of: session.turns, isWorking: session.status.working == true, foldsAll: look.detail == .answers) { (look.detail == .everything) != turned.contains($0.id) }
+	}
+
+	/// What the end of the list shows now, as a number that changes with it.
+	private func tail(of session: Session) -> Int {
+		var hasher = Hasher()
+		hasher.combine(session.reply)
+		hasher.combine(session.outbox)
+		hasher.combine(session.status.working)
+		hasher.combine(session.status.compacting)
+		hasher.combine(session.notices.last?.text)
+		return hasher.finalize()
+	}
+
+	private func refresh() {
+		guard let session else { return }
+		let rows = signposts.beginInterval("rows")
+		defer { signposts.endInterval("rows", rows) }
+		var next: [Item] = session.hasMore ? [.older] : []
+		next += rows(of: session).map(Item.row)
+		next.append(.tail(tail(of: session)))
+		apply(next)
+		loadOlderInSight()
+	}
+
+	/// What changed in place is measured again where it is; anything else is laid out anew. The row at the top of the
+	/// sight stays where it is, unless the reader reads the end.
+	private func apply(_ next: [Item]) {
+		let anchor = isFollowing ? nil : top()
+		let before = items
+		items = next
+		if before.map(\.id) == next.map(\.id) {
+			let changed = IndexSet(next.indices.filter { before[$0].version != next[$0].version })
+			guard !changed.isEmpty else { return }
+			for row in changed {
+				(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? Cell)?.show(content(of: next[row]))
+			}
+			still { table.noteHeightOfRows(withIndexesChanged: changed) }
+		} else {
+			table.reloadData()
+		}
+		settle(anchor)
+		measureSight()
+		if let opening, !items.isEmpty {
+			signposts.endInterval("open", opening, "\(items.count) rows")
+			self.opening = nil
+		}
+	}
+
+	private func content(of item: Item) -> AnyView {
+		let shown: AnyView
+		switch item {
+		case .older: shown = AnyView(ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 8))
+		case .row(let row): shown = AnyView(RowView(row: row, context: context))
+		case .tail:
+			guard let session else { return AnyView(EmptyView()) }
+			shown = AnyView(VStack(alignment: .leading, spacing: 13) { LiveTail(session: session, isAtEnd: isFollowing) })
+		}
+		return AnyView(
+			shown
+				.frame(maxWidth: Transcript.column, alignment: .leading)
+				.padding(.horizontal, Transcript.side(for: table.bounds.width))
+				.frame(maxWidth: .infinity)
+				.environment(\.self, environment))
+	}
+
+	private var context: RowContext {
+		RowContext(
+			whole: { [session] in
+				guard let session else { throw CancellationError() }
+				return try await session.whole($0)
+			},
+			toggle: { [weak self] turn in
+				guard let self else { return }
+				_ = self.turned.remove(turn.id) ?? self.turned.insert(turn.id).memberAfterInsert
+				self.refresh()
+			},
+			openAgent: openAgent)
+	}
+
+	// MARK: The table
+
+	func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+	func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+		let cell = tableView.makeView(withIdentifier: Cell.name, owner: self) as? Cell ?? Cell()
+		cell.show(content(of: items[row]))
+		return cell
+	}
+
+	/// Rows are measured where the reader is: in sight at once, the others a few at a time; until then a row's height is
+	/// guessed. The end is always measured.
+	func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+		let item = items[row]
+		if let known = heights[item.id], known.version == item.version, known.width == tableView.bounds.width { return known.height }
+		if case .tail = item { return measure(row) }
+		refineSoon()
+		return guess(item, width: tableView.bounds.width)
+	}
+
+	private func measure(_ row: Int) -> CGFloat {
+		let item = items[row]
+		let width = table.bounds.width
+		sizer.rootView = content(of: item)
+		let height = max(1, ceil(sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height))
+		heights[item.id] = (item.version, width, height)
+		return height
+	}
+
+	private func isMeasured(_ row: Int) -> Bool {
+		guard let known = heights[items[row].id] else { return false }
+		return known.version == items[row].version && known.width == table.bounds.width
+	}
+
+	/// What a row is likely to take: its height at another width, by the share of the width, or else by its text.
+	private func guess(_ item: Item, width: CGFloat) -> CGFloat {
+		if let known = heights[item.id], known.width > 0 { return known.height * min(2, max(0.5, known.width / max(width, 1))) }
+		let text: String
+		switch item {
+		case .older: return 32
+		case .tail: return 40
+		case .row(.prompt(_, let prompt)): text = prompt.text
+		case .row(.text(_, let said)): text = said
+		case .row(.thoughts): return 52
+		case .row(.work(_, let work)): return CGFloat(work.count) * 30
+		case .row(.past): return 44
+		}
+		let column = max(120, min(width, Transcript.column) - Transcript.side(for: width) * 2)
+		let lines = text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, Int(ceil(CGFloat($1.count) * 8.5 / column))) }
+		return CGFloat(lines) * 25 + 12
+	}
+
+	/// The rows in sight are measured before they are drawn; the sight can move as they get their heights, so twice.
+	private func measureSight() {
+		for _ in 0..<2 {
+			let rows = table.rows(in: contentView.bounds)
+			let guessed = (rows.location..<NSMaxRange(rows)).filter { $0 < items.count && !isMeasured($0) }
+			guard !guessed.isEmpty else { return }
+			let anchor = isFollowing ? nil : top()
+			let measuring = signposts.beginInterval("measure", "\(guessed.count) rows in sight")
+			for row in guessed { _ = measure(row) }
+			signposts.endInterval("measure", measuring)
+			still { table.noteHeightOfRows(withIndexesChanged: IndexSet(guessed)) }
+			settle(anchor)
+		}
+	}
+
+	private func refineSoon() {
+		guard !isRefining else { return }
+		isRefining = true
+		DispatchQueue.main.async { [weak self] in self?.refine() }
+	}
+
+	/// Guessed rows, nearest to the sight first, for 4 ms of each pass, so that a frame is never late; measured under the
+	/// anchor: the reader sees nothing move.
+	private func refine() {
+		isRefining = false
+		measureSight()
+		let sight = table.rows(in: contentView.bounds)
+		let middle = sight.location + sight.length / 2
+		let guessed = items.indices.filter { !isMeasured($0) }.sorted { abs($0 - middle) < abs($1 - middle) }
+		guard !guessed.isEmpty else { return }
+		let anchor = isFollowing ? nil : top()
+		let measuring = signposts.beginInterval("measure", "beyond sight, \(guessed.count) guessed")
+		let start = ContinuousClock.now
+		var batch: [Int] = []
+		for row in guessed {
+			_ = measure(row)
+			batch.append(row)
+			if ContinuousClock.now - start >= .milliseconds(4) { break }
+		}
+		signposts.endInterval("measure", measuring, "\(batch.count) rows")
+		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(batch)) }
+		settle(anchor)
+		if guessed.count > batch.count { refineSoon() }
+	}
+
+	func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+	/// A row of the list: a SwiftUI view, given again whenever what it shows changes.
+	private final class Cell: NSView {
+		static let name = NSUserInterfaceItemIdentifier("row")
+		private let host = NSHostingView(rootView: AnyView(EmptyView()))
+
+		init() {
+			super.init(frame: .zero)
+			identifier = Self.name
+			host.sizingOptions = []
+			host.autoresizingMask = [.width, .height]
+			addSubview(host)
+		}
+
+		required init?(coder: NSCoder) { nil }
+
+		func show(_ view: AnyView) { host.rootView = view }
+
+		override func layout() {
+			super.layout()
+			host.frame = bounds
+		}
+	}
+
+	// MARK: Where it is
+
+	/// Near the end: what comes is followed.
+	private var isNearEnd: Bool { contentView.bounds.maxY >= table.bounds.height + contentInsets.bottom - 40 }
+
+	/// The row at the top of the sight, and how far below the top it begins.
+	private func top() -> (id: String, offset: CGFloat)? {
+		let sight = contentView.bounds
+		let rows = table.rows(in: sight)
+		guard rows.length > 0, rows.location < items.count else { return nil }
+		return (items[rows.location].id, table.rect(ofRow: rows.location).minY - sight.minY)
+	}
+
+	private func settle(_ anchor: (id: String, offset: CGFloat)?) {
+		guard let anchor else { return isFollowing ? toEnd(animated: false) : () }
+		guard let row = items.firstIndex(where: { $0.id == anchor.id }) else { return }
+		move(to: table.rect(ofRow: row).minY - anchor.offset)
+	}
+
+	private func toEnd(animated: Bool) {
+		table.layoutSubtreeIfNeeded()
+		let end = max(-contentInsets.top, table.bounds.height + contentInsets.bottom - contentView.bounds.height)
+		if animated, !environment.accessibilityReduceMotion {
+			NSAnimationContext.runAnimationGroup { group in
+				group.duration = 0.25
+				contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: end))
+			} completionHandler: { [weak self] in
+				MainActor.assumeIsolated {
+					guard let self else { return }
+					self.reflectScrolledClipView(self.contentView)
+				}
+			}
+		} else {
+			move(to: end)
+		}
+	}
+
+	/// A table moves its rows to their new heights; here they are there at once.
+	private func still(_ change: () -> Void) {
+		NSAnimationContext.beginGrouping()
+		NSAnimationContext.current.duration = 0
+		change()
+		NSAnimationContext.endGrouping()
+	}
+
+	private func move(to y: CGFloat) {
+		contentView.scroll(to: NSPoint(x: 0, y: y))
+		reflectScrolledClipView(contentView)
+	}
+
+	/// The sight moved, by the reader or by the list: an earlier page may be in sight now.
+	@objc private func scrolled() {
+		loadOlderInSight()
+		measureSight()
+	}
+
+	/// The reader moved it, by wheel, trackpad, keys or scroller: away from the end they read on where they are, at the
+	/// end they follow it again.
+	@objc private func readerMoved() {
+		guard isFollowing != isNearEnd else { return }
+		isFollowing = isNearEnd
+		tellsEnd(isFollowing)
+	}
+
+	override func scrollWheel(with event: NSEvent) {
+		super.scrollWheel(with: event)
+		readerMoved()
+	}
+
+	// The keys move it as a document: NSScrollView itself answers none of these, they come to it from the responder chain.
+	override func scrollPageUp(_ sender: Any?) { keyScroll(by: -page) }
+	override func scrollPageDown(_ sender: Any?) { keyScroll(by: page) }
+	override func pageUp(_ sender: Any?) { keyScroll(by: -page) }
+	override func pageDown(_ sender: Any?) { keyScroll(by: page) }
+	override func scrollLineUp(_ sender: Any?) { keyScroll(by: -verticalLineScroll) }
+	override func scrollLineDown(_ sender: Any?) { keyScroll(by: verticalLineScroll) }
+	override func scrollToBeginningOfDocument(_ sender: Any?) { keyScroll(by: -.greatestFiniteMagnitude) }
+	override func scrollToEndOfDocument(_ sender: Any?) { keyScroll(by: .greatestFiniteMagnitude) }
+
+	/// A page keeps a little of the one before in sight.
+	private var page: CGFloat { contentView.bounds.height - verticalPageScroll }
+
+	private func keyScroll(by distance: CGFloat) {
+		let top = -contentInsets.top
+		let end = max(top, table.bounds.height + contentInsets.bottom - contentView.bounds.height)
+		move(to: min(end, max(top, contentView.bounds.minY + distance)))
+		readerMoved()
+	}
+
+	/// Who follows the end goes on following it when the list gets less room, and the row under the eye stays where it is.
+	override func setFrameSize(_ size: NSSize) {
+		let anchor = isFollowing ? nil : top()
+		super.setFrameSize(size)
+		settle(anchor)
+	}
+
+	/// The table got a new width: every row's height is a guess now, those in sight are measured at once, and the row under
+	/// the eye stays where it is, as its rows still stand at their old heights here.
+	@objc private func resized() {
+		guard table.bounds.width != width else { return }
+		width = table.bounds.width
+		guard !items.isEmpty else { return }
+		let anchor = isFollowing ? nil : top()
+		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices)) }
+		settle(anchor)
+		measureSight()
+	}
+
+	// MARK: Earlier pages
+
+	/// The page above loads while its spinner is in sight and the session is current; a call that failed is tried again
+	/// a moment later, as long as the spinner is still there.
+	private func loadOlderInSight() {
+		guard let session, session.isCurrent, loadingOlder == nil, case .older? = items.first, table.rows(in: contentView.bounds).location == 0 else { return }
+		loadingOlder = Task { [weak self] in
+			do {
+				try await session.loadOlder()
+			} catch is CancellationError {
+			} catch {
+				try? await Task.sleep(for: .seconds(2))
+			}
+			guard let self else { return }
+			self.loadingOlder = nil
+			if !Task.isCancelled { self.loadOlderInSight() }
+		}
+	}
+}

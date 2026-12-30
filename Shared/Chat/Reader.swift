@@ -68,10 +68,8 @@ private struct Held: ViewModifier {
 				.onLongPressGesture(minimumDuration: 0.35, perform: open)
 				.accessibilityAction(named: "Select text", open)
 		#else
-			content.contextMenu {
-				Button("Copy") { Platform.copy(text) }
-				Button("Select and Comment…", action: open)
-			}
+			// On the Mac the texts are selected and commented on where they are.
+			content
 		#endif
 	}
 
@@ -91,13 +89,18 @@ private struct Reading: ViewModifier {
 	}
 
 	func body(content: Content) -> some View {
-		content
-			.environment(\.read, Read(conversation: conversation) { opened = Opened(passage: $0, conversation: conversation, recipient: recipient()) })
-			.sheet(item: $opened) { ReaderSheet(passage: $0.passage, conversation: $0.conversation, recipient: $0.recipient) }
-			.sensoryFeedback(.impact(weight: .medium), trigger: opened?.id) { $1 != nil }
+		#if os(iOS)
+			content
+				.environment(\.read, Read(conversation: conversation) { opened = Opened(passage: $0, conversation: conversation, recipient: recipient()) })
+				.sheet(item: $opened) { ReaderSheet(passage: $0.passage, conversation: $0.conversation, recipient: $0.recipient) }
+				.sensoryFeedback(.impact(weight: .medium), trigger: opened?.id) { $1 != nil }
+		#else
+			content.environment(\.selecting, Selecting.of(conversation, source: recipient().source))
+		#endif
 	}
 }
 
+#if os(iOS)
 /// Notes on a text that were not sent yet, for as long as the app runs. Every page of the text has the same ones.
 @Observable private final class Draft {
 	/// Nil while the reply it is on is still being written.
@@ -320,7 +323,7 @@ private struct ReaderSheet: View {
 		func add(_ styled: AttributedString, _ font: PlatformFont, _ color: Color = .ink, spacing: CGFloat = 4.5, indent: CGFloat = 0, hanging: CGFloat = 0, gap: CGFloat = 12, breaks: NSLineBreakMode = .byWordWrapping) {
 			if page.length > 0 { page.append(NSAttributedString(string: "\n")) }
 			let start = page.length
-			page.append(Self.lettering(styled, font: font, color: color))
+			page.append(Lettering.letters(styled, font: font, color: color))
 			let style = NSMutableParagraphStyle()
 			(style.lineSpacing, style.lineBreakMode) = (spacing, breaks)
 			(style.firstLineHeadIndent, style.headIndent) = (indent, indent + hanging)
@@ -363,23 +366,10 @@ private struct ReaderSheet: View {
 	/// What is selected, or everything.
 	func part(_ range: NSRange) -> String { range.length > 0 ? (text.string as NSString).substring(with: range) : text.string }
 
-	/// The styles of the conversation, for a text view.
-	private static func lettering(_ styled: AttributedString, font: PlatformFont, color: Color) -> NSAttributedString {
-		let result = NSMutableAttributedString()
-		for run in styled.runs {
-			let intent = run.inlinePresentationIntent ?? []
-			var face = intent.contains(.code) ? PlatformFont.mono(14) : font
-			if intent.contains(.stronglyEmphasized) { face = face.bold }
-			if intent.contains(.emphasized) { face = face.italic }
-			var attributes: [NSAttributedString.Key: Any] = [.font: face, .foregroundColor: PlatformColor(run.swiftUI.foregroundColor ?? color)]
-			if let link = run.link { attributes[.link] = link }
-			result.append(NSAttributedString(string: String(styled[run.range].characters), attributes: attributes))
-		}
-		return result
-	}
 }
 
 @MainActor extension PlatformFont {
-	fileprivate static func text(_ size: CGFloat, _ weight: Weight = .regular) -> PlatformFont { .systemFont(ofSize: size * Look.shared.size, weight: weight) }
-	fileprivate static func mono(_ size: CGFloat) -> PlatformFont { .monospacedSystemFont(ofSize: size * Look.shared.size, weight: .regular) }
+	fileprivate static func text(_ size: CGFloat, _ weight: Weight = .regular) -> PlatformFont { Lettering.text(size, weight) }
+	fileprivate static func mono(_ size: CGFloat) -> PlatformFont { Lettering.mono(size) }
 }
+#endif

@@ -5,27 +5,20 @@ extension Animation {
 	static let island = Animation.spring(duration: 0.46, bounce: 0.22)
 }
 
-/// Muted text with a light that sweeps over it while something happens.
+/// Muted text with a light that sweeps over it while something happens. Core Animation moves the light: the text is drawn
+/// once, and nothing is drawn again for the light.
 struct Shimmer<Content: View>: View {
 	var active = true
 	@ViewBuilder let content: Content
 	@Environment(\.accessibilityReduceMotion) private var still
+	@Environment(\.font) private var font
+	@Environment(\.lineLimit) private var lineLimit
 
 	var body: some View {
 		if active, !still {
-			TimelineView(.animation(minimumInterval: 1 / 60)) { context in
-				let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.9) / 1.9
-				content.opacity(0.55).overlay {
-					content.mask {
-						GeometryReader { space in
-							let width = max(90, space.size.width * 0.4)
-							LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
-								.frame(width: width)
-								.offset(x: -width + (space.size.width + width * 2) * phase)
-						}
-					}
-				}
-			}
+			// What the light shows is the same text, set as the one below it.
+			let lit = AnyView(content.font(font).lineLimit(lineLimit))
+			content.opacity(0.55).overlay { Loop { SweepView(lit) } update: { $0.show(lit) } }
 		} else {
 			content.opacity(active ? 0.85 : 0.6)
 		}
@@ -36,15 +29,21 @@ struct Shimmer<Content: View>: View {
 struct Pulse: View {
 	var size: CGFloat = 9
 	@Environment(\.accessibilityReduceMotion) private var still
+	@Environment(\.self) private var environment
 
 	var body: some View {
-		TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
-			let wave = still ? 0.5 : (sin(context.date.timeIntervalSinceReferenceDate * 3.1) + 1) / 2
-			Circle().fill(.alive)
-				.frame(width: size, height: size)
-				.background { Circle().fill(.alive).blur(radius: 5).opacity(0.35 + wave * 0.5).scaleEffect(1.1 + wave * 0.7) }
-		}
-		.accessibilityLabel("Working")
+		let color = Color.accent.resolve(in: environment).cgColor
+		Circle().fill(.alive)
+			.frame(width: size, height: size)
+			.background {
+				Loop { GlowView(side: size) } update: { glow in
+					glow.tint(color)
+					glow.isStill = still
+				}
+				// Room for the light at its largest; behind the mark, it takes no room.
+				.frame(width: size * 1.8 + 20, height: size * 1.8 + 20)
+			}
+			.accessibilityLabel("Working")
 	}
 }
 
@@ -82,16 +81,18 @@ struct IconTile: View {
 			.accessibilityHidden(true)
 	}
 
+	/// The ring turns by Core Animation: nothing is drawn again for it.
 	private struct Running: View {
 		let color: Color
 		let radius: CGFloat
 		@Environment(\.accessibilityReduceMotion) private var still
+		@Environment(\.self) private var environment
 
 		var body: some View {
-			TimelineView(.animation(minimumInterval: 1 / 60, paused: still)) { context in
-				let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.3) / 1.3
-				RoundedRectangle(cornerRadius: radius, style: .continuous).inset(by: 0.8)
-					.stroke(AngularGradient(colors: [color.opacity(0), color.opacity(0.1), color], center: .center, angle: .degrees(turn * 360)), lineWidth: 1.8)
+			let tint = color.resolve(in: environment).cgColor
+			Loop { RingView(radius: radius) } update: { ring in
+				ring.tint(tint)
+				ring.isStill = still
 			}
 		}
 	}

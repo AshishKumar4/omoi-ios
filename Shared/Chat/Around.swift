@@ -98,7 +98,7 @@ struct Dock: View {
 					}
 					.fixedSize(horizontal: true, vertical: false)
 				}
-				// Never a scroll bar, also with a mouse, whose bars macOS shows otherwise: what does not fit fades at the edge.
+				// No scroller, also where the system shows them always: a trackpad, a wheel or a drag moves the row.
 				.scrollIndicators(.never)
 				.fadesAtSide()
 			}

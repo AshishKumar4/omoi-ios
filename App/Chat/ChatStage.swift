@@ -15,6 +15,8 @@ struct ChatStage: View {
 	@Environment(\.dismiss) private var dismiss
 	@State private var showing: ChatPlace?
 	@State private var isAtEnd = true
+	/// What goes back into the message field: a change that came too late for a waiting message.
+	@State private var kept = ""
 	@State private var jump = 0
 	@State private var footerHeight: CGFloat = 110
 	@FocusState private var isWriting: Bool
@@ -49,6 +51,7 @@ struct ChatStage: View {
 			.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView() } } }
 			.overlay(alignment: .bottom) { footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 } }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
+			.environment(\.keepsInField) { kept = [kept, $0].filter { !$0.isEmpty }.joined(separator: "\n\n") }
 			.ownHead()
 			// A conversation has the whole screen; the way back is at its top.
 			.toolbarVisibility(.hidden, for: .tabBar)
@@ -141,7 +144,7 @@ struct ChatStage: View {
 			} else {
 				Dock(session: session) { showing = $0 }
 				if row?.question != nil { Button("Answer the question") { showing = .question }.buttonStyle(ProminentButton()) }
-				Composer(session: session, names: names.sorted(), isWriting: $isWriting, stop: stop)
+				Composer(session: session, names: names.sorted(), isWriting: $isWriting, stop: stop, kept: $kept)
 			}
 		}
 		.padding(.horizontal, isWriting ? 10 : 14)

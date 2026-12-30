@@ -3,18 +3,26 @@ import Foundation
 import Observation
 import Speech
 
-/// Speech to text on the phone itself: Apple's recognizer sends no sound anywhere.
+/// Speech to text on the device itself: Apple's recognizer sends no sound anywhere.
 @Observable
 final class Dictation {
 	enum Failure: LocalizedError {
 		case notAllowed, noMicrophone, unknownLanguage
 
 		var errorDescription: String? {
-			switch self {
-			case .notAllowed: "Omoi may not use the microphone. Allow it in Settings > Apps > Omoi."
-			case .noMicrophone: "There is no microphone to listen with."
-			case .unknownLanguage: "Dictation does not know the language of this iPhone."
-			}
+			#if os(iOS)
+				switch self {
+				case .notAllowed: "Omoi may not use the microphone. Allow it in Settings > Apps > Omoi."
+				case .noMicrophone: "There is no microphone to listen with."
+				case .unknownLanguage: "Dictation does not know the language of this iPhone."
+				}
+			#else
+				switch self {
+				case .notAllowed: "Omoi may not use the microphone. Allow it in System Settings > Privacy & Security > Microphone."
+				case .noMicrophone: "There is no microphone to listen with."
+				case .unknownLanguage: "Dictation does not know the language of this Mac."
+				}
+			#endif
 		}
 	}
 
@@ -58,7 +66,7 @@ final class Dictation {
 	static func transcriber(for locale: Locale = .current) async throws -> SpeechTranscriber {
 		guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else { throw Failure.unknownLanguage }
 		let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
-		// iOS gets the language once, for all apps.
+		// The system gets the language once, for all apps.
 		try await AssetInventory.assetInstallationRequest(supporting: [transcriber])?.downloadAndInstall()
 		return transcriber
 	}
