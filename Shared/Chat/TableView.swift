@@ -44,8 +44,23 @@ struct TableView: View {
 
 	// MARK: Shape
 
-	private var shape: Shape {
-		let font = PlatformFont.systemFont(ofSize: (size - 2) * Look.shared.size, weight: .medium)
+	/// How wide each column's words are: all of a line (`whole`) and its longest word (`least`).
+	private struct Widths {
+		let whole: [CGFloat]
+		let least: [CGFloat]
+	}
+
+	@MainActor private static let measured = Remembered<Widths>()
+
+	/// Measured once for its cells and the size of its letters: its body is asked again and again (once more for each
+	/// new room), and measuring every cell's words was a quarter of what a row with a table cost (measure's sample of it).
+	private var widths: Widths {
+		let look = Look.shared.size
+		return Self.measured("\(size)\u{0}\(look)\u{0}" + rows.map { $0.joined(separator: "\u{1}") }.joined(separator: "\u{2}")) { measure(look: look) }
+	}
+
+	private func measure(look: CGFloat) -> Widths {
+		let font = PlatformFont.systemFont(ofSize: (size - 2) * look, weight: .medium)
 		func width(_ text: some StringProtocol) -> CGFloat { ceil((String(text) as NSString).size(withAttributes: [.font: font]).width) }
 		var whole = [CGFloat](repeating: 0, count: columns)
 		var least = whole
@@ -59,6 +74,12 @@ struct TableView: View {
 				least[column] = max(least[column], min(word * stretch + 5, 130))
 			}
 		}
+		return Widths(whole: whole, least: least)
+	}
+
+	private var shape: Shape {
+		let widths = self.widths
+		let (whole, least) = (widths.whole, widths.least)
 		let free = room - CGFloat(columns) * Self.side * 2
 		if whole.reduce(0, +) <= free { return .grid(whole) }
 		if least.reduce(0, +) <= free {
