@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -59,10 +59,84 @@ import SwiftUI
 		return true
 	}
 
+	/// Every sheet of the window leaves by Esc and by its own button; the model list goes back to Controls first; a part
+	/// goes back to what it showed before, and forward again.
+	private static func aWayBackFromEverywhere() -> Bool {
+		let (window, workspace, _) = make("@1")
+		defer { window.close() }
+		guard let computer = lastComputer else { return fail("back", "no computer") }
+		let id = computer.id
+		var failed: [String] = []
+		let session = computer.remote.session(11)
+		// Esc is the key of each sheet's own Done or Cancel button: pressing it runs that very button. (SwiftUI's buttons
+		// are drawn, not NSButtons, so an offscreen window has none to click.)
+		let sheets: [(String, () -> AnyView)] = [
+			("new session", { AnyView(NewSessionSheet(remote: computer.remote) { _ in }) }),
+			("new terminal", { AnyView(NewTerminalSheet(computer: computer) { _ in }) }),
+			("controls", { AnyView(ControlsSheet(remote: computer.remote, session: session)) }),
+			("changes", { AnyView(ChangesSheet(session: session)) }),
+			("to-dos", { AnyView(TodosSheet(session: session)) }),
+			("agents", { AnyView(AgentsSheet(computer: id, session: session, first: nil)) }),
+			("usage", { AnyView(UsageSheet(computer: computer)) }),
+			("pair", { AnyView(PairSheet(desk: Desk(computers: [computer]))) }),
+		]
+		// A sheet is a window of its own, which only shows on a screen: each is hosted by itself, as its window would.
+		for (name, make) in sheets {
+			var closed = false
+			let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+			sheet.contentView = NSHostingView(rootView: make().environment(\.sheetClose, SheetClose { closed = true }))
+			settle(sheet)
+			_ = sheet.performKeyEquivalent(with: escape(in: sheet))
+			settle(sheet)
+			sheet.close()
+			if !closed { failed.append("\(name) did not leave by Esc") }
+		}
+		// Adding a computer, as the start screen is opened again.
+		var added = false
+		let start = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 680, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+		start.contentView = NSHostingView(rootView: FirstStart(desk: Desk(computers: [computer])) { added = true })
+		settle(start)
+		_ = start.performKeyEquivalent(with: escape(in: start))
+		settle(start)
+		start.close()
+		if !added { failed.append("add computer did not leave by Esc") }
+		// The model list is a level inside Controls: Esc goes back there, and only then out.
+		var closed = false
+		let model = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+		model.contentView = NSHostingView(rootView: ControlsSheet(remote: computer.remote, session: session, picksModel: true).environment(\.sheetClose, SheetClose { closed = true }))
+		settle(model)
+		_ = model.performKeyEquivalent(with: escape(in: model))
+		settle(model)
+		if closed { failed.append("Esc in the model list left Controls too") }
+		_ = model.performKeyEquivalent(with: escape(in: model))
+		settle(model)
+		if !closed { failed.append("Esc in Controls after the model list did not leave") }
+		model.close()
+		// Back and forward in a part.
+		workspace.open(.session(computer: id, conversation: nil, pid: 11))
+		workspace.open(.terminal(computer: id, id: "@2"))
+		workspace.back()
+		let back = workspace.focused?.item == .session(computer: id, conversation: nil, pid: 11)
+		workspace.forward()
+		let forward = workspace.focused?.item == .terminal(computer: id, id: "@2")
+		if !back || !forward { failed.append("back \(back), forward \(forward)") }
+		guard failed.isEmpty else { return fail("back", failed.joined(separator: "; ")) }
+		print("check back: ok")
+		return true
+	}
+
+	/// The computer the last window made: one per window here.
+	private static var lastComputer: Computer?
+
+	private static func escape(in window: NSWindow) -> NSEvent {
+		NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+	}
+
 	private static func make(_ terminal: String) -> (NSWindow, Workspace, ScriptedLink) {
 		let link = Scripted.link()
 		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { link })
 		let computer = Computer(.here, remote: remote)
+		lastComputer = computer
 		Task { await remote.start() }
 		let workspace = Workspace()
 		workspace.open(.terminal(computer: computer.id, id: terminal))

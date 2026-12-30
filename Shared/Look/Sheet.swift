@@ -7,6 +7,23 @@ extension View {
 	}
 }
 
+/// How a sheet's own way out closes it: as the system dismisses a sheet, unless the window around says otherwise, as
+/// the pictures tool's checks do to see that it happened.
+struct SheetClose {
+	let run: @MainActor () -> Void
+}
+
+extension EnvironmentValues {
+	@Entry var sheetClose: SheetClose?
+}
+
+extension DismissAction {
+	/// Closes the sheet by the way the window around gives, or the system's.
+	@MainActor func callAsFunction(_ close: SheetClose?) {
+		if let close { close.run() } else { self() }
+	}
+}
+
 /// A page with a title that leaves when it is scrolled.
 struct Page<Content: View>: View {
 	let title: String
@@ -34,23 +51,50 @@ struct Page<Content: View>: View {
 	}
 }
 
-/// A sheet, and one way out of it.
+/// A sheet, and one way out of it. On the Mac its bar has the way back from a level inside it ("‹ Controls"), and
+/// Done or Cancel, which Esc presses: Esc goes back one level, and out from the first.
 struct SheetPage<Content: View>: View {
 	let title: String
 	var note: String?
+	/// Of a level inside the sheet: where its way back leads, and how.
+	var back: (title: String, go: () -> Void)?
+	/// What the way out says: Done, or Cancel for a sheet that starts something.
+	var close = "Done"
 	@ViewBuilder let content: Content
 	@Environment(\.dismiss) private var dismiss
+	@Environment(\.sheetClose) private var sheetClose
 
 	var body: some View {
-		Page(title: title, note: note) { content }
-			.overlay(alignment: .topTrailing) {
-				Button("Close", systemImage: "xmark") { dismiss() }
-					.labelStyle(.iconOnly).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.ink).frame(width: 38, height: 38)
-					.glassEffect(.regular.interactive(), in: .circle)
-					.padding(.top, 26)
-					.padding(.trailing, 18)
+		#if os(macOS)
+			VStack(spacing: 0) {
+				HStack(spacing: 10) {
+					if let back {
+						Button { back.go() } label: { Label(back.title, systemImage: "chevron.left") }
+							.keyboardShortcut(.cancelAction)
+							.help("Back to \(back.title) (Esc)")
+					}
+					Spacer(minLength: 0)
+					Button(close) { dismiss(sheetClose) }
+						.keyboardShortcut(back == nil ? .cancelAction : nil)
+						.help(back == nil ? "\(close) (Esc)" : close)
+				}
+				.padding(.horizontal, 16)
+				.frame(height: 44)
+				Divider()
+				Page(title: title, note: note, top: 18) { content }
 			}
-			.sheetLook()
+			.background(Color.page)
+		#else
+			Page(title: title, note: note) { content }
+				.overlay(alignment: .topTrailing) {
+					Button("Close", systemImage: "xmark") { dismiss() }
+						.labelStyle(.iconOnly).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.ink).frame(width: 38, height: 38)
+						.glassEffect(.regular.interactive(), in: .circle)
+						.padding(.top, 26)
+						.padding(.trailing, 18)
+				}
+				.sheetLook()
+		#endif
 	}
 }
 

@@ -20,7 +20,6 @@ struct Sidebar: View {
 	var body: some View {
 		let lineup = Lineup(desk.computers)
 		VStack(spacing: 0) {
-			head
 			ScrollView {
 				VStack(alignment: .leading, spacing: 2) {
 					if !isSlim {
@@ -54,7 +53,7 @@ struct Sidebar: View {
 				if !hasKeyboard { workspace.preview = nil }
 			}
 			.onChange(of: workspace.sidebarAsked) { hasKeyboard = true }
-			if !isSlim, let computer = desk.computers.first {
+			if !isSlim, let computer = desk.computer(workspace.focusedComputer(in: desk)) ?? desk.computers.first {
 				// All of the accounts, a click away.
 				UsageFooter(computer: computer).contentShape(.rect).onTapGesture { workspace.asking = .usage(computer: computer.id) }
 			}
@@ -67,22 +66,6 @@ struct Sidebar: View {
 	}
 
 	// MARK: Parts
-
-	/// Beside the buttons of the window: the computer, or the mark when there are several.
-	private var head: some View {
-		HStack(spacing: 8) {
-			Spacer(minLength: 0)
-			if !isSlim, desk.computers.count == 1, let computer = desk.computers.first {
-				Text(computer.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.quiet).lineLimit(1)
-				ConditionDot(condition: computer.condition)
-			}
-		}
-		.padding(.leading, 78)
-		.padding(.trailing, 14)
-		.frame(height: 40)
-		.frame(maxWidth: .infinity)
-		.accessibilityElement(children: .combine)
-	}
 
 	private var newSession: some View {
 		Button { workspace.asking = .newSession(computer: workspace.focusedComputer(in: desk)) } label: {
@@ -116,6 +99,14 @@ struct Sidebar: View {
 					EntryRow(entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: entry.computer !== desk.computers.first)
 						.onTapGesture { workspace.open(entry.item) }
 						.contextMenu { menu(for: entry) }
+						// Dropped on a part's edge, it opens beside it there.
+						.onDrag {
+							let token = "\(entry.name) (Omoi \(UUID().uuidString))"
+							workspace.dragged = (token, entry.item)
+							return NSItemProvider(object: token as NSString)
+						} preview: {
+							EntryRow(entry: entry, place: .closed, isSlim: isSlim).frame(width: 240)
+						}
 				}
 			}
 		}
@@ -151,6 +142,10 @@ struct Sidebar: View {
 	@ViewBuilder private func menu(for entry: Lineup.Entry) -> some View {
 		Button("Open") { workspace.open(entry.item) }
 		Button("Open Beside") { workspace.openBeside(entry.item) }
+		Button("Open Below") {
+			workspace.split(.down)
+			workspace.open(entry.item)
+		}
 		if case .session(let session) = entry.kind {
 			if entry.computer.terminal(of: session) != nil { Button("Show Its Terminal") { workspace.open(entry.item, terminal: true) } }
 			if session.status == .working, session.controllable {
@@ -377,28 +372,38 @@ private struct UsageFooter: View {
 	let computer: Computer?
 
 	var body: some View {
-		let limits = account?.limits.filter { $0.left != nil }.prefix(2) ?? []
+		let lines = providers
 		VStack(spacing: 6) {
-			ForEach(Array(limits.enumerated()), id: \.offset) { _, limit in
+			ForEach(lines, id: \.provider) { line in
 				HStack(spacing: 8) {
-					Text(Self.short(limit.label)).frame(width: 40, alignment: .leading)
-					Bar(left: limit.left ?? 0).frame(height: 4)
-					if let resets = limit.resetsAt { Text(Self.until(resets)).frame(width: 52, alignment: .trailing) }
+					Text(Usage.name(of: line.provider)).lineLimit(1).frame(width: 64, alignment: .leading)
+					Bar(left: line.limit.left ?? 0).frame(height: 4)
+					Text("\(Int(line.limit.left ?? 0))%").frame(width: 32, alignment: .trailing)
+					if let resets = line.limit.resetsAt { Text(Self.until(resets)).frame(width: 46, alignment: .trailing) }
 				}
 				.font(.system(size: 11).monospacedDigit())
 				.foregroundStyle(Color.quiet)
+				.help("\(Usage.name(of: line.provider)): \(Int(line.limit.left ?? 0))% left of \(line.limit.label)\(line.accounts > 1 ? ", the best of \(line.accounts) accounts" : "")")
 				.accessibilityElement(children: .ignore)
-				.accessibilityLabel("\(limit.label): \(Int(limit.left ?? 0)) percent left")
+				.accessibilityLabel("\(Usage.name(of: line.provider)), \(line.limit.label): \(Int(line.limit.left ?? 0)) percent left")
 			}
 		}
 		.padding(.horizontal, 18)
-		.padding(.vertical, limits.isEmpty ? 0 : 14)
+		.padding(.vertical, lines.isEmpty ? 0 : 14)
 		.task(id: computer?.remote.isCurrent) { if computer?.remote.isCurrent == true { await computer?.remote.refreshUsage() } }
 	}
 
-	/// The account sessions use now: the one with the least left of those not set aside.
-	private var account: Usage.Account? {
-		(computer?.remote.usage?.accounts ?? []).filter { !$0.held && $0.problem == nil && !$0.limits.isEmpty }.min { ($0.left ?? 100) < ($1.left ?? 100) }
+	/// Each provider in use, with the window that ends first of the account sessions take next: of those not set aside
+	/// and without a problem, the one with the most left.
+	private var providers: [(provider: String, limit: Usage.Limit, accounts: Int)] {
+		let usable = (computer?.remote.usage?.accounts ?? []).filter { !$0.held && $0.problem == nil && $0.isKey != true && !$0.limits.isEmpty }
+		return Dictionary(grouping: usable, by: \.provider).compactMap { provider, accounts in
+			guard let best = accounts.max(by: { ($0.left ?? 100) < ($1.left ?? 100) }) else { return nil }
+			let general = best.limits.filter { $0.family == nil && $0.left != nil }
+			guard let tightest = (general.isEmpty ? best.limits.filter { $0.left != nil } : general).min(by: { ($0.left ?? 100) < ($1.left ?? 100) }) else { return nil }
+			return (provider, tightest, accounts.count)
+		}
+		.sorted { Usage.place(of: $0.provider) < Usage.place(of: $1.provider) }
 	}
 
 	static func short(_ label: String) -> String {

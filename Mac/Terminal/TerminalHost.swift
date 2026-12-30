@@ -18,6 +18,8 @@ struct TerminalHost: NSViewRepresentable {
 		var keyboardPane: Terminal.Pane?
 		/// Each time something typed could not be sent.
 		var refused = 0
+		/// Each time the terminal's own menu asked for its find bar.
+		var findAsked = 0
 		/// A pane took the keyboard.
 		@ObservationIgnored var tookKeyboard: @MainActor () -> Void = {}
 
@@ -179,6 +181,7 @@ final class TerminalWindowView: NSView {
 		view.clicked = { [weak self] in self?.takeSize() }
 		view.stepped = { [weak self] in self?.stepped(screen) }
 		view.refused = { [weak self] in self?.state?.refused += 1 }
+		view.asksFind = { [weak self] in self?.state?.findAsked += 1 }
 		view.takesInput = sizes
 		// Only a program that is open here and shows writes to the clipboard: not one only looked at, nor one a zoom hides.
 		screen.onClip = { [weak view] text in if let view, view.takesInput, !view.isHiddenOrHasHiddenAncestor { Platform.copy(text) } }

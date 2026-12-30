@@ -53,6 +53,7 @@ struct TerminalPane: View {
 		.onAppear { host.tookKeyboard = { if !looks { takesKeyboard() } } }
 		.onChange(of: isFocused) { if isFocused, !looks { host.takeSize() } }
 		.onChange(of: workspace.findsInTerminal) { if isFocused { finding = finding ?? "" } }
+		.onChange(of: host.findAsked) { finding = finding ?? "" }
 		.onChange(of: host.refused) {
 			keys.say(computer.remote.state != .online ? "Not sent: \(computer.name) is not reached now." : host.ended != nil ? "Not sent: the pane ended." : "Not sent: the terminal shows nothing yet.")
 		}

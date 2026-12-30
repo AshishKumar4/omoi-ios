@@ -340,6 +340,32 @@ final class ScreenView: NSView, NSTextInputClient {
 		super.rightMouseDown(with: event)
 	}
 
+	/// The right mouse button, when the program does not take it: what one expects of a terminal.
+	override func menu(for _: NSEvent) -> NSMenu? {
+		let menu = NSMenu()
+		let copy = menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "c")
+		copy.isEnabled = selected != nil
+		menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "v").isEnabled = takesInput
+		menu.addItem(withTitle: "Select All", action: #selector(selectAll(_:)), keyEquivalent: "a")
+		menu.addItem(.separator())
+		menu.addItem(withTitle: "Find…", action: #selector(findAsked), keyEquivalent: "f")
+		menu.addItem(withTitle: isScrolling ? "Leave Scrolling" : "Scroll Back", action: #selector(toggleScrolling), keyEquivalent: "")
+		for item in menu.items { item.target = self }
+		menu.autoenablesItems = false
+		return menu
+	}
+
+	/// The terminal's find bar, as ⌘F opens it.
+	var asksFind: () -> Void = {}
+
+	@objc private func findAsked() { asksFind() }
+
+	@objc private func toggleScrolling() {
+		isScrolling.toggle()
+		back = 0
+		needsDisplay = true
+	}
+
 	override func scrollWheel(with event: NSEvent) {
 		guard let screen else { return }
 		if programTakes(event), screen.modes.alternate == true {

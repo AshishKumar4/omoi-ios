@@ -36,9 +36,10 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 	for dark in [true, false] {
 		let (desk, workspace) = make()
 		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
-		let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-		window.titlebarAppearsTransparent = true
-		window.titleVisibility = .hidden
+		// The toolbar and the title, as the app's window has them.
+		host.sceneBridgingOptions = [.toolbars, .title]
+		let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar], backing: .buffered, defer: false)
+		window.toolbarStyle = .unified
 		window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 		window.contentView = host
 		window.setContentSize(size)
@@ -59,11 +60,35 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 			print(name, computer.id, remote.state, "current:", remote.isCurrent, "sessions:", remote.sessions.count, "terminals:", remote.terminals.count)
 		}
 		if ProcessInfo.processInfo.environment["OMOI_LAYERS"] != nil, let layer = host.layer { describe(layer, depth: 0) }
-		for (way, picture) in [("composite", composited(host, scale: window.backingScaleFactor))] {
+		// The whole window, its title bar and toolbar with it.
+		for (way, picture) in [("composite", composited(window.contentView?.superview ?? host, scale: window.backingScaleFactor))] {
 			guard let picture else { continue }
 			let file = folder.appending(path: "\(name)-\(dark ? "dark" : "light")\(way == "layer" ? "" : "-" + way).png")
 			try? picture.representation(using: .png, properties: [:])?.write(to: file)
 			print("wrote", file.lastPathComponent, picture.pixelsWide, "x", picture.pixelsHigh)
+		}
+		window.close()
+	}
+}
+
+/// A sheet, drawn by itself in a window of its size, dark and light: a sheet is a window of its own.
+@MainActor func shootSheet(_ name: String, size: CGSize = CGSize(width: 620, height: 640), _ make: () -> AnyView) {
+	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	for dark in [true, false] {
+		let host = NSHostingView(rootView: make().tint(.accent))
+		let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+		window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+		window.contentView = host
+		window.setContentSize(size)
+		for _ in 0..<8 {
+			window.displayIfNeeded()
+			CATransaction.flush()
+			RunLoop.main.run(until: .now + 0.25)
+		}
+		if let picture = composited(host, scale: window.backingScaleFactor) {
+			let file = folder.appending(path: "\(name)-\(dark ? "dark" : "light").png")
+			try? picture.representation(using: .png, properties: [:])?.write(to: file)
+			print("wrote", file.lastPathComponent)
 		}
 		window.close()
 	}

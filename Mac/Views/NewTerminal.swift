@@ -14,7 +14,7 @@ struct NewTerminalSheet: View {
 	@State private var isClosed = false
 
 	var body: some View {
-		SheetPage(title: "New terminal", note: computer.name) {
+		SheetPage(title: "New terminal", note: computer.name, close: "Cancel") {
 			VStack(alignment: .leading, spacing: 14) {
 				TextField("Folder, such as ~/work/shop", text: $folder).plainInput().textFieldStyle(.roundedBorder).onSubmit(start)
 				if let projects = recent.value?.projects, !projects.isEmpty {

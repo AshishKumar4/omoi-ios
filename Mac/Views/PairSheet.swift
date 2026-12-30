@@ -6,6 +6,7 @@ import Vision
 struct PairSheet: View {
 	let desk: Desk
 	@Environment(\.dismiss) private var dismiss
+	@Environment(\.sheetClose) private var sheetClose
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 14) {
@@ -13,7 +14,7 @@ struct PairSheet: View {
 			PairForm(desk: desk) { dismiss() }
 			HStack {
 				Spacer()
-				Button("Cancel", role: .cancel) { dismiss() }
+				Button("Cancel", role: .cancel) { dismiss(sheetClose) }.keyboardShortcut(.cancelAction).help("Cancel (Esc)")
 			}
 		}
 		.padding(22)

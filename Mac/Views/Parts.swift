@@ -102,8 +102,36 @@ struct PartPane: View {
 			.environment(\.keyboardAsked, isFocused ? workspace.keyboardAsked : 0)
 			// A click on what the sidebar's keys look at opens it, and goes no further: it was not open when it came.
 			.simultaneousGesture(TapGesture().onEnded { if let preview { workspace.open(preview) } else { workspace.enter(part.id) } })
+			// A sidebar row dropped on an edge opens beside it there; in the middle, here.
+			.modifier(EdgeDrop(part: part.id, workspace: workspace))
+			.contextMenu { partMenu }
 			.accessibilityElement(children: .contain)
 			.accessibilityLabel(name ?? "Empty part")
+	}
+
+	/// What a part offers on the right mouse button, wherever its content has nothing of its own there.
+	@ViewBuilder private var partMenu: some View {
+		Button("Back") { workspace.back(in: part.id) }.disabled(!workspace.canGoBack(in: part.id))
+		Divider()
+		Button("Split Right") {
+			workspace.enter(part.id)
+			workspace.split(.across)
+		}
+		Button("Split Down") {
+			workspace.enter(part.id)
+			workspace.split(.down)
+		}
+		Button(workspace.zoomed == nil ? "Only This Part" : "All Parts") {
+			workspace.enter(part.id)
+			workspace.toggleZoom()
+		}
+		.disabled(workspace.parts.count < 2)
+		Divider()
+		Button("Close Part") {
+			workspace.enter(part.id)
+			_ = workspace.closePart()
+		}
+		.disabled(workspace.parts.count < 2)
 	}
 
 	private var name: String? {
@@ -126,7 +154,7 @@ struct PartPane: View {
 							.id("\(computer.id)/\(session.pid)")
 					}
 				} else {
-					Gone(computer: computer, what: "This session is not running any more.") { workspace.forget(item) }
+					Gone(computer: computer, what: "This session is not running any more.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				}
 			case .terminal:
 				if let terminal = computer.terminal(for: item), let pane = terminal.activePane {
@@ -134,13 +162,95 @@ struct PartPane: View {
 						.id("\(computer.id)/\(terminal.id)/\(preview != nil || isRestored)")
 						.overlay(alignment: .top) { if isRestored, preview == nil { Restored() } }
 				} else if computer.remote.isCurrent {
-					Gone(computer: computer, what: "This terminal is closed.") { workspace.forget(item) }
+					Gone(computer: computer, what: "This terminal is closed.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				} else {
-					Gone(computer: computer, what: "\(computer.name) is away. The terminal shows again once it is back.", close: nil)
+					Gone(computer: computer, what: "\(computer.name) is away. The terminal shows again once it is back.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				}
 			}
 		} else {
 			Nothing(desk: desk, workspace: workspace)
+		}
+	}
+
+	/// What showed here is gone: back to what showed before, or nothing.
+	private func leave(_ item: Item) {
+		if workspace.canGoBack(in: part.id) { workspace.back(in: part.id) } else { workspace.forget(item) }
+	}
+}
+
+/// Where a dragged sidebar row lands on a part: an edge splits there, the middle shows it here. Other drags, such as a
+/// picture for the message field, pass by.
+private struct EdgeDrop: ViewModifier {
+	let part: UUID
+	let workspace: Workspace
+	@State private var side: Workspace.Side??
+	@State private var size = CGSize.zero
+
+	func body(content: Content) -> some View {
+		content
+			.onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+			.onDrop(of: [.plainText], delegate: Delegate(size: size, workspace: workspace, side: $side) { item, side in
+				if let side { workspace.open(item, beside: part, on: side) } else {
+					workspace.enter(part)
+					workspace.open(item)
+				}
+			})
+			.overlay(alignment: alignment) {
+				if let side {
+					Rectangle().fill(Color.accent.opacity(0.16)).border(Color.accent.opacity(0.6), width: 1.5)
+						.frame(width: side == .left || side == .right ? size.width / 2 : nil, height: side == .up || side == .down ? size.height / 2 : nil)
+						.allowsHitTesting(false)
+				}
+			}
+	}
+
+	private var alignment: Alignment {
+		switch side {
+		case .left?: .leading
+		case .right?: .trailing
+		case .up?: .top
+		case .down?: .bottom
+		default: .center
+		}
+	}
+
+	private struct Delegate: DropDelegate {
+		let size: CGSize
+		let workspace: Workspace
+		@Binding var side: Workspace.Side??
+		let drop: (Item, Workspace.Side?) -> Void
+
+		func validateDrop(info _: DropInfo) -> Bool { MainActor.assumeIsolated { workspace.dragged != nil } }
+
+		func dropUpdated(info: DropInfo) -> DropProposal? {
+			side = .some(Self.side(of: info.location, in: size))
+			return DropProposal(operation: .copy)
+		}
+
+		func dropExited(info _: DropInfo) { side = nil }
+
+		func performDrop(info: DropInfo) -> Bool {
+			side = nil
+			let target = Self.side(of: info.location, in: size)
+			guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+			_ = provider.loadObject(ofClass: NSString.self) { text, _ in
+				let text = text as? String
+				Task { @MainActor in
+					guard let dragged = workspace.dragged, dragged.token == text else { return }
+					workspace.dragged = nil
+					drop(dragged.item, target)
+				}
+			}
+			return true
+		}
+
+		/// The edge it is nearest to, in the outer quarter; the middle is none.
+		static func side(of point: CGPoint, in size: CGSize) -> Workspace.Side? {
+			guard size.width > 0, size.height > 0 else { return nil }
+			let (x, y) = (point.x / size.width, point.y / size.height)
+			let edges: [(Workspace.Side, CGFloat)] = [(.left, x), (.right, 1 - x), (.up, y), (.down, 1 - y)]
+			guard let nearest = edges.min(by: { $0.1 < $1.1 }), nearest.1 < 0.25 else { return nil }
+			return nearest.0
 		}
 	}
 }
@@ -176,52 +286,61 @@ private struct Restored: View {
 	}
 }
 
-/// What was shown here is gone.
+/// What was shown here is gone: Back leads to what showed before.
 private struct Gone: View {
 	let computer: Computer
 	let what: String
-	let close: (() -> Void)?
+	let canGoBack: Bool
+	let leave: () -> Void
 
 	var body: some View {
 		VStack(spacing: 12) {
 			Text(what).font(.system(size: 14)).foregroundStyle(Color.quiet).multilineTextAlignment(.center)
-			if let close { Button("Close", action: close).buttonStyle(.bordered) }
+			Button(action: leave) { Label(canGoBack ? "Back" : "Close", systemImage: canGoBack ? "chevron.left" : "xmark") }
+				.buttonStyle(.bordered)
+				.help(canGoBack ? "Back (⌘[)" : "Show nothing here")
 		}
 		.padding(30)
 	}
 }
 
-/// An empty part says what can be opened in it, and how.
+/// An empty part offers what can be opened in it: what needs the user and the newest work, and buttons for new ones.
 private struct Nothing: View {
 	let desk: Desk
 	let workspace: Workspace
 
 	var body: some View {
+		let lineup = Lineup(desk.computers)
+		let offered = Array((lineup.needsYou + lineup.working + lineup.ready + lineup.terminals).prefix(6))
 		VStack(spacing: 18) {
 			OmoiMark().opacity(0.9)
 			if let away = desk.computers.first(where: { if case .away = $0.condition { true } else { false } }), desk.computers.count == 1, case .away(let reason) = away.condition {
 				VStack(spacing: 8) {
 					Text("\(away.name) is away").font(.system(size: 17, weight: .semibold))
 					Text(reason ?? "It cannot be reached now.").font(.system(size: 13)).foregroundStyle(Color.quiet).multilineTextAlignment(.center).frame(maxWidth: 420)
-					Button("Try again") { Task { await away.retry() } }.buttonStyle(.bordered).padding(.top, 4)
+					Button("Try Again") { Task { await away.retry() } }.buttonStyle(.bordered).padding(.top, 4)
 				}
 			} else {
-				Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
-					hint("⌘K", "Find and go to anything")
-					hint("⌘N", "New session")
-					hint("⌘T", "New terminal")
-					hint("⌘D", "Split to the right")
+				if !offered.isEmpty {
+					VStack(alignment: .leading, spacing: 2) {
+						ForEach(offered) { entry in
+							Button { workspace.open(entry.item) } label: {
+								EntryRow(entry: entry, place: .closed, showsComputer: entry.computer !== desk.computers.first).frame(width: 340)
+							}
+							.buttonStyle(.plain)
+						}
+					}
 				}
+				HStack(spacing: 10) {
+					Button("New Session…") { workspace.asking = .newSession(computer: workspace.focusedComputer(in: desk)) }.help("⌘N")
+					Button("New Terminal…") { workspace.asking = .newTerminal(computer: workspace.focusedComputer(in: desk)) }.help("⌘T")
+					Button("Go to…") { workspace.isFinding = true }.help("⌘K")
+				}
+				.controlSize(.large)
+				.disabled(!desk.computers.contains { $0.remote.isCurrent })
 			}
 		}
 		.padding(30)
-	}
-
-	private func hint(_ keys: String, _ text: String) -> some View {
-		GridRow {
-			Text(keys).font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(Color.accent).gridColumnAlignment(.trailing)
-			Text(text).font(.system(size: 13)).foregroundStyle(Color.quiet)
-		}
 	}
 }
 

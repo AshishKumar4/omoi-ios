@@ -20,7 +20,8 @@ struct DeskWindow: View {
 	}
 
 	private var withComputers: some View {
-		HStack(spacing: 0) {
+		let focus = Focus(desk: desk, workspace: workspace)
+		return HStack(spacing: 0) {
 			if workspace.sidebar != .hidden {
 				Sidebar(desk: desk, workspace: workspace)
 					.frame(width: workspace.sidebar == .slim ? 58 : workspace.sidebarWidth)
@@ -28,27 +29,30 @@ struct DeskWindow: View {
 					.transition(still ? .identity : .move(edge: .leading))
 			}
 			Parts(desk: desk, workspace: workspace)
+				.inspector(isPresented: Binding(get: { workspace.inspects }, set: { workspace.inspects = $0 })) {
+					SessionInspector(desk: desk, workspace: workspace)
+				}
 		}
 		.animation(still ? nil : .smooth(duration: 0.2), value: workspace.sidebar)
 		.background(Color.card)
-		.ignoresSafeArea()
 		.frame(minWidth: 640, minHeight: 420)
-		.overlay(alignment: .top) {
-			if workspace.isFinding { Palette(desk: desk, workspace: workspace).padding(.top, 70) }
+		.overlay {
+			if workspace.isFinding {
+				// A click beside the palette closes it, as Esc does.
+				Color.black.opacity(0.001).onTapGesture { workspace.isFinding = false }
+				Palette(desk: desk, workspace: workspace).padding(.top, 24).frame(maxHeight: .infinity, alignment: .top)
+			}
 		}
 		.sheet(item: Binding(get: { workspace.asking }, set: { workspace.asking = $0 })) { asking in
 			Asked(asking: asking, desk: desk, workspace: workspace).frame(minWidth: 520, minHeight: 460)
 		}
+		.toolbar { DeskToolbar(desk: desk, workspace: workspace) }
+		.background { NavigationInput(workspace: workspace) }
 		.focusedSceneValue(\.workspace, workspace)
-		.navigationTitle(title)
+		.navigationTitle(focus.title)
+		.navigationSubtitle(focus.subtitle)
 		.onAppear(perform: restore)
 		.onChange(of: try? JSONEncoder().encode(workspace.saved)) { _, data in if hasRestored { saved = data } }
-	}
-
-	/// What the system calls the window, in its menu and in Mission Control.
-	private var title: String {
-		guard let item = workspace.focused?.item, let computer = desk.computer(item.computer) else { return "Omoi" }
-		return computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title ?? "Omoi"
 	}
 
 	private func restore() {
@@ -107,6 +111,8 @@ private struct Asked: View {
 			}
 		case .controls(let id, let pid):
 			if let computer = desk.computer(id) { ControlsSheet(remote: computer.remote, session: computer.remote.session(pid)) }
+		case .model(let id, let pid):
+			if let computer = desk.computer(id) { ControlsSheet(remote: computer.remote, session: computer.remote.session(pid), picksModel: true) }
 		case .changes(let id, let pid):
 			if let computer = desk.computer(id) { ChangesSheet(session: computer.remote.session(pid)) }
 		case .todos(let id, let pid):
@@ -115,6 +121,8 @@ private struct Asked: View {
 			if let computer = desk.computer(id) { AgentsSheet(computer: id, session: computer.remote.session(pid), first: first) }
 		case .usage(let id):
 			if let computer = desk.computer(id) { UsageSheet(computer: computer) }
+		case .addComputer:
+			FirstStart(desk: desk) { workspace.asking = nil }.frame(minWidth: 640, minHeight: 560)
 		}
 	}
 }

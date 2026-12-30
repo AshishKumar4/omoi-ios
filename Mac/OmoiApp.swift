@@ -16,9 +16,17 @@ struct OmoiApp: App {
 				.task { await desk.start() }
 				.onChange(of: desk.computers.first?.remote.theme) { _, theme in if let theme { look.pc = theme } }
 		}
-		.windowStyle(.hiddenTitleBar)
+		.windowToolbarStyle(.unified)
 		.defaultSize(width: 1280, height: 820)
-		.commands { DeskCommands(desk: desk) }
+		.commands {
+			DeskCommands(desk: desk)
+			ToolbarCommands()
+		}
+
+		Window("Keyboard Shortcuts", id: "shortcuts") {
+			ShortcutsView().preferredColorScheme(look.mode.scheme)
+		}
+		.windowResizability(.contentSize)
 
 		Settings {
 			SettingsView(desk: desk).preferredColorScheme(look.mode.scheme)

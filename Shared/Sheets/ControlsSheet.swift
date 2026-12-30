@@ -30,10 +30,53 @@ struct ControlsSheet: View {
 
 	private var status: Wire.FollowStatus { session.status }
 
+	/// - Parameter picksModel: opens at its list of models.
+	init(remote: Remote, session: Session, picksModel: Bool = false) {
+		(self.remote, self.session) = (remote, session)
+		_picksModel = State(initialValue: picksModel)
+	}
+
 	var body: some View {
+		#if os(macOS)
+			// The model list is a level inside the sheet, with its way back.
+			if picksModel { ModelPicker(session: session, back: { picksModel = false }) } else { controls }
+		#else
+			controls.sheet(isPresented: $picksModel) { ModelPicker(session: session) }
+		#endif
+	}
+
+	@ViewBuilder private var controls: some View {
 		let row = remote.sessions.first { $0.pid == session.pid }
 		let label = OmpKit.Title(status.title ?? row?.title, name: row?.name, folder: row?.folder ?? "Session")
 		SheetPage(title: label.name, note: session.isCurrent ? label.topic : "Connecting…") {
+			// Until the session is followed nothing can change; the way out stays.
+			Group { settings }.disabled(!session.isCurrent)
+		}
+		.alert("Goal", isPresented: $asksGoal) {
+			TextField("What should be true at the end?", text: $goal)
+			Button("Start") {
+				session.send("/goal \(goal)")
+				dismiss()
+			}
+			.disabled(goal.allSatisfy(\.isWhitespace))
+			Button("Cancel", role: .cancel) {}
+		}
+		.confirmationDialog(confirming?.rawValue ?? "", isPresented: .constant(confirming != nil), titleVisibility: .visible, presenting: confirming) { choice in
+			Button(choice.rawValue, role: .destructive) {
+				confirming = nil
+				act(choice.id) {
+					switch choice {
+					case .clear: try await run(Wire.Command.ClearContext())
+					case .end: _ = try await remote.ask(.end(session.pid, showing: ending))
+					}
+					dismiss()
+				}
+			}
+			Button("Cancel", role: .cancel) { confirming = nil }
+		} message: { Text($0.detail) }
+	}
+
+	@ViewBuilder private var settings: some View {
 			if let problem { Text(problem).font(.meta).foregroundStyle(Color.bad) }
 			model
 			if let levels = status.thinkingLevels, levels.count > 1 { thinking(levels) }
@@ -65,31 +108,6 @@ struct ControlsSheet: View {
 					confirming = .end
 				}
 			}
-		}
-		.disabled(!session.isCurrent)
-		.sheet(isPresented: $picksModel) { ModelPicker(session: session) }
-		.alert("Goal", isPresented: $asksGoal) {
-			TextField("What should be true at the end?", text: $goal)
-			Button("Start") {
-				session.send("/goal \(goal)")
-				dismiss()
-			}
-			.disabled(goal.allSatisfy(\.isWhitespace))
-			Button("Cancel", role: .cancel) {}
-		}
-		.confirmationDialog(confirming?.rawValue ?? "", isPresented: .constant(confirming != nil), titleVisibility: .visible, presenting: confirming) { choice in
-			Button(choice.rawValue, role: .destructive) {
-				confirming = nil
-				act(choice.id) {
-					switch choice {
-					case .clear: try await run(Wire.Command.ClearContext())
-					case .end: _ = try await remote.ask(.end(session.pid, showing: ending))
-					}
-					dismiss()
-				}
-			}
-			Button("Cancel", role: .cancel) { confirming = nil }
-		} message: { Text($0.detail) }
 	}
 
 	private var model: some View {
@@ -188,6 +206,8 @@ struct ControlsSheet: View {
 
 private struct ModelPicker: View {
 	let session: Session
+	/// Inside the Controls sheet: back there, in place of closing.
+	var back: (() -> Void)?
 	@Environment(\.dismiss) private var dismiss
 	@State private var rows: [Wire.ModelPickerRow] = []
 	@State private var search = ""
@@ -195,7 +215,7 @@ private struct ModelPicker: View {
 	@State private var problem: String?
 
 	var body: some View {
-		SheetPage(title: "Model") {
+		SheetPage(title: "Model", back: back.map { back in ("Controls", back) }) {
 			HStack(spacing: 10) {
 				Image(systemName: "magnifyingglass").foregroundStyle(Color.faint)
 				TextField("Any model you have", text: $search).plainInput()
@@ -238,7 +258,7 @@ private struct ModelPicker: View {
 		defer { choosing = nil }
 		do {
 			_ = try await session.run(Wire.Command.SetModel(provider: row.provider, modelId: row.id))
-			dismiss()
+			if let back { back() } else { dismiss() }
 		} catch { problem = error.localizedDescription }
 	}
 }

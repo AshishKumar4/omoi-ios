@@ -158,7 +158,7 @@ struct TodosSheet: View {
 		let phases = session.status.todos ?? []
 		let tasks = phases.flatMap(\.tasks)
 		let done = tasks.count { $0.status == .completed || $0.status == .abandoned }
-		SheetPage(title: "Todos", note: "\(done) of \(tasks.count) done") {
+		SheetPage(title: "To-dos", note: "\(done) of \(tasks.count) done") {
 			TodoBar(done: done, all: tasks.count)
 			ForEach(Array(phases.enumerated()), id: \.offset) { _, phase in
 				VStack(alignment: .leading, spacing: 12) {

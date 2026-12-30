@@ -61,6 +61,34 @@ import SwiftUI
 			window.makeFirstResponder(screen)
 			screen.keyDown(with: prefix)
 		}
+		shoot("inspector") {
+			let (desk, workspace) = one()
+			workspace.inspects = true
+			return (desk, workspace)
+		}
+		shoot("gone") {
+			let (desk, workspace) = one()
+			workspace.open(item(desk, 5))
+			workspace.open(.session(computer: desk.computers[0].id, conversation: "gone", pid: 99))
+			return (desk, workspace)
+		}
+		shoot("nothing") {
+			let desk = Desk(computers: [computer(.here, "chat")])
+			return (desk, Workspace())
+		}
+		let sheets = computer(.here, "chat")
+		let media = sheets.remote.session(2)
+		shootSheet("sheet-controls") { AnyView(ControlsSheet(remote: sheets.remote, session: media)) }
+		shootSheet("sheet-model") { AnyView(ControlsSheet(remote: sheets.remote, session: media, picksModel: true)) }
+		shootSheet("sheet-changes") { AnyView(ChangesSheet(session: media)) }
+		shootSheet("sheet-todos") { AnyView(TodosSheet(session: media)) }
+		shootSheet("sheet-agents", size: CGSize(width: 900, height: 600)) { AnyView(AgentsSheet(computer: sheets.id, session: media, first: nil)) }
+		shootSheet("sheet-new-session") { AnyView(NewSessionSheet(remote: sheets.remote) { _ in }) }
+		shootSheet("sheet-new-terminal") { AnyView(NewTerminalSheet(computer: sheets) { _ in }) }
+		shootSheet("sheet-usage") { AnyView(UsageSheet(computer: sheets)) }
+		shootSheet("sheet-add-computer", size: CGSize(width: 680, height: 640)) { AnyView(FirstStart(desk: Desk(computers: [sheets])) {}) }
+		shootSheet("sheet-pair", size: CGSize(width: 520, height: 520)) { AnyView(PairSheet(desk: Desk(computers: [sheets]))) }
+		shootSheet("shortcuts", size: CGSize(width: 480, height: 620)) { AnyView(ShortcutsView()) }
 		shoot("beside") {
 			let (desk, workspace) = terminal("@1")
 			workspace.split(.across)
