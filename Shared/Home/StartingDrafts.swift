@@ -41,7 +41,7 @@ struct StartingDrafts: View {
 		Task {
 			defer { starting = nil }
 			do {
-				let pid = try await remote.startSession(in: folder, saying: note.text, images: note.messages.flatMap(\.images))
+				let pid = try await remote.startSession(in: folder, saying: note.text, images: note.images.map(\.data))
 				remote.discard(note)
 				open(pid)
 			} catch { problem = error.localizedDescription }

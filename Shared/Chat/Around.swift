@@ -99,7 +99,7 @@ struct Dock: View {
 						if !changes.isEmpty {
 							chip("Changes") { show(.changes) } content: {
 								Image(systemName: Step.Kind.edit.icon).font(.system(size: 12, weight: .bold)).foregroundStyle(Step.Kind.edit.color)
-								Delta(added: changes.reduce(0) { $0 + $1.added }, removed: changes.reduce(0) { $0 + $1.removed })
+								Delta(added: changes.reduce(0) { $0 + Int($1.added) }, removed: changes.reduce(0) { $0 + Int($1.removed) })
 							}
 						}
 					}
