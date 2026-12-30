@@ -30,9 +30,24 @@ guard let folder = Run.folder else {
 }
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
+/// Each window and sheet is also drawn in the smallest window the app allows and in a narrow, tall one: what fits a large
+/// screen can be cut off there, as the agents sheet was in a window 790 wide.
+let smallWindows = [CGSize(width: 640, height: 420), CGSize(width: 790, height: 1500)]
+
+/// The sizes to draw at, each with what its file name gets: its own size plainly, the others by their numbers.
+func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
+	[("", size)] + smallWindows.map { ("-\(Int($0.width))x\(Int($0.height))", $0) }
+}
+
 /// - Parameter then: what happens in the window once it is drawn, before the picture.
 @MainActor func shoot(_ name: String, size: CGSize = CGSize(width: 1440, height: 900), _ make: () -> (Desk, Workspace), then: (NSWindow) -> Void = { _ in }) {
 	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	for (suffix, size) in sizes(size) {
+		shoot(name + suffix, in: folder, size: size, make, then: then)
+	}
+}
+
+@MainActor private func shoot(_ name: String, in folder: URL, size: CGSize, _ make: () -> (Desk, Workspace), then: (NSWindow) -> Void) {
 	for dark in [true, false] {
 		let (desk, workspace) = make()
 		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
@@ -96,9 +111,18 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 	return picture
 }
 
-/// A sheet, drawn by itself in a window of its size, dark and light: a sheet is a window of its own.
+/// A sheet, drawn by itself in a window of its size, dark and light: a sheet is a window of its own. In a small window it
+/// is as large as it asks to be, but never larger than the window, as macOS makes it; what it asks beyond that is cut off.
 @MainActor func shootSheet(_ name: String, size: CGSize = CGSize(width: 620, height: 640), _ make: () -> AnyView) {
 	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	for (suffix, parent) in sizes(size) {
+		let asks = NSHostingView(rootView: make()).fittingSize
+		let size = suffix.isEmpty ? parent : CGSize(width: min(max(asks.width, size.width), parent.width), height: min(max(asks.height, size.height), parent.height - 28))
+		shootSheet(name + suffix, in: folder, size: size, make)
+	}
+}
+
+@MainActor private func shootSheet(_ name: String, in folder: URL, size: CGSize, _ make: () -> AnyView) {
 	for dark in [true, false] {
 		let host = NSHostingView(rootView: make().tint(.accent))
 		let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
