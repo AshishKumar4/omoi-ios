@@ -7,8 +7,29 @@ import SwiftUI
 /// wheel is timed on the main thread, from the scroll to what Core Animation is handed.
 @MainActor enum Measure {
 	static func all() {
+		opening()
 		scrolling()
 		growing()
+	}
+
+	/// From opening the long conversation to its rows laid out and drawn, three times: what the reader waits for.
+	private static func opening() {
+		var times: [Double] = []
+		for _ in 0..<3 {
+			let start = CACurrentMediaTime()
+			let (window, _, _) = conversation(pairs: 80, settles: false)
+			var scroll: NSScrollView?
+			while CACurrentMediaTime() - start < 20 {
+				window.displayIfNeeded()
+				CATransaction.flush()
+				RunLoop.main.run(mode: .default, before: .now)
+				scroll = scroll ?? window.contentView?.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width }
+				if (scroll?.documentView?.frame.height ?? 0) > 2000 { break }
+			}
+			times.append((CACurrentMediaTime() - start) * 1000)
+			window.close()
+		}
+		report("open", times, over: "3 openings of 160 messages")
 	}
 
 	/// From the end to the top, 120 points at a time, as a wheel turns.
@@ -62,7 +83,7 @@ import SwiftUI
 	}
 
 	/// A conversation of `pairs` questions and answers, each answer with a paragraph, a table and code, open in a window.
-	private static func conversation(pairs: Int) -> (NSWindow, Remote, NSScrollView?) {
+	private static func conversation(pairs: Int, settles: Bool = true) -> (NSWindow, Remote, NSScrollView?) {
 		let remote = Remote(name: "studio", copy: "measure-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
 		let answer = """
 			Here is the plan for step %d, as the tests asked for it.
@@ -97,7 +118,7 @@ import SwiftUI
 		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
 		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 		window.contentView = host
-		for _ in 0..<8 {
+		for _ in 0..<(settles ? 8 : 0) {
 			window.displayIfNeeded()
 			RunLoop.main.run(until: .now + 0.25)
 		}
