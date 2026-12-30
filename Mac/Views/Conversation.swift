@@ -104,6 +104,8 @@ struct Transcript: View {
 
 	private nonisolated struct Place: Equatable, Sendable {
 		var height: CGFloat
+		/// The room it is read in: less once something shows above the message field.
+		var room: CGFloat
 		var isAtEnd: Bool
 	}
 
@@ -129,11 +131,11 @@ struct Transcript: View {
 		.scrollIndicators(.automatic)
 		.environment(\.reveal, still ? Reveal(run: { _, change in change() }) : Reveal())
 		.onScrollGeometryChange(for: Place.self) { @Sendable geometry in
-			Place(height: geometry.contentSize.height, isAtEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40)
+			Place(height: geometry.contentSize.height, room: geometry.containerSize.height, isAtEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40)
 		} action: { old, new in
-			// More came: the end is followed if it was in sight; anything else stays where the reader left it.
-			if new.height != old.height, old.isAtEnd { return goToEnd(animated: false) }
-			if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
+			// More came, or there is less room: who read the end goes on reading it; anything else stays where the reader
+			// left it. Only the reader leaves the end, by scrolling: what grows in several steps is away from it in between.
+			if new.height != old.height || new.room != old.room { if isAtEnd { goToEnd(animated: false) } } else if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
 		}
 		.onChange(of: jump) { goToEnd(animated: true) }
 	}
@@ -143,17 +145,20 @@ struct Transcript: View {
 		withAnimation(animated && !still ? .smooth(duration: 0.25) : nil) { position.scrollTo(edge: .bottom) }
 	}
 
-	/// Earlier entries come above the first one; the one that was first stays in its place.
+	/// Earlier entries come above the first one once the reader is there; the one that was first stays in its place, and
+	/// who reads the end, in a conversation shorter than the window, stays at the end.
 	private func older(first: String?) -> some View {
 		ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 8)
-			.onAppear {
-				guard !isLoading else { return }
+			.onScrollVisibilityChange { isSeen in
+				guard isSeen, !isLoading else { return }
 				isLoading = true
 				Task {
 					try? await session.loadOlder()
-					if let first { position.scrollTo(id: first, anchor: .top) }
+					if isAtEnd { goToEnd(animated: false) } else if let first { position.scrollTo(id: first, anchor: .top) }
 					isLoading = false
 				}
 			}
+			// For each page anew: one that does not fill the window leaves the next one in sight.
+			.id("older \(first ?? "")")
 	}
 }
