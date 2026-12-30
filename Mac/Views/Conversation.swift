@@ -66,6 +66,8 @@ struct ConversationPane: View {
 			Origin(computer: computer.id, session: session).attach(NSPasteboard(name: .drag), on: Composer.Host(isHere: computer.place == .here, name: computer.name))
 			return true
 		}
+		// Whatever set the text field up since then, a drag that comes in finds it taking no files.
+		.onChange(of: isDropping) { if isDropping { NSApp.windows.forEach(TypedTextTakesNoFiles.now) } }
 		.overlay {
 			if isDropping {
 				RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.accent, lineWidth: 2).padding(8)

@@ -95,6 +95,13 @@ struct TypedTextTakesNoFiles: NSViewRepresentable {
 	func makeNSView(context _: Context) -> Watcher { Watcher() }
 	func updateNSView(_: Watcher, context _: Context) {}
 
+	/// The text with the keyboard in `window` takes no files from here on.
+	static func now(_ window: NSWindow) {
+		guard let text = window.firstResponder as? NSTextView, text.isEditable else { return }
+		text.unregisterDraggedTypes()
+		text.registerForDraggedTypes([.string])
+	}
+
 	final class Watcher: NSView {
 		private var watching: NSKeyValueObservation?
 
@@ -102,9 +109,8 @@ struct TypedTextTakesNoFiles: NSViewRepresentable {
 			super.viewDidMoveToWindow()
 			watching = window?.observe(\.firstResponder, options: [.initial, .new]) { window, _ in
 				MainActor.assumeIsolated {
-					guard let text = window.firstResponder as? NSTextView, text.isEditable else { return }
-					text.unregisterDraggedTypes()
-					text.registerForDraggedTypes([.string])
+					// A text field sets its text view up once that has the keyboard, and it takes files again: after that.
+					DispatchQueue.main.async { [weak window] in window.map(TypedTextTakesNoFiles.now) }
 				}
 			}
 		}

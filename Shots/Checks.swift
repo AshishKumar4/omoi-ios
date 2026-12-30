@@ -853,10 +853,14 @@ import UniformTypeIdentifiers
 		defer { window.close() }
 		guard let scroll else { return fail("select", "no conversation shows") }
 		func shown() -> [PieceView] {
-			(window.contentView?.descendants(PieceView.self) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.height == $0.bounds.height && $0.text.length > 300 }
+			let sight = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
+			return (window.contentView?.descendants(PieceView.self) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor && sight.contains($0.convert($0.bounds, to: nil)) && $0.text.length > 300 }
 				.sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
 		}
-		guard let piece = shown().last, let selecting = piece.selecting else { return fail("select", "no whole paragraph shows") }
+		guard let piece = shown().last, let selecting = piece.selecting else { 
+			let there = (window.contentView?.descendants(PieceView.self) ?? []).map { "\($0.text.length) letters at \(Int($0.convert($0.bounds, to: nil).minY)), \(Int($0.bounds.height)) high" }
+			return fail("select", "no whole paragraph shows in \(scroll.contentView.bounds.height): \(there.prefix(6))")
+		}
 		let whole = piece.text.string as NSString
 		let lines = piece.rects(of: NSRange(location: 0, length: whole.length))
 		guard lines.count > 3 else { return fail("select", "the paragraph has \(lines.count) lines, too few to tell") }
@@ -931,7 +935,22 @@ import UniformTypeIdentifiers
 		settle(window)
 		guard let field = window.firstResponder as? NSTextView else { return fail("drop", "the message field does not have the keyboard: \(String(describing: window.firstResponder))") }
 		let files: [NSPasteboard.PasteboardType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
-		guard !field.registeredDraggedTypes.contains(where: files.contains) else { return fail("drop", "the message field takes files: \(field.registeredDraggedTypes.map(\.rawValue))") }
+		for state in ["with the keyboard", "with something typed", "with the keyboard again"] {
+			switch state {
+			case "with something typed":
+				field.insertText("Look at this", replacementRange: field.selectedRange())
+				settle(window)
+				Drafts.shared[key].text = ""
+			case "with the keyboard again":
+				window.makeFirstResponder(nil)
+				settle(window)
+				window.makeFirstResponder(field.delegate as? NSTextField ?? field)
+			default: break
+			}
+			settle(window)
+			guard let text = window.firstResponder as? NSTextView else { continue }
+			guard !text.registeredDraggedTypes.contains(where: files.contains) else { return fail("drop", "the message field \(state) takes files: \(text.registeredDraggedTypes.map(\.rawValue).prefix(6))") }
+		}
 		var target: NSView? = field
 		while let view = target, !view.registeredDraggedTypes.contains(.fileURL) { target = view.superview }
 		guard let target else { return fail("drop", "nothing above the field takes a file") }
@@ -1108,7 +1127,15 @@ import UniformTypeIdentifiers
 		guard Drafts.shared[key].text.components(separatedBy: words).count == 2, Drafts.shared[key].pictures.count == 1, Drafts.shared[key].note == nil, hub.prompts.count == 3 else {
 			return fail("same words", "the message field holds \"\(Drafts.shared[key].text)\" and \(Drafts.shared[key].pictures.count) pictures with the note \(Drafts.shared[key].note.map { "\"\($0)\"" } ?? "none"), and \(hub.prompts.count) messages went out")
 		}
+		// The open field shows its own color: nothing between it and the bubble paints a ground of its own.
+		var painted: [String] = []
+		var view = window.firstResponder as? NSView
+		while let one = view, !(one is NSTableView) {
+			if (one as? NSTextView)?.drawsBackground ?? (one as? NSClipView)?.drawsBackground ?? (one as? NSTextField)?.drawsBackground ?? false { painted.append("\(type(of: one))") }
+			view = one.superview
+		}
 		picture(window, "same-words")
+		guard painted.isEmpty else { return fail("same words", "the open field is painted over by \(painted)") }
 		print("check same words: ok")
 		return true
 	}
