@@ -112,16 +112,18 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p home
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" checks checks 2>&1 | tee checks.log
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/checks" checks 2>&1 | tee checks.log
           grep -q "check keys: ok" checks.log
 
       - name: Pictures of every state
         continue-on-error: true
-        run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" shots 2>&1 | tail -60
+        run: |
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/shots" 2>&1 | tail -60
+          ls -la shots | head -60
 
       - name: How a long conversation scrolls
         continue-on-error: true
-        run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" measure measure 2>&1 | grep -E "^measure" || echo "this build does not measure"
+        run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/measure" measure 2>&1 | grep -E "^measure" || echo "this build does not measure"
 
       - name: Omoi.app as a zip
         run: ditto -c -k --sequesterRsrc --keepParent derived/Build/Products/Release/Omoi.app Omoi.zip
