@@ -39,6 +39,11 @@
 			open[pid] = session
 		}
 
+		/// The reply as it is being written, or none once it is done: for the checks of the Mac app.
+		public func demo(_ pid: Int, reply: [(Session.Reply.Kind, String)]?) {
+			open[pid]?.reply = reply.map { Session.Reply(demo: $0) }
+		}
+
 		/// What the computer tells of an open session later.
 		public func demo(_ pid: Int, status: String) {
 			open[pid]?.status = try! JSONDecoder().decode(Wire.FollowStatus.self, from: Data(status.utf8))

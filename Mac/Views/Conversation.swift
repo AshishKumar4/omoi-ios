@@ -107,6 +107,8 @@ struct Transcript: View {
 		var height: CGFloat
 		/// The room it is read in: less once something shows above the message field.
 		var room: CGFloat
+		/// How far down it is read.
+		var offset: CGFloat
 		var isAtEnd: Bool
 	}
 
@@ -132,11 +134,18 @@ struct Transcript: View {
 		.scrollIndicators(.automatic)
 		.environment(\.reveal, still ? Reveal(run: { _, change in change() }) : Reveal())
 		.onScrollGeometryChange(for: Place.self) { @Sendable geometry in
-			Place(height: geometry.contentSize.height, room: geometry.containerSize.height, isAtEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40)
+			Place(height: geometry.contentSize.height, room: geometry.containerSize.height, offset: geometry.contentOffset.y, isAtEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40)
 		} action: { old, new in
-			// More came, or there is less room: who read the end goes on reading it; anything else stays where the reader
-			// left it. Only the reader leaves the end, by scrolling: what grows in several steps is away from it in between.
-			if new.height != old.height || new.room != old.room { if isAtEnd { goToEnd(animated: false) } } else if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
+			// Only the reader leaves the end: by scrolling up while nothing grows and the room stays. The end in sight is the
+			// end, however it got there. Anything else changes nothing: a reply that grows in steps is behind its end in
+			// between, while the way there is under way, as after a tail that folds or a message field that grows.
+			if new.isAtEnd {
+				if !isAtEnd { isAtEnd = true }
+			} else if new.height == old.height, new.room == old.room, new.offset < old.offset {
+				isAtEnd = false
+			}
+			// More came, or there is less room: who reads the end goes on reading it.
+			if new.height != old.height || new.room != old.room, isAtEnd { goToEnd(animated: false) }
 		}
 		.onChange(of: jump) { goToEnd(animated: true) }
 	}

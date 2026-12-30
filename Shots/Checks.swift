@@ -463,9 +463,45 @@ import SwiftUI
 		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
 		guard paper.frame.height > 2000 else { return fail("end", "the conversation is \(Int(paper.frame.height)) high, too short to tell") }
 		guard left < 40 else { return fail("end", "it opened \(Int(left)) above its end") }
-		remote.demo(11, status: #"{\#(status),"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]}"#)
+		// A reply that grows in small steps, two of them now and then within one frame; the to-dos coming above the message
+		// field halfway; a tail that shrinks as the thinking folds: the end is followed throughout, the button never shows.
+		var text = ""
+		func grow(_ step: Int) {
+			text += "Line \(step) of a reply that grows while it is read.\n\n"
+			let thinking = String(repeating: "It weighs the pool against a fresh one per test. ", count: 12)
+			remote.demo(11, reply: step < 20 ? [(.thinking, thinking), (.text, text)] : [(.text, text)])
+		}
+		for step in 1...30 {
+			grow(step)
+			if step == 10 {
+				remote.demo(11, status: #"{\#(status),"working":true,"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]}"#)
+			}
+			// Every third step comes in the same frame as the one before.
+			guard step % 3 != 2 else { continue }
+			for _ in 0..<3 {
+				window.displayIfNeeded()
+				RunLoop.main.run(until: .now + 0.05)
+			}
+			guard left < 40 else { return fail("end", "at step \(step) of the reply it is \(Int(left)) above its end") }
+		}
 		settle(window)
-		guard left < 40 else { return fail("end", "with the todos it is \(Int(left)) above its end") }
+		guard left < 40 else { return fail("end", "after the reply it is \(Int(left)) above its end") }
+
+		// One real scroll up: the reader leaves the end, and stays where they are while more comes.
+		let clip = scroll.contentView
+		clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 900)))
+		scroll.reflectScrolledClipView(clip)
+		settle(window)
+		let read = clip.bounds.minY
+		guard left > 300 else { return fail("end", "a scroll up did not leave the end (\(Int(left)) above it)") }
+		for step in 31...45 {
+			grow(step)
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.05)
+		}
+		settle(window)
+		guard abs(clip.bounds.minY - read) < 2, left > 300 else { return fail("end", "more pulled the reader from \(Int(read)) to \(Int(clip.bounds.minY)), \(Int(left)) above the end") }
+		remote.demo(11, reply: nil)
 		print("check end: ok")
 		return true
 	}
