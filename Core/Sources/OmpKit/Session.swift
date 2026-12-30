@@ -367,6 +367,7 @@ public final class Session {
 		let pictures = images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") }
 		guard try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures.isEmpty ? nil : pictures)).edited else { return false }
 		if let index = outbox.firstIndex(where: { $0.id.uuidString == submission }) { (outbox[index].text, outbox[index].images) = (text, images) }
+		save()
 		return true
 	}
 

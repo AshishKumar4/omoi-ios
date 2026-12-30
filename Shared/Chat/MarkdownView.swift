@@ -249,34 +249,14 @@ struct PendingView: View {
 	let session: Session
 	@State private var changing: String?
 	@State private var outcome: String?
-	@FocusState private var isChanging: Bool
 	@Environment(\.keepsInField) private var keepsInField
 
 	private var canChange: Bool { message.isTaken && message.problem == nil && session.isCurrent }
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
-			if let changing {
-				TextField("Message", text: Binding(get: { changing }, set: { self.changing = $0 }), axis: .vertical)
-					.lineLimit(1...12)
-					.textFieldStyle(.plain)
-					.font(.reading)
-					.focused($isChanging)
-					.onSubmit(save)
-					#if os(macOS)
-						.onExitCommand { self.changing = nil }
-					#endif
-					.padding(.horizontal, 16)
-					.padding(.vertical, 11)
-					.background(Color.accent.opacity(0.16), in: .rect(cornerRadius: 20, style: .continuous))
-					.overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.accent.opacity(0.6), lineWidth: 1) }
-					.onAppear { isChanging = true }
-				HStack(spacing: 18) {
-					Button("Cancel") { self.changing = nil }.foregroundStyle(Color.quiet)
-					Button("Save", action: save).bold().foregroundStyle(Color.accent)
-				}
-				.font(.meta)
-				.buttonStyle(.plain)
+			if changing != nil {
+				WaitingField(text: Binding(get: { changing ?? "" }, set: { changing = $0 }), save: save) { changing = nil }
 			} else {
 				PromptBubble(prompt: Turn.Prompt(text: message.text, images: message.images.count), isPlain: true).opacity(0.6)
 					.contentShape(.rect)
@@ -310,18 +290,57 @@ struct PendingView: View {
 	private func change() { (changing, outcome) = (message.text, nil) }
 
 	private func save() {
-		guard let changing else { return }
-		self.changing = nil
-		let text = changing.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard !text.isEmpty, text != message.text else { return }
-		Task {
-			do {
-				if try await !session.edit(message.id.uuidString, to: text, images: message.images) {
-					// The agent has it: the change is not sent by itself; the owner finds it in the message field.
-					keepsInField?(text)
-					outcome = keepsInField == nil ? "The agent has it already. Your change was not sent." : "The agent has it already. Your change is in the message field."
-				}
-			} catch { outcome = "Not changed: \(error.localizedDescription)" }
+		guard let new = changing else { return }
+		changing = nil
+		Task { outcome = await session.change(waiting: message.id.uuidString, from: message.text, to: new, images: message.images, keepsInField: keepsInField) }
+	}
+}
+
+/// A waiting message as a field in its place (CONTRACT 3e): Return saves, Esc and Cancel leave it as it was.
+struct WaitingField: View {
+	@Binding var text: String
+	let save: () -> Void
+	let cancel: () -> Void
+	@FocusState private var isFocused: Bool
+
+	var body: some View {
+		VStack(alignment: .trailing, spacing: 6) {
+			TextField("Message", text: $text, axis: .vertical)
+				.lineLimit(1...12)
+				.textFieldStyle(.plain)
+				.font(.reading)
+				.focused($isFocused)
+				.onSubmit(save)
+				#if os(macOS)
+					.onExitCommand(perform: cancel)
+				#endif
+				.padding(.horizontal, 16)
+				.padding(.vertical, 11)
+				.background(Color.accent.opacity(0.16), in: .rect(cornerRadius: 20, style: .continuous))
+				.overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.accent.opacity(0.6), lineWidth: 1) }
+				.onAppear { isFocused = true }
+			HStack(spacing: 18) {
+				Button("Cancel", action: cancel).foregroundStyle(Color.quiet)
+				Button("Save", action: save).bold().foregroundStyle(Color.accent)
+			}
+			.font(.meta)
+			.buttonStyle(.plain)
+		}
+	}
+}
+
+extension Session {
+	/// Changes a waiting message by its number, and tells what came of it: nothing once it is changed. When the agent
+	/// has it already, the change is not sent by itself: the new text goes into the message field.
+	func change(waiting submission: String, from old: String, to new: String, images: [Data], keepsInField: (@MainActor (String) -> Void)?) async -> String? {
+		let text = new.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !text.isEmpty, text != old else { return nil }
+		do {
+			if try await edit(submission, to: text, images: images) { return nil }
+			keepsInField?(text)
+			return keepsInField == nil ? "The agent has it already. Your change was not sent." : "The agent has it already. Your change is in the message field."
+		} catch {
+			return "Not changed: \(error.localizedDescription)"
 		}
 	}
 }
