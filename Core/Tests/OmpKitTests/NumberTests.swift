@@ -377,6 +377,7 @@ private final class Links: Sendable {
 	#expect(try await taking.value)
 	#expect(session.outbox.isEmpty)
 	#expect(session.editsNotTaken.map(\.edit.text) == ["take me back"] && session.editsNotTaken.first?.submission == number)
+	#expect(session.editsNotTaken.first?.why == .takenBack)
 	await LocalCopy(id: name).flush()
 	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.map(\.submission) == [number])
 	#expect(LocalCopy(id: name).conversation("a")?.outbox.isEmpty == true)
@@ -422,6 +423,7 @@ private final class Links: Sendable {
 	pc.reads(numbers[1])
 	#expect(try await session.edit(numbers[1], to: "new words") == false)
 	#expect(session.editsNotTaken.map(\.submission) == [numbers[1]] && session.editsNotTaken.first?.edit.text == "new words")
+	#expect(session.editsNotTaken.first?.why == .late)
 	#expect(session.outbox.map(\.text) == ["same words", "same words", "same words"] && session.outbox.allSatisfy { $0.editing == nil })
 	// The others can still be changed; the one being read has its entry come in the old words.
 	#expect(try await session.edit(numbers[2], to: "third, changed"))

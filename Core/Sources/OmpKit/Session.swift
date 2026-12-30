@@ -132,7 +132,28 @@ public final class Session {
 	public struct EditNotTaken: Codable, Hashable, Sendable, Identifiable {
 		public let submission: String
 		public let edit: Pending.Edit
+		/// Why they come back, which the field tells: nothing for a message taken back in time.
+		public let why: Why
 		public var id: String { submission }
+
+		public enum Why: String, Codable, Sendable {
+			/// A change came too late: the agent had the message, the PC said no, or it was written in its old words.
+			case late
+			/// The user took the message back before the agent had it.
+			case takenBack
+		}
+
+		init(submission: String, edit: Pending.Edit, why: Why) {
+			(self.submission, self.edit, self.why) = (submission, edit, why)
+		}
+
+		/// Kept before the reason was: those were all changes that came too late.
+		public init(from decoder: any Decoder) throws {
+			let values = try decoder.container(keyedBy: CodingKeys.self)
+			submission = try values.decode(String.self, forKey: .submission)
+			edit = try values.decode(Pending.Edit.self, forKey: .edit)
+			why = try values.decodeIfPresent(Why.self, forKey: .why) ?? .late
+		}
 	}
 	/// The PC answered from the session's file and asks the session meanwhile (CONTRACT 3d): the conversation shows, the
 	/// user can write, and nothing is concluded of messages on their way until the session itself answers.
@@ -596,7 +617,7 @@ public final class Session {
 		}
 		let message = outbox.remove(at: at)
 		editsNotTaken.removeAll { $0.submission == submission }
-		editsNotTaken.append(EditNotTaken(submission: submission, edit: Pending.Edit(text: message.text, images: message.images)))
+		editsNotTaken.append(EditNotTaken(submission: submission, edit: Pending.Edit(text: message.text, images: message.images), why: .takenBack))
 		save()
 		return true
 	}
@@ -616,7 +637,7 @@ public final class Session {
 
 	private func notTaken(_ submission: String, _ change: Pending.Edit) {
 		guard !editsNotTaken.contains(where: { $0.submission == submission }) else { return }
-		editsNotTaken.append(EditNotTaken(submission: submission, edit: change))
+		editsNotTaken.append(EditNotTaken(submission: submission, edit: change, why: .late))
 		save()
 	}
 
