@@ -13,29 +13,50 @@ import SwiftUI
 		resting()
 	}
 
-	/// What the app takes of one core while a conversation is in front, its agent working and then ready, against a limit:
-	/// at rest the app takes next to nothing. Animations run only in a window on a screen, so this is measured on GitHub's
-	/// runner, never on anyone's own Mac.
+	/// What the app takes of one core at rest, against a limit: with the owner's desk at work (three sessions working in
+	/// the sidebar, a conversation whose agent has seven agents of its own running), and with one conversation and nothing
+	/// working. Animations run only in a window that is on a screen and key, so this is measured on GitHub's runner, never
+	/// on anyone's own Mac.
 	private static func resting() {
 		guard onRunner else { return print("measure rest: only on GitHub's runner, whose screen is there for it") }
-		// A window is put on the screen once the app has launched as an app.
+		// A window is put on the screen and made key once the app has launched as an app.
 		NSApp.finishLaunching()
 		for (working, limit) in [(true, 10.0), (false, 3.0)] {
-			let (window, remote, _) = conversation(pairs: 20, working: working)
+			let window: NSWindow
+			let remote: Remote
+			if working {
+				(window, remote) = atWork()
+			} else {
+				(window, remote, _) = conversation(pairs: 20)
+			}
 			window.setFrame(CGRect(x: 0, y: 0, width: 1000, height: 700), display: true)
-			window.orderFrontRegardless()
+			NSApp.activate()
+			window.makeKeyAndOrderFront(nil)
 			RunLoop.main.run(until: .now + 2)
 			let (cpu, start) = (cpuSeconds(), CACurrentMediaTime())
 			RunLoop.main.run(until: .now + 10)
 			let share = (cpuSeconds() - cpu) / (CACurrentMediaTime() - start) * 100
-			let isVisible = window.occlusionState.contains(.visible)
-			let failed = !isVisible ? "FAILED: the window is not on the screen, so nothing moves in it; " : share > limit ? String(format: "FAILED: over the limit of %.0f %%; ", limit) : ""
-			print(String(format: "measure rest: %@%.1f %% of one core over 10 s, agent %@", failed, share, working ? "working" : "ready"))
+			let failed = !window.occlusionState.contains(.visible) ? "FAILED: the window is not on the screen, so nothing moves in it; " : !window.isKeyWindow ? "FAILED: the window is not key, so nothing moves in it; " : share > limit ? String(format: "FAILED: over the limit of %.0f %%; ", limit) : ""
+			print(String(format: "measure rest: %@%.1f %% of one core over 10 s, %@", failed, share, working ? "3 sessions and 7 agents working" : "nothing working"))
 			// Where that time goes, apart from the numbers: sampling slows what it samples.
 			sample(working ? "rest-working" : "rest-ready", seconds: 4)
 			window.close()
 			withExtendedLifetime(remote) {}
 		}
+	}
+
+	/// The desk of the pictures at work, its conversation open, with seven agents running in it.
+	private static func atWork() -> (NSWindow, Remote) {
+		let remote = Demo.remote("long")
+		let now = Date.now.timeIntervalSince1970 * 1000
+		let agents = (1...7).map { #"{"id":"Agent\#($0)","name":"expert","status":"running","task":"Look into part \#($0) of the suite","doing":"Read the tests","tool":"read","startedAt":\#(now - Double($0) * 60_000)}"# }
+		remote.demo(2, status: #"{"title":"Speed up image pipeline","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"working":true,"agents":[\#(agents.joined(separator: ","))]}"#)
+		let computer = Computer(.here, remote: remote)
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: remote.sessions.first { $0.pid == 2 }?.sessionId, pid: 2))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.contentView = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		return (window, remote)
 	}
 
 	/// The system's sample of this process for a few seconds, while the run loop goes on: a call tree for each thread,
@@ -132,7 +153,7 @@ import SwiftUI
 	}
 
 	/// A conversation of `pairs` questions and answers, each answer with a paragraph, a table and code, open in a window.
-	private static func conversation(pairs: Int, settles: Bool = true, working: Bool = false) -> (NSWindow, Remote, NSScrollView?) {
+	private static func conversation(pairs: Int, settles: Bool = true) -> (NSWindow, Remote, NSScrollView?) {
 		let remote = Remote(name: "studio", copy: "measure-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
 		let answer = """
 			Here is the plan for step %d, as the tests asked for it.
@@ -159,7 +180,7 @@ import SwiftUI
 			}
 		}
 		let json = String(decoding: (try? JSONSerialization.data(withJSONObject: entries)) ?? Data("[]".utf8), as: UTF8.self)
-		remote.demo(11, entries: json, status: #"{"title":"Fix the retry bug","working":\#(working),"model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
+		remote.demo(11, entries: json, status: #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
 		let computer = Computer(.here, remote: remote)
 		Task { await remote.start() }
 		let workspace = Workspace()

@@ -234,9 +234,7 @@ struct Elapsed: View {
 	let since: Double
 
 	var body: some View {
-		TimelineView(.periodic(from: .now, by: Date.now.timeIntervalSince1970 - since / 1000 < 60 ? 1 : 30)) { context in
-			Text(Self.text(max(0, Int(context.date.timeIntervalSince1970 - since / 1000)))).monospacedDigit()
-		}
+		Ticking { [since] in Self.text(max(0, Int($0.timeIntervalSince1970 - since / 1000))) }
 	}
 
 	static func text(_ seconds: Int) -> String {
@@ -254,9 +252,7 @@ struct Clock: View {
 	let since: Date
 
 	var body: some View {
-		TimelineView(.periodic(from: since, by: 1)) { context in
-			Text(Self.text(max(0, Int(context.date.timeIntervalSince(since))))).monospacedDigit().contentTransition(.numericText())
-		}
+		Ticking { [since] in Self.text(max(0, Int($0.timeIntervalSince(since)))) }
 	}
 
 	static func text(_ seconds: Int) -> String {
