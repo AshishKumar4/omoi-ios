@@ -57,17 +57,17 @@ struct PairForm: View {
 			.padding(.horizontal, 12)
 			.frame(height: 34)
 			.background(Color.raised, in: .rect(cornerRadius: 8, style: .continuous))
-			Text("2. Take a picture of the code it shows (⌘⇧4) and drop it here.").font(.system(size: 13)).foregroundStyle(Color.quiet)
-			RoundedRectangle(cornerRadius: 10, style: .continuous)
-				.strokeBorder(isTargeted ? Color.accent : Color.hair, style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
-				.frame(height: 76)
-				.overlay { Label("Drop the picture of the code here", systemImage: "qrcode").font(.system(size: 12.5)).foregroundStyle(Color.faint) }
-				.dropDestination(for: Data.self, action: { items, _ in read(items) }, isTargeted: { isTargeted = $0 })
-			Text("Or paste the link of the code.").font(.system(size: 12)).foregroundStyle(Color.faint)
+			Text("2. Paste the link it shows.").font(.system(size: 13)).foregroundStyle(Color.quiet)
 			HStack(spacing: 10) {
 				TextField("omp-remote://pair?…", text: $text).textFieldStyle(.roundedBorder).plainInput().onSubmit { pair(text) }
 				Button("Pair") { pair(text) }.buttonStyle(.borderedProminent).disabled(text.isEmpty || step != nil)
 			}
+			Text("Or take a picture of its code (⌘⇧4) and drop it here.").font(.system(size: 12)).foregroundStyle(Color.faint)
+			RoundedRectangle(cornerRadius: 10, style: .continuous)
+				.strokeBorder(isTargeted ? Color.accent : Color.hair, style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+				.frame(height: 64)
+				.overlay { Label("A picture of the code", systemImage: "qrcode").font(.system(size: 12.5)).foregroundStyle(Color.faint) }
+				.dropDestination(for: Data.self, action: { items, _ in read(items) }, isTargeted: { isTargeted = $0 })
 			switch step {
 			case .compare(let digits):
 				Text("3. Your PC shows \(digits.prefix(3)) \(digits.dropFirst(3)) as well? Confirm it there.").font(.system(size: 15, weight: .semibold))
