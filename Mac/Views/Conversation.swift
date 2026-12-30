@@ -61,13 +61,10 @@ struct ConversationPane: View {
 		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 		// Pictures dropped anywhere on the conversation, the message field too, go with the message being written: read
 		// from the drag's own pasteboard, as a paste is, also as files and promises of files.
-		.onDrop(of: Pasted.types, isTargeted: Binding(get: { isDropping }, set: { isDropping = $0 && canWrite })) { _ in
-			guard canWrite else { return false }
-			Origin(computer: computer.id, session: session).attach(NSPasteboard(name: .drag), on: Composer.Host(isHere: computer.place == .here, name: computer.name))
-			return true
+		.overlay {
+			DropArea(isTargeted: $isDropping, drop: canWrite ? { Origin(computer: computer.id, session: session).attach($0, on: Composer.Host(isHere: computer.place == .here, name: computer.name)) } : nil)
+				.allowsHitTesting(false)
 		}
-		// Whatever set the text field up since then, a drag that comes in finds it taking no files.
-		.onChange(of: isDropping) { if isDropping { NSApp.windows.forEach(TypedTextTakesNoFiles.now) } }
 		.overlay {
 			if isDropping {
 				RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.accent, lineWidth: 2).padding(8)

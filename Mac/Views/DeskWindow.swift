@@ -56,7 +56,6 @@ struct DeskWindow: View {
 		.overlay(alignment: .bottom) { ClosingBar(closing: desk.closing) }
 		.toolbar { DeskToolbar(desk: desk, workspace: workspace) }
 		.background { NavigationInput(workspace: workspace) }
-		.background { TypedTextTakesNoFiles() }
 		.focusedSceneValue(\.workspace, workspace)
 		// For the Window menu and Mission Control; the toolbar has its own line with the project beside it.
 		.navigationTitle(focus.title)

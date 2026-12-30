@@ -99,7 +99,8 @@ extension EnvironmentValues {
 			keepWriting()
 			letGo()
 		}
-		guard !(hit is NSControl), !(hit is NSText) else { return }
+		// The list itself, seen between two rows, is a control to AppKit.
+		guard !(hit is NSControl) || hit is NSTableView, !(hit is NSText) else { return }
 		let scrollers = Set(mounted().filter { $0.window === window }.compactMap(\.outermostScrollView))
 		beside = scrollers.first { $0.contentView.convert($0.contentView.bounds, to: nil).contains(event.locationInWindow) }.map { (event, $0) }
 	}
@@ -111,7 +112,7 @@ extension EnvironmentValues {
 			guard hypot(to.x - from.x, to.y - from.y) > 3 else { return }
 			begin(at: from, in: scroller)
 		}
-		_ = scroller.contentView.autoscroll(with: event)
+		scrollOn(scroller, with: event)
 		drag(to: to, in: scroller)
 	}
 
@@ -191,12 +192,18 @@ extension EnvironmentValues {
 			case .periodic: guard moved else { continue }
 			default: (moved, last) = (true, next)
 			}
-			// Held beyond the edge, the conversation scrolls on.
-			_ = scroller?.contentView.autoscroll(with: last)
+			scrollOn(scroller, with: last)
 			drag(to: last.locationInWindow, in: scroller)
 		}
 		guard moved || unit != .letter || extends else { return click(at: start, in: piece) }
 		offer()
+	}
+
+	/// Held beyond the edge, the conversation scrolls on. That is the reader's own scrolling, and the list is told so: one
+	/// that follows the end would else go back there.
+	private func scrollOn(_ scroller: NSScrollView?, with event: NSEvent) {
+		guard let scroller, scroller.contentView.autoscroll(with: event) else { return }
+		NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroller)
 	}
 
 	/// A click without a drag: a comment opens, a link opens, and anything else lets go of what was selected.

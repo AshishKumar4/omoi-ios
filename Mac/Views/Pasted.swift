@@ -14,7 +14,7 @@ enum Pasted {
 	}
 
 	/// What can be dropped on a conversation.
-	static let types: [UTType] = [.fileURL, .image] + NSFilePromiseReceiver.readableDraggedTypes.compactMap { UTType($0) }
+	static let types = [.fileURL] + (NSFilePromiseReceiver.readableDraggedTypes + NSImage.imageTypes).map { NSPasteboard.PasteboardType($0) }
 
 	/// What a pasteboard holds now; promised files come after, through `received`.
 	struct Reading {
@@ -88,33 +88,41 @@ enum Pasted {
 	}
 }
 
-/// A text the user types in takes text from a drag, never a file: AppKit would put a dropped file in as its path. With
-/// it, a drop on the message field goes on to the conversation around it, which takes pictures as pictures. Kept for the
-/// window it is in: whichever text field has the keyboard.
-struct TypedTextTakesNoFiles: NSViewRepresentable {
-	func makeNSView(context _: Context) -> Watcher { Watcher() }
-	func updateNSView(_: Watcher, context _: Context) {}
+/// A clear view in front of a conversation, for what is dropped anywhere on it. AppKit gives a drag to the front-most view
+/// that takes its kind: behind this one, the message field, which would put a dropped file in as its path, never sees it.
+/// Clicks go through, and so does a drag of text.
+struct DropArea: NSViewRepresentable {
+	@Binding var isTargeted: Bool
+	/// Nil where nothing can be written now.
+	let drop: ((NSPasteboard) -> Void)?
 
-	/// The text with the keyboard in `window` takes no files from here on.
-	static func now(_ window: NSWindow) {
-		guard let text = window.firstResponder as? NSTextView, text.isEditable else { return }
-		text.unregisterDraggedTypes()
-		text.registerForDraggedTypes([.string])
-	}
+	func makeNSView(context _: Context) -> Area { Area() }
+	func updateNSView(_ area: Area, context _: Context) { (area.drop, area.tellsTargeted) = (drop, { isTargeted = $0 }) }
 
-	final class Watcher: NSView {
-		private var watching: NSKeyValueObservation?
+	final class Area: NSView {
+		var drop: ((NSPasteboard) -> Void)?
+		var tellsTargeted: (Bool) -> Void = { _ in }
 
-		override func viewDidMoveToWindow() {
-			super.viewDidMoveToWindow()
-			watching = window?.observe(\.firstResponder, options: [.initial, .new]) { window, _ in
-				MainActor.assumeIsolated {
-					// A text field sets its text view up once that has the keyboard, and it takes files again: after that.
-					DispatchQueue.main.async { [weak window] in window.map(TypedTextTakesNoFiles.now) }
-				}
-			}
+		init() {
+			super.init(frame: .zero)
+			registerForDraggedTypes(Pasted.types)
 		}
 
+		required init?(coder _: NSCoder) { nil }
+
 		override func hitTest(_: NSPoint) -> NSView? { nil }
+		override func draggingEntered(_: any NSDraggingInfo) -> NSDragOperation {
+			guard drop != nil else { return [] }
+			tellsTargeted(true)
+			return .copy
+		}
+		override func draggingUpdated(_: any NSDraggingInfo) -> NSDragOperation { drop == nil ? [] : .copy }
+		override func draggingExited(_: (any NSDraggingInfo)?) { tellsTargeted(false) }
+		override func draggingEnded(_: any NSDraggingInfo) { tellsTargeted(false) }
+		override func prepareForDragOperation(_: any NSDraggingInfo) -> Bool { drop != nil }
+		override func performDragOperation(_ drag: any NSDraggingInfo) -> Bool {
+			drop?(drag.draggingPasteboard)
+			return drop != nil
+		}
 	}
 }

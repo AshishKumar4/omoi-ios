@@ -805,11 +805,14 @@ import UniformTypeIdentifiers
 		guard lines.count > 3 else { return fail("select", "the paragraph has \(lines.count) lines, too few to tell") }
 		func at(_ x: CGFloat, line: Int) -> CGPoint { piece.convert(CGPoint(x: x, y: lines[line].midY), to: nil) }
 		func drag(_ points: [CGPoint]) {
-			for (index, point) in points.enumerated() {
-				let type: NSEvent.EventType = index == 0 ? .leftMouseDown : .leftMouseDragged
-				post(type, at: point, in: window)
-			}
-			post(.leftMouseUp, at: points[points.count - 1], in: window)
+			// On a text the window hands the press to its view, which only a key window does, and none is here; beside the
+			// texts the press goes the app's way.
+			let pressed = window.contentView?.superview?.hitTest(points[0]) as? PieceView
+			let down = mouse(.leftMouseDown, at: points[0], in: window)
+			if pressed == nil, let down { NSApp.postEvent(down, atStart: false) }
+			for point in points.dropFirst() { mouse(.leftMouseDragged, at: point, in: window).map { NSApp.postEvent($0, atStart: false) } }
+			mouse(.leftMouseUp, at: points[points.count - 1], in: window).map { NSApp.postEvent($0, atStart: false) }
+			if let pressed, let down { pressed.mouseDown(with: down) }
 			while let next = NSApp.nextEvent(matching: .any, until: .now + 0.2, inMode: .default, dequeue: true) { NSApp.sendEvent(next) }
 		}
 		let ends = lines.map { line in piece.index(at: CGPoint(x: line.maxX - 1, y: line.midY)) }
@@ -831,7 +834,7 @@ import UniformTypeIdentifiers
 		let (begin, stop) = (piece.index(at: CGPoint(x: 0, y: lines[1].midY)), piece.index(at: CGPoint(x: 60, y: lines[2].midY)))
 		expect("before the start of a line", NSRange(location: begin, length: stop - begin))
 		// Begun beside the text.
-		drag([at(piece.bounds.width + 60, line: 0), at(piece.bounds.width + 50, line: 0), at(60, line: 2)])
+		drag([at(piece.bounds.width + 30, line: 0), at(piece.bounds.width + 20, line: 0), at(60, line: 2)])
 		expect("begun beside the text", NSRange(location: ends[0], length: stop - ends[0]))
 
 		// What the drag began in scrolls away, and stays selected.
@@ -843,6 +846,8 @@ import UniformTypeIdentifiers
 		for _ in 0..<12 {
 			clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 200)))
 			scroll.reflectScrolledClipView(clip)
+			// As the drag itself tells it.
+			NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
 			window.displayIfNeeded()
 			RunLoop.main.run(until: .now + 0.03)
 			selecting.drag(to: clip.convert(CGPoint(x: clip.bounds.midX, y: clip.bounds.minY + 40), to: nil), in: scroll)
@@ -857,9 +862,8 @@ import UniformTypeIdentifiers
 		return true
 	}
 
-	private static func post(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) {
-		guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
-		NSApp.postEvent(event, atStart: false)
+	private static func mouse(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) -> NSEvent? {
+		NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
 	}
 
 	/// A picture dropped on the message field itself is a picture of the message, not its path in the text: as a file
@@ -874,29 +878,18 @@ import UniformTypeIdentifiers
 		settle(window)
 		guard let field = window.firstResponder as? NSTextView else { return fail("drop", "the message field does not have the keyboard: \(String(describing: window.firstResponder))") }
 		let files: [NSPasteboard.PasteboardType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
-		for state in ["with the keyboard", "with something typed", "with the keyboard again"] {
-			switch state {
-			case "with something typed":
-				field.insertText("Look at this", replacementRange: field.selectedRange())
-				settle(window)
-				Drafts.shared[key].text = ""
-			case "with the keyboard again":
-				window.makeFirstResponder(nil)
-				settle(window)
-				window.makeFirstResponder(field.delegate as? NSTextField ?? field)
-			default: break
-			}
-			settle(window)
-			guard let text = window.firstResponder as? NSTextView else { continue }
-			guard !text.registeredDraggedTypes.contains(where: files.contains) else { return fail("drop", "the message field \(state) takes files: \(text.registeredDraggedTypes.map(\.rawValue).prefix(6))") }
+		let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+		// As AppKit finds who gets a drag: from the front to the back, the innermost view first.
+		func taker(in view: NSView) -> NSView? {
+			guard !view.isHidden, view.bounds.contains(view.convert(point, from: nil)) else { return nil }
+			for child in view.subviews.reversed() { if let found = taker(in: child) { return found } }
+			return view.registeredDraggedTypes.contains(where: files.contains) ? view : nil
 		}
-		var target: NSView? = field
-		while let view = target, !view.registeredDraggedTypes.contains(.fileURL) { target = view.superview }
-		guard let target else { return fail("drop", "nothing above the field takes a file") }
+		guard let target = window.contentView.flatMap(taker) else { return fail("drop", "nothing takes a file over the field") }
+		guard !(target is NSText) else { return fail("drop", "the message field itself takes files") }
 		let png = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .png, properties: [:])
 		let file = FileManager.default.temporaryDirectory.appending(path: "drop-\(UUID().uuidString).png")
 		guard let png, (try? png.write(to: file)) != nil else { return fail("drop", "no picture to drop") }
-		let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
 		let destination: any NSDraggingDestination = target
 		func drop(_ objects: [any NSPasteboardWriting]) -> Bool {
 			let pasteboard = NSPasteboard(name: .drag)
