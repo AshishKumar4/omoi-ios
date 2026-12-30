@@ -1,6 +1,10 @@
 import AppKit
 import OmpKit
+import os
 import SwiftUI
+
+/// Where the time goes when a conversation opens, step by step, for Instruments' Points of Interest and `log stream`.
+private let signposts = OSSignposter(subsystem: "dev.omp-remote.mac", category: .pointsOfInterest)
 
 /// The rows of a conversation, top to bottom, in the Mac's own list: it scrolls with the system's momentum, bounce and
 /// scroller, lays out only the rows in sight, keeps the text under the eye where it is when a page comes in above or the
@@ -48,6 +52,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var isFollowing = true
 	private var jumped = 0
 	private var isObserving = false
+	/// From the session given to the rows in sight measured and laid out.
+	private var opening: OSSignpostIntervalState?
 	private var loadingOlder: Task<Void, Never>?
 
 	/// What a line of the list is.
@@ -104,6 +110,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if self.session !== session {
 			(self.session, items, heights, turned, isFollowing) = (session, [], [:], [], true)
 			loadingOlder?.cancel()
+			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
 		}
 		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
 		refresh()
@@ -157,6 +164,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	private func refresh() {
 		guard let session else { return }
+		let rows = signposts.beginInterval("rows")
+		defer { signposts.endInterval("rows", rows) }
 		var next: [Item] = session.hasMore ? [.older] : []
 		next += rows(of: session).map(Item.row)
 		next.append(.tail(tail(of: session)))
@@ -182,6 +191,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 		settle(anchor)
 		measureSight()
+		if let opening, !items.isEmpty {
+			signposts.endInterval("open", opening, "\(items.count) rows")
+			self.opening = nil
+		}
 	}
 
 	private func content(of item: Item) -> AnyView {
@@ -274,7 +287,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			let guessed = (rows.location..<NSMaxRange(rows)).filter { $0 < items.count && !isMeasured($0) }
 			guard !guessed.isEmpty else { return }
 			let anchor = isFollowing ? nil : top()
+			let measuring = signposts.beginInterval("measure", "\(guessed.count) rows in sight")
 			for row in guessed { _ = measure(row) }
+			signposts.endInterval("measure", measuring)
 			still { table.noteHeightOfRows(withIndexesChanged: IndexSet(guessed)) }
 			settle(anchor)
 		}
@@ -296,7 +311,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard !guessed.isEmpty else { return }
 		let batch = Array(guessed.prefix(8))
 		let anchor = isFollowing ? nil : top()
+		let measuring = signposts.beginInterval("measure", "\(batch.count) rows beyond sight, \(guessed.count - batch.count) left")
 		for row in batch { _ = measure(row) }
+		signposts.endInterval("measure", measuring)
 		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(batch)) }
 		settle(anchor)
 		if guessed.count > batch.count { refineSoon() }
