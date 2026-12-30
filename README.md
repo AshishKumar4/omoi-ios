@@ -43,7 +43,7 @@ It has no notifications yet. Reconnecting after a break usually takes about 3 se
 
 `omp remote` listens on the PC's localhost only, so Tailscale has to pass connections on to it. I run a Tailscale client of its own for that, in userspace mode, which needs no root.
 
-In that mode your other devices could reach every port on the PC's localhost. So first put [`design/tailscale-policy.json`](design/tailscale-policy.json) into the access controls of your Tailscale network. It leaves only the app's port open on a PC with the tag `omp`. Then let the PC join:
+In that mode your other devices could reach every port on the PC's localhost. So first put [`design/tailscale-policy.json`](design/tailscale-policy.json) into the access controls of your Tailscale network. It leaves only the app's port open on a PC with the tag `omp`, and it lets the app connect faster when it starts. Then let the PC join:
 
 ```sh
 mkdir -p ~/.omp/tailscale

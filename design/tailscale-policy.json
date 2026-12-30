@@ -8,6 +8,10 @@
 		// Your devices reach omp on the PC, and only that.
 		{"src": ["autogroup:member"], "dst": ["tag:omp"], "ip": ["tcp:47821"]}
 	],
+	// The app keeps the map of the network, so it connects at once when it starts instead of asking Tailscale first.
+	"nodeAttrs": [
+		{"target": ["autogroup:member"], "attr": ["cache-network-maps"]}
+	],
 	// Tailscale's own default for its SSH.
 	"ssh": [
 		{"action": "check", "src": ["autogroup:member"], "dst": ["autogroup:self"], "users": ["autogroup:nonroot", "root"]}

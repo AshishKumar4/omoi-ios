@@ -26,6 +26,8 @@ public actor Tailnet {
 	private let askToJoin: @Sendable (URL?) async -> Void
 	private var node: TailscaleNode?
 	private var starting: Task<URLSessionConfiguration, any Error>?
+	/// The page the user was asked to open and has not finished.
+	private var page: URL?
 
 	private static var logger: (any LogSink)? {
 		#if DEBUG
@@ -61,8 +63,16 @@ public actor Tailnet {
 		return try await task.value
 	}
 
+	/// The app is in front again: a sign-in that is not through shows its page again.
+	public func resume() async {
+		if let page { await askToJoin(page) }
+	}
+
 	/// Leaves the network and forgets the key of this phone on it.
 	public func leave() async {
+		starting?.cancel()
+		_ = try? await starting?.value
+		await ask(nil)
 		try? await close()
 		try? FileManager.default.removeItem(at: Self.folder)
 	}
@@ -73,82 +83,61 @@ public actor Tailnet {
 		try await node.close()
 	}
 
+	private func ask(_ page: URL?) async {
+		guard page != self.page else { return }
+		self.page = page
+		await askToJoin(page)
+	}
+
+	private func status(of node: TailscaleNode) async throws -> Status {
+		try JSONDecoder().decode(Status.self, from: await node.statusJSON())
+	}
+
 	private func join() async throws -> URLSessionConfiguration {
-		// iOS takes the local proxy away while the app sleeps, and it does not come back: start again then.
-		if let node {
-			let answers = try await isAnswering(node.loopback())
-			log("the proxy answers: \(answers)")
-			if answers { return try await session(through: node) }
+		// A node that runs stays, also through the app's sleep. Any other starts anew: after a sleep it may wait for a
+		// change of the network it can no longer see, and only a start asks the user for a new key.
+		if let node, (try? await status(of: node))?.BackendState != "Running" {
+			await ask(nil)
 			try? await close()
 		}
+		let node = try node ?? start()
+		self.node = node
+
+		let began = ContinuousClock.now
+		var last = ""
+		while true {
+			try Task.checkCancellation()
+			let status = try await status(of: node)
+			if status.BackendState != last { log("\(status.BackendState) after \(ContinuousClock.now - began)") }
+			last = status.BackendState
+			if status.BackendState == "Running" { break }
+			if page == nil, ContinuousClock.now - began > Self.patience { throw Failure.tooSlow(status.BackendState) }
+			if let link = status.AuthURL, let url = URL(string: link) { await ask(url) }
+			if page == nil {
+				try await Task.sleep(for: .milliseconds(50))
+			} else {
+				// Asking for the proxy makes the node look at the network, which it no longer does by itself after a sleep:
+				// the user may be without one while they sign in, and get it back.
+				_ = try? await node.proxy()
+				try await Task.sleep(for: .seconds(1))
+			}
+		}
+		await ask(nil)
+		let configuration = URLSessionConfiguration.ephemeral
+		// Asked for each time: iOS takes the proxy away while the app sleeps, and the node then opens another.
+		configuration.proxyConfigurations = [try await node.proxy()]
+		return configuration
+	}
+
+	private func start() throws -> TailscaleNode {
 		var folder = Self.folder
 		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 		var values = URLResourceValues()
 		values.isExcludedFromBackup = true
 		try folder.setResourceValues(values)
-		let node = try TailscaleNode(
+		return try TailscaleNode(
 			config: Configuration(hostName: name, path: folder.path(percentEncoded: false), authKey: nil, controlURL: kDefaultControlURL),
 			logger: Self.logger)
-		self.node = node
-
-		var asked: String?
-		let start = ContinuousClock.now
-		var last = ""
-		while true {
-			try Task.checkCancellation()
-			let status = try JSONDecoder().decode(Status.self, from: await node.statusJSON())
-			if status.BackendState != last { log("\(status.BackendState) after \(ContinuousClock.now - start)") }
-			last = status.BackendState
-			if status.BackendState == "Running" { break }
-			if asked == nil, ContinuousClock.now - start > Self.patience { throw Failure.tooSlow(status.BackendState) }
-			if let link = status.AuthURL, !link.isEmpty, link != asked, let url = URL(string: link) {
-				asked = link
-				await askToJoin(url)
-			}
-			try await Task.sleep(for: .milliseconds(asked == nil ? 50 : 500))
-		}
-		if asked != nil { await askToJoin(nil) }
-		return try await session(through: node)
-	}
-
-	private func session(through node: TailscaleNode) async throws -> URLSessionConfiguration {
-		let configuration = URLSessionConfiguration.ephemeral
-		let proxy = try await configuration.proxyVia(node)
-		log("proxy at \(proxy.address)")
-		return configuration
-	}
-
-	private func isAnswering(_ proxy: TailscaleNode.LoopbackConfig) async -> Bool {
-		guard let ip = proxy.ip, let port = proxy.port.flatMap({ NWEndpoint.Port(rawValue: UInt16($0)) }) else { return false }
-		let connection = NWConnection(host: NWEndpoint.Host(ip), port: port, using: .tcp)
-		defer { connection.cancel() }
-		return await withCheckedContinuation { answer in
-			let once = Once { answer.resume(returning: $0) }
-			connection.stateUpdateHandler = { state in
-				switch state {
-				case .ready: once(true)
-				case .failed, .waiting, .cancelled: once(false)
-				default: break
-				}
-			}
-			connection.start(queue: .global())
-		}
-	}
-}
-
-/// Passes on the first call only.
-private final class Once: @unchecked Sendable {
-	private let lock = NSLock()
-	private var action: (@Sendable (Bool) -> Void)?
-
-	init(_ action: @escaping @Sendable (Bool) -> Void) { self.action = action }
-
-	func callAsFunction(_ value: Bool) {
-		lock.lock()
-		let action = action
-		self.action = nil
-		lock.unlock()
-		action?(value)
 	}
 }
 
