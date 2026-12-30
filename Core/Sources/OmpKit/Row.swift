@@ -1,7 +1,7 @@
 import Foundation
 
 /// A piece of the conversation as a list shows it.
-public enum Row: Identifiable, Sendable {
+public enum Row: Identifiable, Hashable, Sendable {
 	case prompt(id: String, Turn.Prompt)
 	/// One thought after another, without anything between them; the newest ones are what it works on now.
 	case thoughts(id: String, [String], isNewest: Bool)

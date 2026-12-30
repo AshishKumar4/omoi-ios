@@ -173,7 +173,8 @@ extension EnvironmentValues {
 		return sorted
 	}
 
-	private func piece(_ key: PieceKey) -> PieceView? { known.values.lazy.compactMap(\.piece).first { $0.key == key } }
+	/// The piece of `key` in the window: one measured for a list's rows outside it has the same key.
+	private func piece(_ key: PieceKey) -> PieceView? { known.values.lazy.compactMap(\.piece).first { $0.key == key && $0.window != nil } }
 
 	/// From the anchor to the focus, each piece between them whole.
 	private func select(in pieces: [PieceView]) {

@@ -23,6 +23,8 @@ struct ConversationPane: View {
 	var body: some View {
 		VStack(spacing: 0) {
 			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.asking = .agents(computer: computer.id, pid: session.pid, first: $0) }
+				// At what is selected, wherever it is scrolled to.
+				.overlay { SelectionBubble() }
 				.readsTexts(in: conversation) { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
 				.environment(\.keepsInField) { [computer, session] text in
 					let key = Drafts.key(computer: computer.id, session: session)
@@ -108,110 +110,5 @@ struct ConversationPane: View {
 			.padding(.bottom, 10)
 			.accessibilityLabel("To the latest")
 		}
-	}
-}
-
-/// The rows of a conversation, top to bottom, as a Mac scrolls them: what is read stays where it is while more comes,
-/// and the end is followed while it is in sight.
-struct Transcript: View {
-	let session: Session
-	@Binding var isAtEnd: Bool
-	/// Each change goes to the end.
-	let jump: Int
-	let openAgent: (String) -> Void
-	@State private var position = ScrollPosition(edge: .bottom)
-	@State private var turned: Set<String> = []
-	/// The reader moves it now: their offset alone says whether they read the end.
-	@State private var isScrolling = false
-	/// The first entry above which the spinner is in sight, waiting for the page before it.
-	@State private var olderInSight: String?
-	/// Tries of that page that failed.
-	@State private var olderTries = 0
-	@Environment(\.accessibilityReduceMotion) private var still
-	private let look = Look.shared
-
-	/// The widest a column of text is still easy to read.
-	static let column: CGFloat = 860
-	static let side: CGFloat = 28
-
-	private nonisolated struct Place: Equatable, Sendable {
-		var height: CGFloat
-		/// The room it is read in: less once something shows above the message field.
-		var room: CGFloat
-		var isAtEnd: Bool
-	}
-
-	var body: some View {
-		let isWorking = session.status.working == true
-		let rows = Row.rows(of: session.turns, isWorking: isWorking, foldsAll: look.detail == .answers) { (look.detail == .everything) != turned.contains($0.id) }
-		let context = RowContext(whole: { [session] in try await session.whole($0) }, toggle: { turn in _ = turned.remove(turn.id) ?? turned.insert(turn.id).memberAfterInsert }, openAgent: openAgent)
-		ScrollView {
-			VStack(alignment: .leading, spacing: 13) {
-				if session.hasMore { older(first: rows.first?.id) }
-				ForEach(rows) { RowView(row: $0, context: context) }
-				LiveTail(session: session, isAtEnd: isAtEnd)
-			}
-			.frame(maxWidth: Self.column, alignment: .leading)
-			.padding(.horizontal, Self.side)
-			.padding(.top, 22)
-			.padding(.bottom, 12)
-			.frame(maxWidth: .infinity)
-			.scrollTargetLayout()
-		}
-		// At what is selected, wherever it is scrolled to.
-		.overlay { SelectionBubble() }
-		.scrollPosition($position)
-		.defaultScrollAnchor(.bottom, for: .initialOffset)
-		.scrollIndicators(.automatic)
-		.environment(\.reveal, still ? Reveal(run: { _, change in change() }) : Reveal())
-		.onScrollGeometryChange(for: Place.self) { @Sendable geometry in
-			Place(height: geometry.contentSize.height, room: geometry.containerSize.height, isAtEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40)
-		} action: { old, new in
-			// While the reader scrolls, their offset decides, also when more comes in the same moment. Otherwise more came,
-			// or there is less room: who read the end goes on reading it, and anything else stays where the reader left it.
-			// Only the reader leaves the end: what grows in several steps is away from it in between.
-			if isScrolling || new.height == old.height && new.room == old.room {
-				if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
-			} else if isAtEnd {
-				goToEnd(animated: false)
-			}
-		}
-		.onScrollPhaseChange { _, phase in isScrolling = [.tracking, .interacting, .decelerating].contains(phase) }
-		.onChange(of: jump) { goToEnd(animated: true) }
-	}
-
-	private func goToEnd(animated: Bool) {
-		isAtEnd = true
-		withAnimation(animated && !still ? .smooth(duration: 0.25) : nil) { position.scrollTo(edge: .bottom) }
-	}
-
-	/// Earlier entries come above the first one once the reader is there; the one that was first stays in its place, and
-	/// who reads the end, in a conversation shorter than the window, stays at the end.
-	///
-	/// It loads while it is in sight and the session is current: also once the session becomes current with the spinner
-	/// already there, and again a moment after a call that failed.
-	private func older(first: String?) -> some View {
-		ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 8)
-			.onScrollVisibilityChange { isSeen in
-				if isSeen { olderInSight = first } else if olderInSight == first { olderInSight = nil }
-			}
-			.task(id: OlderTry(isInSight: olderInSight == first, isCurrent: session.isCurrent, tries: olderTries)) {
-				guard olderInSight == first, session.isCurrent else { return }
-				do {
-					try await session.loadOlder()
-					if isAtEnd { goToEnd(animated: false) } else if let first { position.scrollTo(id: first, anchor: .top) }
-				} catch is CancellationError {} catch {
-					try? await Task.sleep(for: .seconds(2))
-					if !Task.isCancelled { olderTries += 1 }
-				}
-			}
-			// For each page anew: one that does not fill the window leaves the next one in sight.
-			.id("older \(first ?? "")")
-	}
-
-	private struct OlderTry: Equatable {
-		var isInSight: Bool
-		var isCurrent: Bool
-		var tries: Int
 	}
 }
