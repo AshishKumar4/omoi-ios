@@ -113,9 +113,15 @@ func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
 	return picture
 }
 
+/// A window of any size on any screen: GitHub's runner has one of 1024×768, and the window server keeps a window inside
+/// it unless the window says otherwise. Its picture is of the whole window, also where it is past the screen's edge.
+final class AnySize: NSWindow {
+	override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect { frameRect }
+}
+
 /// A window as the app makes it: the slim bar, whose title is the toolbar's own line.
 @MainActor func deskWindow(size: CGSize) -> NSWindow {
-	let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar], backing: .buffered, defer: false)
+	let window = AnySize(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar], backing: .buffered, defer: false)
 	window.toolbarStyle = .unifiedCompact
 	window.titleVisibility = .hidden
 	return window
@@ -148,8 +154,8 @@ func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
 		let window = deskWindow(size: size)
 		window.appearance = NSAppearance(named: .darkAqua)
 		window.contentView = host
-		window.setFrame(CGRect(origin: CGPoint(x: 0, y: 0), size: size), display: true)
 		window.orderFrontRegardless()
+		window.setFrame(CGRect(origin: CGPoint(x: 0, y: 0), size: size), display: true)
 		for _ in 0..<10 {
 			window.displayIfNeeded()
 			CATransaction.flush()
