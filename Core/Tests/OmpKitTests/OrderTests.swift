@@ -341,7 +341,7 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	try await until("the follow") { session.isCurrent }
 	func sends(_ text: String) async throws {
 		let before = link.prompts.count
-		session.send(text)
+		session.send(text, images: text.isEmpty ? [Data([1, 2, 3])] : [])
 		try await until("it goes out") { link.prompts.count == before + 1 && session.inFlight == nil }
 	}
 
@@ -369,6 +369,12 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	try await until("its entry") { session.entries.last?.id == "u3" }
 	link.give([entry("answer", in: 7)])
 	try await until("the answer") { session.outbox.isEmpty }
+
+	// Pictures only: no text finds it; the answer in a snapshot after a break ends it, as one that comes by itself.
+	try await sends("")
+	#expect(session.outbox.map(\.isTaken) == [true])
+	link.give([#"{"s":7,"f":{"type":"snapshot","snapshot":{"entries":[\#(message("after-pictures"))],"reset":false,"hasMore":false,"status":{"sessionId":"a"}}}}"#])
+	try await until("the answer in the snapshot") { session.outbox.isEmpty }
 
 	// A command never shows.
 	try await sends("/compact now")

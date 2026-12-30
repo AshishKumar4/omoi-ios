@@ -211,8 +211,7 @@ public final class Session {
 			guard let entry = try? Entry(json: frame.entry) else { return }
 			// It can come before the answer to the message; after a break nothing would tell of it any more.
 			arrived([entry])
-			// Answered: a message that was taken before is in there, if in other words, as a prompt template is.
-			if entry.message?.role == "assistant" { outbox.removeAll(where: \.isTaken) }
+			answered([entry])
 			append([entry])
 			leaf = entry.id.split(separator: "#").first.map(String.init)
 		case .status(let frame):
@@ -255,6 +254,8 @@ public final class Session {
 		reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
 		leaf = snapshot.leaf ?? received.last?.id ?? leaf
 		arrived(received.filter { !known.contains($0.id) }, queued: queued)
+		// A snapshot after a break can hold the answer: the same as when it comes by itself.
+		answered(received.filter { !known.contains($0.id) })
 		settle(isAll: !snapshot.reset)
 		isCurrent = true
 		save()
@@ -365,6 +366,12 @@ public final class Session {
 		guard let index = outbox.firstIndex(where: { $0.id == message }) else { return }
 		outbox[index].problem = nil
 		Task { await deliver() }
+	}
+
+	/// The agent answered: a message the PC took before is in the conversation by now, if in other words, as a prompt
+	/// template is, or as pictures only, which no text finds.
+	private func answered(_ received: [Entry]) {
+		if received.contains(where: { $0.message?.role == "assistant" }) { outbox.removeAll(where: \.isTaken) }
 	}
 
 	/// What waits in line on the PC, which shows it.
