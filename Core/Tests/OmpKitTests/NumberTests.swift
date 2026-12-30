@@ -23,6 +23,8 @@ private final class NumberedPC: Sendable {
 		var editAnswers: [String] = []
 		/// Entries as they are whole, by their ids.
 		var whole: [String: String] = [:]
+		/// Asked for a whole entry, it does not answer.
+		var withholdsWhole = false
 	}
 
 	/// What the break before the answer takes away.
@@ -75,7 +77,7 @@ private final class NumberedPC: Sendable {
 				return []
 			}
 		case "get_entry":
-			guard let entry = state.withLock({ state in (command["entryId"] as? String).flatMap { state.whole[$0] } }) else { return [] }
+			guard let entry = state.withLock({ state in state.withholdsWhole ? nil : (command["entryId"] as? String).flatMap { state.whole[$0] } }) else { return [] }
 			return [#"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"get_entry","success":true,"data":{"entry":\#(entry)}}}"#]
 		case "remove_waiting_message":
 			let submission = command["submission"] as? String ?? ""
@@ -97,6 +99,17 @@ private final class NumberedPC: Sendable {
 
 	/// The answer to the last change, held.
 	func editAnswer() -> [String] { state.withLock { $0.editAnswers.last.map { [$0] } ?? [] } }
+
+	/// Asked for whole entries, it does not answer.
+	func withholdsWhole() { state.withLock { $0.withholdsWhole = true } }
+
+	/// What another PC had: its line, its conversation and its entries, as after a restart of the app.
+	func adopt(_ other: NumberedPC) {
+		let kept = other.state.withLock { $0 }
+		state.withLock { state in
+			(state.taken, state.inConversation, state.entries, state.whole) = (kept.taken, kept.inConversation, kept.entries, kept.whole)
+		}
+	}
 
 	/// The held answers to changes, in their order.
 	var editAnswers: [String] { state.withLock { $0.editAnswers } }
@@ -554,11 +567,16 @@ private final class Links: Sendable {
 	let new = String(old.dropLast()) + "B"
 	let change = Task { try await session.edit(number, to: new) }
 	try await until("the change asked") { !pc.editAnswer().isEmpty }
-	// The PC has no whole entry to give: only the answer can tell.
-	link.give(pc.writes(number, as: old, entry: "u1", cut: 100).map { $0 })
+	// The PC gives no whole entry: only the answer can tell.
+	pc.withholdsWhole()
+	link.give(pc.writes(number, as: old, entry: "u1", cut: 100))
 	try await until("its entry") { session.outbox.isEmpty }
+	try await Task.sleep(for: .milliseconds(200))
 	#expect(session.editsNotTaken.isEmpty)
+	// Written down together: the message gone, its change open.
 	await LocalCopy(id: name).flush()
+	let kept = LocalCopy(id: name).conversation("a")
+	#expect(kept?.outbox.isEmpty == true && kept?.editsUnsettled?.map(\.edit.text) == [new])
 	link.give(pc.editAnswer())
 	#expect(try await change.value == false)
 	#expect(session.editsNotTaken.map(\.edit.text) == [new])
@@ -607,4 +625,43 @@ private final class Links: Sendable {
 	#expect(try await second.value)
 	#expect(session.outbox.first?.text == "second change" && session.outbox.first?.editing == nil && session.editsNotTaken.isEmpty)
 	await remote.forget()
+}
+
+/// A change whose outcome is still open when the app ends is asked for again once the session answers a follow after
+/// the restart, also one that brings nothing new.
+@Test @MainActor func anOpenChangeIsAskedForAfterARestart() async throws {
+	let pc = NumberedPC()
+	let (remote, session, link, name) = try await numberedSession(pc)
+	let old = String(repeating: "words of a long message ", count: 20) + "A"
+	session.send(old)
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].submission
+	pc.reads(number)
+	pc.holdsEditAnswers()
+	pc.withholdsWhole()
+	let change = Task { try await session.edit(number, to: String(old.dropLast()) + "B") }
+	try await until("the change asked") { !pc.editAnswer().isEmpty }
+	link.give(pc.writes(number, as: old, entry: "u1", cut: 100))
+	try await until("its entry") { session.outbox.isEmpty }
+	await remote.save()
+	await remote.stop()
+	_ = await change.result
+
+	// The next start: the PC gives whole entries again.
+	let again = NumberedPC()
+	again.adopt(pc)
+	let link2 = HandLink(first: [ready, listed]) { data in
+		let answer = again.respond(data)
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let command = frame["f"] as? [String: Any],
+			command["type"] as? String == "follow"
+		else { return answer }
+		return answer + [#"{"s":7,"f":{"type":"ready","supportsEditQueuedMessage":true}}"#]
+	}
+	let restarted = computer(link2, copy: name)
+	await restarted.start()
+	try await until("the list") { restarted.isCurrent }
+	let reopened = restarted.session(7)
+	try await until("the open change told by the whole entry") { reopened.editsNotTaken.count == 1 }
+	#expect(reopened.editsNotTaken.first?.edit.text.hasSuffix("B") == true)
+	await restarted.forget()
 }
