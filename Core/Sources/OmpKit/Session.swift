@@ -239,6 +239,12 @@ public final class Session {
 	}
 
 	func receive(_ frame: Wire.RpcNotification) {
+		// The session told something of itself after the answer to its follow: the follow took, and a next one need not
+		// wait. Its `ready`, which comes with every answer, does not count.
+		switch frame {
+		case .entry, .status, .live, .tool: if isCurrent { (refusals, notBefore) = (0, nil) }
+		default: break
+		}
 		switch frame {
 		case .snapshot(let frame): apply(frame.snapshot)
 		case .entry(let frame):
