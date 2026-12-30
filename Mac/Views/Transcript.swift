@@ -361,12 +361,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// Near the end: what comes is followed.
 	private var isNearEnd: Bool { contentView.bounds.maxY >= table.bounds.height + contentInsets.bottom - 40 }
 
-	/// The row at the top of the sight, and how far below the top it begins.
+	/// The row the reader sees begin: the first that begins in sight, or the one that fills it. A row whose top is out of
+	/// sight grows above the eye as it wraps anew, so it does not hold the place.
 	private func top() -> (id: String, offset: CGFloat)? {
 		let sight = contentView.bounds
 		let rows = table.rows(in: sight)
 		guard rows.length > 0, rows.location < items.count else { return nil }
-		return (items[rows.location].id, table.rect(ofRow: rows.location).minY - sight.minY)
+		let row = (rows.location..<min(NSMaxRange(rows), items.count)).first { table.rect(ofRow: $0).minY >= sight.minY } ?? rows.location
+		return (items[row].id, table.rect(ofRow: row).minY - sight.minY)
 	}
 
 	private func settle(_ anchor: (id: String, offset: CGFloat)?) {
