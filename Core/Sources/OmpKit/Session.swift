@@ -615,7 +615,13 @@ public final class Session {
 	/// This waiting message can be changed here: the session takes edits, and the message is ours, whose whole text and
 	/// pictures the app has by its number. `status.waiting` tells only a label of the others.
 	public func canEdit(_ submission: String) -> Bool {
-		canEditWaiting && !isAsking && outbox.contains { $0.submission == submission && $0.editing == nil && !$0.isTakingBack }
+		canEditWaiting && !isAsking && waits(submission) && outbox.contains { $0.submission == submission && $0.editing == nil && !$0.isTakingBack }
+	}
+
+	/// It stands in the PC's line, which a session that changes or takes back by number tells whole (`waiting`, absent
+	/// when nothing waits): one the agent has already is out of it, though it may not be written down yet.
+	private func waits(_ submission: String) -> Bool {
+		status.waiting?.contains { $0.submission == submission } == true
 	}
 
 	/// The session's own process takes a waiting message out of its line by its number: its `ready` says
@@ -624,7 +630,7 @@ public final class Session {
 
 	/// This message of ours waits in the PC's line and can be taken out of it here, by its number.
 	public func canTakeBack(_ submission: String) -> Bool {
-		canRemoveWaiting && !isAsking && outbox.contains { $0.submission == submission && $0.isTaken && $0.editing == nil && !$0.isTakingBack }
+		canRemoveWaiting && !isAsking && waits(submission) && outbox.contains { $0.submission == submission && $0.isTaken && $0.editing == nil && !$0.isTakingBack }
 	}
 
 	/// Takes a message of ours out of the PC's line by its number (CONTRACT 3e): text never decides which message goes.

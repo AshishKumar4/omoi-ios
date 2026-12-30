@@ -25,7 +25,12 @@ private struct Key: DeviceKey {
 	// Only our own messages: the others' are known by a label.
 	terminal.send("ours")
 	let ours = try #require(terminal.outbox.first).submission
+	// Only while it stands in the PC's line: one the agent has is out of it.
+	#expect(!terminal.canEdit(ours))
+	try tell(terminal, #"{"type":"status","status":{"waiting":[{"text":"ours","kind":"steering","submission":"\#(ours)"}]}}"#)
 	#expect(terminal.canEdit(ours) && !terminal.canEdit(UUID().uuidString))
+	try tell(terminal, #"{"type":"status","status":{"waiting":null}}"#)
+	#expect(!terminal.canEdit(ours))
 	let rpc = Session(pid: 2, sessionId: "b", connection: Connection(to: pc, key: Key()), copy: copy)
 	try tell(rpc, #"{"type":"ready","protocolVersion":1,"supportsBashExcludeFromContext":true}"#)
 	#expect(!rpc.canEditWaiting)
