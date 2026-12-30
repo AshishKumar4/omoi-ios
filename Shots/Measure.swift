@@ -10,6 +10,7 @@ import SwiftUI
 		opening()
 		scrolling()
 		scrollingSampled()
+		rowsByKind()
 		growing()
 		resting()
 	}
@@ -75,6 +76,47 @@ import SwiftUI
 			if let event = NSApp.nextEvent(matching: .any, until: min(end, Date.now.addingTimeInterval(0.05)), inMode: .default, dequeue: true) {
 				NSApp.sendEvent(event)
 			}
+		}
+	}
+
+	/// What each kind of row costs, ten of each at the column's width: made anew and measured, as the list's sizer does,
+	/// and shown in a hosting view that showed another row of its kind before, as the list's reused cells do.
+	private static func rowsByKind() {
+		let width: CGFloat = 820
+		let code = (1...200).map { "    let value\($0) = compute(\($0)) // step \($0) of the retries" }.joined(separator: "\n")
+		let table = "| Step | What | Where | Time |\n|---|---|---|---|\n" + (1...12).map { "| \($0) | Read the retries of order \($0) | `billing/retry\($0).ts` | \($0) min |" }.joined(separator: "\n")
+		let kinds: [(String, (Int) -> Row)] = [
+			("prompt", { .prompt(id: "p\($0)", Turn.Prompt(text: "Step \($0): what is left of the plan, and where? Keep the old behaviour for the leak test.", images: 0)) }),
+			("paragraphs", { .text(id: "t\($0)", String(repeating: "The leak test counts live workers, so it keeps a pool of its own \($0). ", count: 8) + "\n\n" + String(repeating: "Then every test passes. ", count: 20)) }),
+			("table", { .text(id: "b\($0)", "Here is the plan \($0).\n\n" + table) }),
+			("code of 200 lines", { .text(id: "c\($0)", "The change \($0):\n\n```swift\n" + code + "\n```") }),
+			("thoughts", { .thoughts(id: "h\($0)", ["**Looking at the history** \($0)\nThe pool moved into beforeAll in March, when the leak test was added."], isNewest: false) }),
+		]
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 2000), styleMask: [.borderless], backing: .buffered, defer: false)
+		window.isReleasedWhenClosed = false
+		let cell = NSHostingView(rootView: AnyView(EmptyView()))
+		(cell.sizingOptions, cell.safeAreaRegions) = ([], [])
+		window.contentView = cell
+		defer { window.close() }
+		for (name, row) in kinds {
+			var (made, shown) = ([Double](), [Double]())
+			for index in 0..<10 {
+				let view = AnyView(RowView(row: row(index), context: RowContext()).frame(maxWidth: Transcript.column, alignment: .leading).padding(.horizontal, Transcript.side(for: width)).frame(maxWidth: .infinity))
+				var start = CACurrentMediaTime()
+				let sizer = NSHostingController(rootView: view)
+				(sizer.sizingOptions, sizer.safeAreaRegions) = ([], [])
+				let height = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+				made.append((CACurrentMediaTime() - start) * 1000)
+				start = CACurrentMediaTime()
+				cell.rootView = view
+				cell.frame = CGRect(x: 0, y: 0, width: width, height: height)
+				cell.layoutSubtreeIfNeeded()
+				cell.display()
+				CATransaction.flush()
+				shown.append((CACurrentMediaTime() - start) * 1000)
+			}
+			report("row \(name), made and measured", made, over: "10 rows")
+			report("row \(name), shown in a used cell", shown, over: "10 rows")
 		}
 	}
 

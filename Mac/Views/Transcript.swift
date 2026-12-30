@@ -35,7 +35,7 @@ struct Transcript: NSViewRepresentable {
 
 /// The list itself. Each row is a SwiftUI view in a cell, measured once for each width and each change of what it shows.
 final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
-	private let table = NSTableView()
+	private let table = Table()
 	private let sizer = NSHostingController(rootView: AnyView(EmptyView()))
 	/// The table is asking its delegate now: for the witness of what changes it meanwhile.
 	private var asked = 0
@@ -91,6 +91,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	init() {
 		super.init(frame: .zero)
 		sizer.safeAreaRegions = []
+		table.isAsking = { [weak self] in (self?.asked ?? 0) > 0 }
 		let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("rows"))
 		column.resizingMask = .autoresizingMask
 		table.addTableColumn(column)
@@ -386,6 +387,47 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			super.layout()
 			host.frame = bounds
 		}
+	}
+
+	/// The list's table. In a Debug build it says once, with the stack, what lays it out or changes it while it asks its
+	/// delegate: the list's own changes are not it (its witness stayed silent while AppKit warned).
+	private final class Table: NSTableView {
+		var isAsking: () -> Bool = { false }
+
+		#if DEBUG
+			private static var isWitnessed = false
+
+			private func witness(_ what: String) {
+				guard isAsking(), !Self.isWitnessed else { return }
+				Self.isWitnessed = true
+				print("transcript table: \(what) while it asks its delegate\n" + Thread.callStackSymbols.prefix(48).joined(separator: "\n"))
+			}
+
+			override func tile() {
+				witness("tile")
+				super.tile()
+			}
+
+			override func setFrameSize(_ size: NSSize) {
+				witness("a new size")
+				super.setFrameSize(size)
+			}
+
+			override func noteHeightOfRows(withIndexesChanged indexes: IndexSet) {
+				witness("heights noted")
+				super.noteHeightOfRows(withIndexesChanged: indexes)
+			}
+
+			override func reloadData() {
+				witness("reload")
+				super.reloadData()
+			}
+
+			override func layout() {
+				witness("layout")
+				super.layout()
+			}
+		#endif
 	}
 
 	// MARK: Where it is
