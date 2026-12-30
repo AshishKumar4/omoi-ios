@@ -167,6 +167,12 @@ public final class Remote {
 		return session
 	}
 
+	/// The session as the app has it, not opened by asking: what shows of it in the frame that opens it.
+	public func known(_ first: Int) -> Session? {
+		let pid = current(first)
+		return open[pid] ?? list[pid]?.sessionId.flatMap { id in rested.last { $0.sessionId == id } }
+	}
+
 	/// Something came of it since the owner last looked.
 	public func isNew(_ session: HubSession) -> Bool {
 		guard session.status == .idle, let id = session.sessionId else { return false }
