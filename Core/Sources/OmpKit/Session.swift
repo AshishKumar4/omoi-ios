@@ -372,6 +372,9 @@ public final class Session {
 		if knowsNumbers { listed(afterFollow: true) } else { inLine(); settle() }
 		isCurrent = true
 		save()
+		// Changes whose outcome is still open are asked after every follow the session answered, also one that brought
+		// nothing new: a restart or a lost answer leaves them there.
+		resolveUnsettled()
 		Task {
 			await fillGap()
 			await deliver()
@@ -657,10 +660,10 @@ public final class Session {
 		save()
 	}
 
+	/// The caller writes it down, together with what else settled.
 	private func notTaken(_ submission: String, _ change: Pending.Edit) {
 		guard !editsNotTaken.contains(where: { $0.submission == submission }) else { return }
 		editsNotTaken.append(EditNotTaken(submission: submission, edit: change, why: .late))
-		save()
 	}
 
 	public func discard(_ message: Pending.ID) {
@@ -679,10 +682,21 @@ public final class Session {
 	/// tell, once the PC took it; or, in other words as a template is or as pictures only, a user message that came after
 	/// it was taken and the agent's answer after that.
 	private func arrived(_ received: [Entry]) {
+		var settled = false
+		defer {
+			// What its entry settled is written down at once, together: the message gone, its change's outcome kept.
+			if settled {
+				save()
+				resolveUnsettled()
+			}
+		}
 		for entry in received {
 			if let number = entry.submitted {
-				if let message = outbox.first(where: { $0.submission == number }) { settle(message, by: entry) }
-				outbox.removeAll { $0.submission == number }
+				if let message = outbox.first(where: { $0.submission == number }) {
+					settle(message, by: entry)
+					outbox.removeAll { $0.submission == number }
+					settled = true
+				}
 				continue
 			}
 			guard !knowsNumbers else { continue }
@@ -783,6 +797,7 @@ public final class Session {
 			for message in outbox { if let entry = there[message.submission] { settle(message, by: entry) } }
 			outbox.removeAll { there[$0.submission] != nil }
 			listed(afterFollow: true)
+			save()
 			resolveUnsettled()
 		} else {
 			settle()
@@ -791,15 +806,15 @@ public final class Session {
 
 	/// A message with a change whose answer has not come is in the conversation: its entry tells whether the change took,
 	/// unless it came so cut that the old words would come the same; then the answer tells, or the whole entry.
+	/// The caller takes the message out and writes both down together.
 	private func settle(_ message: Pending, by entry: Entry) {
 		guard let change = message.editing else { return }
 		switch Pending.outcome(of: change.text, was: message.text, by: entry) {
 		case .took: break
 		case .notTaken: notTaken(message.submission, change)
 		case .unknown:
+			guard !editsUnsettled.contains(where: { $0.edit.id == change.id }) else { return }
 			editsUnsettled.append(EditUnsettled(submission: message.submission, edit: change, entry: entry.id))
-			save()
-			resolveUnsettled()
 		}
 	}
 
