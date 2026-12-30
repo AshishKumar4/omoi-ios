@@ -61,7 +61,8 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 	control.end(try #require(control.ending))
 	try await until("both commands") { link.sent(op: "terminal").count { $0["do"] as? String == "command" } == 2 }
 	let commands = link.sent(op: "terminal").filter { $0["do"] as? String == "command" }.map { "\($0["command"]!) \(($0["pane"] as? [String: Any])?["id"] ?? "") \(($0["pane"] as? [String: Any])?["pid"] ?? "")" }
-	#expect(commands == ["kill-pane a.1@1%3 103", "kill-pane -a a.1@1%2 102"])
+	// Each goes on its own: in either order.
+	#expect(commands.sorted() == ["kill-pane -a a.1@1%2 102", "kill-pane a.1@1%3 103"])
 
 	// A new window opens where tmux says it made it.
 	var opened: [String] = []

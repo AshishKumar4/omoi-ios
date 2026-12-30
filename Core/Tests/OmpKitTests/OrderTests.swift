@@ -285,9 +285,31 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	#expect(session.draft?.text == "kept words" && session.outbox.isEmpty)
 	#expect(remote.draftsForNewSessions.map(\.text) == ["for a new one"])
 	#expect(session.takeDraft()?.text == "kept words" && session.draft == nil)
+	// Until it is sent or let go, a quit does not lose it.
+	await copy.flush()
+	#expect(copy.startingNotes().map(\.pid).sorted() == [5, 6])
+	session.settleDraft()
 	await copy.flush()
 	#expect(copy.startingNotes().map(\.pid) == [6])
 	try await Task.sleep(for: .milliseconds(300))
 	#expect(link.prompts.isEmpty)
+	await remote.forget()
+}
+
+/// A computer that will not open a session (it has as many open for this app as it allows) is not asked again and again:
+/// each try waits twice as long as the one before.
+@Test @MainActor func aRefusedOpeningIsNotAskedForAgainAtOnce() async throws {
+	let link = HandLink(first: [ready, sessions([(7, "a")])]) { data in
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], frame["op"] as? String == "open", let pid = frame["pid"] as? Int else { return [] }
+		return [#"{"t":"closed","pid":\#(pid)}"#]
+	}
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let session = remote.session(7)
+	try await Task.sleep(for: .seconds(3.5))
+	// At once, after 2 s, and none more before 2 + 4 s.
+	#expect(link.sent(op: "open").count <= 2)
+	#expect(!session.isCurrent)
 	await remote.forget()
 }

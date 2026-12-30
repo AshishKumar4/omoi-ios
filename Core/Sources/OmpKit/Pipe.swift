@@ -41,7 +41,11 @@
 
 		public init(_ command: Command) {
 			self.command = command
+			_ = Self.writesFailQuietly
 		}
+
+		/// A write to a hub that has ended fails with an error; by default the system would end the whole app for it.
+		private static let writesFailQuietly: Void = { signal(SIGPIPE, SIG_IGN) }()
 
 		/// Starts the process, and waits for the hub to say it is ready. What a login shell prints before that is no frame.
 		public func open() async throws {
@@ -93,8 +97,9 @@
 			guard process.isRunning else { return false }
 			guard command.isSSH else { return true }
 			let asked = ContinuousClock.now
-			// No request of that name exists: the hub answers that it does not know it, at once.
-			try? await send(Data(#"{"id":"alive","op":"alive"}"#.utf8))
+			// No request of that name exists: the hub answers that it does not know it, at once. The question waits behind
+			// what is being written, which a full pipe can hold up for good: the time runs from now all the same.
+			Task { try? await send(Data(#"{"id":"alive","op":"alive"}"#.utf8)) }
 			while asked.duration(to: .now) < .seconds(seconds) {
 				if state.withLock({ $0.heard > asked }) { return true }
 				try? await Task.sleep(for: .milliseconds(50))
@@ -103,10 +108,11 @@
 			return false
 		}
 
-		/// The end of its input ends the hub at once; ssh is ended as well, which may wait for a network that is gone.
+		/// The end of its input ends the hub at once; ssh is ended as well, which may wait for a network that is gone. The
+		/// process is ended first: a write held up by a full pipe fails then, and what waits behind it goes.
 		public func close() {
-			writes.async { [input] in try? input.fileHandleForWriting.close() }
 			if process.isRunning { process.terminate() }
+			writes.async { [input] in try? input.fileHandleForWriting.close() }
 			read(Data())
 		}
 

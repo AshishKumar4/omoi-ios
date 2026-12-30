@@ -102,6 +102,15 @@ public final class Session {
 	var hasSent: () async -> Void = {}
 	/// A follow of it is on its way.
 	@ObservationIgnored var isFollowed = false
+	/// Follows the computer refused or closed one after another, and when the next may be asked for.
+	@ObservationIgnored var refusals = 0
+	@ObservationIgnored var notBefore: ContinuousClock.Instant?
+
+	/// The computer would not follow it: the next try waits twice as long as the one before, up to half a minute.
+	func refused() {
+		refusals += 1
+		notBefore = .now + .seconds(min(30, pow(2, Double(refusals))))
+	}
 	/// The next try of a message that could not be written down.
 	@ObservationIgnored private var again: Task<Void, Never>?
 	/// The phone keeps a copy, which an empty conversation has to replace.
@@ -113,6 +122,8 @@ public final class Session {
 	@ObservationIgnored private(set) var draft: StartingNote?
 	/// A starting note holds messages of this session that its conversation's copy does not yet.
 	@ObservationIgnored private var isNoted = false
+	/// The process whose note of before a restart is in a composer now.
+	@ObservationIgnored private var heldNote: Int?
 	/// The copy could not be read, so it must not be replaced by what is known without it.
 	private var isCopyClosed = false
 	/// Something waits to be sent that the PC has not refused.
@@ -173,12 +184,20 @@ public final class Session {
 	/// Shows what was written here before a restart as a draft, never as a message that goes out by itself.
 	func restore(_ note: StartingNote) { draft = note }
 
-	/// The draft of before a restart, for the composer; it is let go here.
+	/// The draft of before a restart, for the composer, once. Its note stays on disk until `settleDraft()`: until it is
+	/// sent or let go, a quit does not lose it.
 	public func takeDraft() -> (text: String, images: [Data])? {
 		guard let draft else { return nil }
 		self.draft = nil
-		copy.removeNote(of: draft.pid)
+		heldNote = draft.pid
 		return (draft.text, draft.messages.flatMap(\.images))
+	}
+
+	/// The draft of before a restart was sent, or let go.
+	public func settleDraft() {
+		guard let pid = heldNote else { return }
+		heldNote = nil
+		copy.removeNote(of: pid)
 	}
 
 	func receive(_ frame: Wire.RpcNotification) {

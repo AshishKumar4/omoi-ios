@@ -38,8 +38,9 @@ enum Place: Codable, Hashable {
 				}
 				return PipeLink(command)
 			}
-		// A network can go away under ssh without a word; a new way out of the Mac is worth a question.
-		case .ssh(let host): Connection(watching: [.route]) { PipeLink(.ssh(host)) }
+		// A network can go away under ssh without a word, also after a sleep on the same network: a new way out of the Mac,
+		// and a silence, are worth a question.
+		case .ssh(let host): Connection(watching: [.route, .silence]) { PipeLink(.ssh(host)) }
 		case .paired(let pc, let stored):
 			if let key = try? EnclaveKey(stored: stored) {
 				Connection(to: pc, key: key)
@@ -103,7 +104,11 @@ enum Place: Codable, Hashable {
 		guard shown[id] == 0 else { return }
 		shown[id] = nil
 		remote.look(at: session.pid)
-		Task { await remote.close(session.pid) }
+		// A part that takes it meanwhile, as when parts are rearranged, keeps it: it is let go only if none shows it then.
+		Task { [weak self] in
+			guard let self, shown[id] == nil else { return }
+			await remote.close(session)
+		}
 	}
 }
 

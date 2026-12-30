@@ -1,4 +1,6 @@
 import AppKit
+import Metal
+import QuartzCore
 import OmpKit
 import SwiftUI
 
@@ -36,26 +38,71 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 		// Long enough for what is fetched and laid out after the first pass.
 		for _ in 0..<6 {
 			window.displayIfNeeded()
+			CATransaction.flush()
 			RunLoop.main.run(until: .now + 0.25)
 		}
 		then(window)
 		for _ in 0..<4 {
 			window.displayIfNeeded()
+			CATransaction.flush()
 			RunLoop.main.run(until: .now + 0.25)
 		}
 		for computer in desk.computers {
 			let remote = computer.remote
 			print(name, computer.id, remote.state, "current:", remote.isCurrent, "sessions:", remote.sessions.count, "terminals:", remote.terminals.count)
 		}
-		guard let frame = host.superview else { continue }
-		for (way, picture) in [("layer", layerPicture(of: frame, scale: window.backingScaleFactor)), ("cache", cachedPicture(of: frame))] {
+		if ProcessInfo.processInfo.environment["OMOI_LAYERS"] != nil, let layer = host.layer { describe(layer, depth: 0) }
+		for (way, picture) in [("composite", composited(host, scale: window.backingScaleFactor))] {
 			guard let picture else { continue }
-			let file = folder.appending(path: "\(name)-\(dark ? "dark" : "light")\(way == "layer" ? "" : "-cache").png")
+			let file = folder.appending(path: "\(name)-\(dark ? "dark" : "light")\(way == "layer" ? "" : "-" + way).png")
 			try? picture.representation(using: .png, properties: [:])?.write(to: file)
 			print("wrote", file.lastPathComponent, picture.pixelsWide, "x", picture.pixelsHigh)
 		}
 		window.close()
 	}
+}
+
+/// The layer tree as the window server composites it, drawn by Core Animation's own renderer into a texture. The
+/// view's layer is taken out of the window for it: the window is closed right after.
+@MainActor func composited(_ view: NSView, scale: CGFloat) -> NSBitmapImageRep? {
+	guard let layer = view.layer, let device = MTLCreateSystemDefaultDevice() else { return nil }
+	let size = view.bounds.size
+	let (width, height) = (Int(size.width * scale), Int(size.height * scale))
+	let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+	description.usage = [.renderTarget, .shaderRead]
+	description.storageMode = .shared
+	guard let texture = device.makeTexture(descriptor: description), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+	layer.removeFromSuperlayer()
+	let root = CALayer()
+	root.frame = CGRect(x: 0, y: 0, width: width, height: height)
+	layer.position = CGPoint(x: size.width / 2, y: size.height / 2)
+	root.sublayerTransform = CATransform3DMakeScale(scale, scale, 1)
+	root.addSublayer(layer)
+	let renderer = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace as String: space])
+	renderer.layer = root
+	renderer.bounds = root.bounds
+	CATransaction.flush()
+	renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+	renderer.addUpdate(renderer.bounds)
+	renderer.render()
+	renderer.endFrame()
+	// The renderer commits its work to the GPU; an empty buffer of a queue behind it is done after it.
+	if let queue = device.makeCommandQueue(), let buffer = queue.makeCommandBuffer() {
+		buffer.commit()
+		buffer.waitUntilCompleted()
+	}
+	Thread.sleep(forTimeInterval: 0.3)
+	guard let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: width * 4, bitsPerPixel: 32),
+		let bytes = picture.bitmapData
+	else { return nil }
+	// The texture's first row is the bottom of the picture; a picture's first row is its top.
+	let row = width * 4
+	for y in 0..<height {
+		texture.getBytes(bytes + (height - 1 - y) * row, bytesPerRow: row, from: MTLRegionMake2D(0, y, width, 1), mipmapLevel: 0)
+	}
+	// BGRA to RGBA.
+	for index in stride(from: 0, to: width * height * 4, by: 4) { (bytes[index], bytes[index + 2]) = (bytes[index + 2], bytes[index]) }
+	return picture
 }
 
 /// What the view draws itself; layers whose contents SwiftUI sets directly are missing.
@@ -66,19 +113,28 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 }
 
 /// The layer tree as it would be composited: also what SwiftUI puts into layers itself.
-@MainActor func layerPicture(of view: NSView, scale: CGFloat) -> NSBitmapImageRep? {
+@MainActor func layerPicture(of view: NSView, scale: CGFloat, flip: Bool) -> NSBitmapImageRep? {
 	guard let layer = view.layer else { return nil }
 	let size = view.bounds.size
 	guard let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
 		let context = NSGraphicsContext(bitmapImageRep: picture)?.cgContext
 	else { return nil }
 	context.scaleBy(x: scale, y: scale)
-	if layer.isGeometryFlipped || view.isFlipped {
+	if flip {
 		context.translateBy(x: 0, y: size.height)
 		context.scaleBy(x: 1, y: -1)
 	}
 	layer.render(in: context)
 	return picture
+}
+
+/// The layer tree, to see what a capture can draw.
+@MainActor func describe(_ layer: CALayer, depth: Int) {
+	guard depth < 3 else { return }
+	let contents = layer.contents.map { "\(type(of: $0))" } ?? "-"
+	let ground = layer.backgroundColor.flatMap { $0.components?.map { String(format: "%.2f", $0) }.joined(separator: ",") } ?? "-"
+	print(String(repeating: "  ", count: depth) + "\(type(of: layer)) \(Int(layer.frame.minX)),\(Int(layer.frame.minY)) \(Int(layer.bounds.width))x\(Int(layer.bounds.height)) contents:\(contents) bg:\(ground) z:\(layer.zPosition) filters:\(layer.filters?.count ?? 0) comp:\(layer.compositingFilter.map { "\($0)" } ?? "-") mask:\(layer.mask != nil)")
+	for sub in (layer.sublayers ?? []).prefix(depth == 0 ? 60 : 6) { describe(sub, depth: depth + 1) }
 }
 
 extension NSView {

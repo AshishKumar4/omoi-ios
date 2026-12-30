@@ -14,10 +14,7 @@ struct Composer: View {
 	let name: String
 	let isFocused: Bool
 	let controls: () -> Void
-	@State private var text = ""
-	@State private var pictures: [Picture] = []
-	/// Pictures being read from what was pasted: nothing is sent until they are in, or they would join the next message.
-	@State private var reading = 0
+	private let drafts = Drafts.shared
 	@State private var commands: [Wire.AvailableSlashCommand] = []
 	@State private var stopping = false
 	@State private var isTargeted = false
@@ -25,22 +22,11 @@ struct Composer: View {
 	@Environment(\.takesKeyboard) private var takesKeyboard
 	@Environment(\.keyboardAsked) private var keyboardAsked
 
-	private struct Picture: Identifiable {
-		let id = UUID()
-		var data: Data
-		var preview: NSImage
-
-		/// Models read no more than about 1568 points; the rest would only cost data.
-		init?(_ data: Data) {
-			guard let sent = data.jpeg(within: 1568), let preview = NSImage(data: sent) else { return nil }
-			(self.data, self.preview) = (sent, preview)
-		}
-	}
-
-	/// What was written in each conversation of each computer and not sent, for as long as the app runs. A draft stays
-	/// with its conversation: when the session goes on with another one, the other's draft takes its place.
-	private static var drafts: [String: (text: String, pictures: [Picture])] = [:]
-	private func key(_ conversation: String?) -> String { "\(computer)/\(conversation ?? "\(session.pid)")" }
+	/// The draft shown here: that of the conversation, or of the process while it has none yet.
+	private var key: String { Drafts.key(computer: computer, session: session) }
+	private var text: String { drafts[key].text }
+	private var pictures: [Drafts.Picture] { drafts[key].pictures }
+	private var typed: Binding<String> { Binding(get: { drafts[key].text }, set: { drafts[key].text = $0 }) }
 
 	private var isWorking: Bool { session.status.working == true && session.isCurrent }
 	private var isEmpty: Bool { pictures.isEmpty && text.allSatisfy(\.isWhitespace) }
@@ -55,7 +41,7 @@ struct Composer: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 6) {
 			ForEach(suggestions, id: \.name) { command in
-				Button { text = "/\(command.name) " } label: {
+				Button { drafts[key].text = "/\(command.name) " } label: {
 					HStack(spacing: 10) {
 						Text("/\(command.name)").font(.system(size: 12.5, weight: .semibold, design: .monospaced))
 						if let description = command.description { Text(description).font(.system(size: 12)).foregroundStyle(Color.quiet).lineLimit(1) }
@@ -71,7 +57,7 @@ struct Composer: View {
 					ForEach(pictures) { picture in
 						Image(nsImage: picture.preview).resizable().scaledToFill().frame(width: 52, height: 52).clipShape(.rect(cornerRadius: 9))
 							.overlay(alignment: .topTrailing) {
-								Button("Remove picture", systemImage: "xmark.circle.fill") { pictures.removeAll { $0.id == picture.id } }
+								Button("Remove picture", systemImage: "xmark.circle.fill") { drafts[key].pictures.removeAll { $0.id == picture.id } }
 									.labelStyle(.iconOnly).symbolRenderingMode(.palette).foregroundStyle(Color.inverse, Color.ink).buttonStyle(.plain).padding(2)
 							}
 					}
@@ -79,14 +65,14 @@ struct Composer: View {
 			}
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
 				Text("›").font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(Color.accent)
-				TextField(isWorking ? "Steer \(name)" : "Message \(name)", text: $text, axis: .vertical)
+				TextField(isWorking ? "Steer \(name)" : "Message \(name)", text: typed, axis: .vertical)
 					.textFieldStyle(.plain)
 					.font(.system(size: 14))
 					.lineLimit(1...12)
 					.focused($hasKeyboard)
 					.onKeyPress(.return, phases: .down) { press in
 						if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
-							text += "\n"
+							drafts[key].text += "\n"
 							return .handled
 						}
 						send()
@@ -96,7 +82,7 @@ struct Composer: View {
 					.onSubmit(send)
 					.onKeyPress(.tab) {
 						guard let first = suggestions.first else { return .ignored }
-						text = "/\(first.name) "
+						drafts[key].text = "/\(first.name) "
 						return .handled
 					}
 					.onPasteCommand(of: [.image, .fileURL], perform: paste)
@@ -126,19 +112,19 @@ struct Composer: View {
 		.overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isTargeted ? Color.accent : hasKeyboard ? Color.accent.opacity(0.35) : Color.hair, lineWidth: isTargeted ? 1.5 : 0.8) }
 		.dropDestination(for: Data.self, action: { items, _ in add(items) }, isTargeted: { isTargeted = $0 })
 		.onAppear {
-			(text, pictures) = Self.drafts[key(session.sessionId)] ?? ("", [])
-			// What was written here before the app ended, while the session was starting: a draft again.
-			if let draft = session.takeDraft() {
-				text = [text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
-				pictures += draft.images.compactMap(Picture.init)
+			drafts.settle(computer: computer, session: session)
+			// What was written here before the app ended, while the session was starting: a draft again. Its note stays on
+			// disk until it is sent or let go.
+			if let recovered = session.takeDraft() {
+				drafts[key].text = [text, recovered.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+				drafts[key].pictures += recovered.images.compactMap(Drafts.Picture.init)
+				drafts[key].recovered = session
 			}
 			hasKeyboard = isFocused
 		}
-		.onChange(of: session.sessionId) { before, now in
-			keep(for: before)
-			(text, pictures) = Self.drafts[key(now)] ?? ("", [])
-		}
-		.onDisappear { keep(for: session.sessionId) }
+		// The session learned its first conversation: what was written while it started is that conversation's draft.
+		.onChange(of: session.sessionId) { drafts.settle(computer: computer, session: session) }
+		.onChange(of: isEmpty) { if isEmpty, let recovered = drafts[key].recovered { recovered.settleDraft(); drafts[key].recovered = nil } }
 		.onChange(of: isFocused) { hasKeyboard = isFocused }
 		.onChange(of: hasKeyboard) { if hasKeyboard { takesKeyboard() } }
 		.onChange(of: keyboardAsked) { if isFocused { hasKeyboard = true } }
@@ -147,38 +133,89 @@ struct Composer: View {
 		}
 	}
 
-	private func keep(for conversation: String?) {
-		Self.drafts[key(conversation)] = text.isEmpty && pictures.isEmpty ? nil : (text, pictures)
-	}
-
+	/// Nothing goes while a pasted picture is still being read: it would join the next message.
 	private func send() {
-		guard !isEmpty, reading == 0 else { return }
-		session.send(text.trimmingCharacters(in: .whitespacesAndNewlines), images: pictures.map(\.data))
-		text = ""
-		pictures = []
-		Self.drafts[key(session.sessionId)] = nil
+		let draft = drafts[key]
+		guard !isEmpty, draft.reading == 0 else { return }
+		session.send(draft.text.trimmingCharacters(in: .whitespacesAndNewlines), images: draft.pictures.map(\.data))
+		draft.recovered?.settleDraft()
+		drafts[key] = Drafts.Draft()
 	}
 
-	/// A pasted picture belongs to the draft it was pasted into, also when another conversation shows by the time it is
-	/// read.
+	/// A pasted picture goes to the draft it was pasted into, whichever composer shows that draft by the time it is read.
 	private func paste(_ providers: [NSItemProvider]) {
-		let draft = key(session.sessionId)
+		let (drafts, key) = (drafts, key)
 		for provider in providers {
-			reading += 1
+			drafts[key].reading += 1
 			_ = provider.loadDataRepresentation(for: .image) { data, _ in
 				Task { @MainActor in
-					reading -= 1
-					guard let data, let picture = Picture(data) else { return }
-					if key(session.sessionId) == draft { pictures.append(picture) } else { Self.drafts[draft, default: ("", [])].pictures.append(picture) }
+					// The draft may have moved to the conversation the session learned meanwhile.
+					let key = drafts.current(key)
+					drafts[key].reading -= 1
+					if let data, let picture = Drafts.Picture(data) { drafts[key].pictures.append(picture) }
 				}
 			}
 		}
 	}
 
 	private func add(_ items: [Data]) -> Bool {
-		let added = items.compactMap(Picture.init)
-		pictures += added
+		let added = items.compactMap(Drafts.Picture.init)
+		drafts[key].pictures += added
 		return !added.isEmpty
+	}
+}
+
+/// What was written in each conversation of each computer and not sent, for as long as the app runs. A draft stays with
+/// its conversation: when the session goes on with another one, the other's draft takes its place.
+@MainActor @Observable final class Drafts {
+	static let shared = Drafts()
+
+	struct Picture: Identifiable {
+		let id = UUID()
+		var data: Data
+		var preview: NSImage
+
+		/// Models read no more than about 1568 points; the rest would only cost data.
+		init?(_ data: Data) {
+			guard let sent = data.jpeg(within: 1568), let preview = NSImage(data: sent) else { return nil }
+			(self.data, self.preview) = (sent, preview)
+		}
+	}
+
+	struct Draft {
+		var text = ""
+		var pictures: [Picture] = []
+		/// Pictures still being read from a paste.
+		var reading = 0
+		/// The session whose draft of before a restart is in it: its note goes once it is sent or let go.
+		var recovered: Session?
+	}
+
+	private var all: [String: Draft] = [:]
+	/// Where the draft of a starting session went once it knew its conversation.
+	private var moved: [String: String] = [:]
+
+	func current(_ key: String) -> String { moved[key] ?? key }
+
+	subscript(key: String) -> Draft {
+		get { all[key] ?? Draft() }
+		set { all[key] = newValue }
+	}
+
+	/// The draft of a session's conversation, or of its process while it has none.
+	static func key(computer: String, session: Session) -> String { "\(computer)/\(session.sessionId ?? "pid-\(session.pid)")" }
+
+	/// What was written in the process before it knew its conversation belongs to that conversation now.
+	func settle(computer: String, session: Session) {
+		let starting = "\(computer)/pid-\(session.pid)"
+		guard session.sessionId != nil, let early = all.removeValue(forKey: starting) else { return }
+		moved[starting] = Self.key(computer: computer, session: session)
+		var draft = self[Self.key(computer: computer, session: session)]
+		draft.text = [draft.text, early.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+		draft.pictures += early.pictures
+		draft.reading += early.reading
+		draft.recovered = draft.recovered ?? early.recovered
+		self[Self.key(computer: computer, session: session)] = draft
 	}
 }
 

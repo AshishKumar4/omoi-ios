@@ -114,6 +114,16 @@
 		try await silent.open()
 		#expect(await !silent.answers(within: 0.5))
 		await #expect(throws: (any Error).self) { while true { _ = try await silent.receive() } }
+
+		// A hub that reads nothing more: a big paste fills the pipe and holds its write up for good. The question does not
+		// wait behind it, and closing ends the write.
+		let stuck = PipeLink(.init(executable: URL(filePath: "/bin/sh"), arguments: ["-c", "\(ready); exec sleep 5"], environment: nil, place: "c", isSSH: true))
+		try await stuck.open()
+		let paste = Task { try await stuck.send(Data(repeating: 0x61, count: 4 << 20)) }
+		let asked = ContinuousClock.now
+		#expect(await !stuck.answers(within: 0.5))
+		#expect(asked.duration(to: .now) < .seconds(3))
+		await #expect(throws: (any Error).self) { try await paste.value }
 	}
 
 	/// What a shell or ssh wrote last says why a computer is away: as a sentence where the case is known, and the

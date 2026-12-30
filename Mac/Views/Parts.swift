@@ -116,9 +116,11 @@ struct PartPane: View {
 				if let session = computer.session(for: item) {
 					if part.showsTerminal, preview == nil, case let (terminal, pane)? = computer.terminal(of: session) {
 						TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: false)
-							.id(terminal.id)
+							// Ids are only unique within one computer: what a view holds belongs to its computer.
+							.id("\(computer.id)/\(terminal.id)")
 					} else {
 						OpenSession(computer: computer, pid: session.pid, workspace: workspace, isFocused: isFocused)
+							.id("\(computer.id)/\(session.pid)")
 					}
 				} else {
 					Gone(computer: computer, what: "This session is not running any more.") { workspace.forget(item) }
@@ -126,7 +128,7 @@ struct PartPane: View {
 			case .terminal:
 				if let terminal = computer.terminal(for: item), let pane = terminal.activePane {
 					TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: preview != nil)
-						.id("\(terminal.id)\(preview != nil)")
+						.id("\(computer.id)/\(terminal.id)/\(preview != nil)")
 				} else if computer.remote.isCurrent {
 					Gone(computer: computer, what: "This terminal is closed.") { workspace.forget(item) }
 				} else {
@@ -153,7 +155,6 @@ private struct OpenSession: View {
 		}
 		.onAppear { session = computer.show(pid) }
 		.onDisappear { if let session { computer.hide(session) } }
-		.id(pid)
 	}
 }
 

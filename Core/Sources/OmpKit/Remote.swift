@@ -193,7 +193,7 @@ public final class Remote {
 				let kept = made(session.pid, session.sessionId)
 				warmed = kept
 				kept.isFollowed = true
-				try? await kept.follow()
+				do { try await kept.follow() } catch LinkError.disconnected {} catch { kept.refused() }
 				kept.isFollowed = false
 				warmed = nil
 				// Unless it was opened for real meanwhile, and goes on as any open one; or has something to send first.
@@ -220,6 +220,12 @@ public final class Remote {
 	/// The session is not on screen any more. It is followed until what waits to be sent has gone out.
 	public func close(_ first: Int) async {
 		guard let session = open[current(first)] else { return }
+		await close(session)
+	}
+
+	/// That very session is not on screen any more; another one in its process is not touched.
+	public func close(_ session: Session) async {
+		guard open[session.pid] === session else { return }
 		session.isOnScreen = false
 		await letGo(session)
 	}
@@ -386,19 +392,22 @@ public final class Remote {
 	/// The one rule of following: a session that is open, in the list of this connection and not current is followed,
 	/// one follow at a time. Each change of the list applies it to every open session, so one that comes back in the
 	/// list is followed again whenever that is.
+	///
+	/// A follow the computer refused or closed is tried again after a wait that doubles each time, up to half a minute:
+	/// a computer that has as many sessions open for this app as it allows is not asked again and again.
 	private func follow(_ session: Session) {
 		guard open[session.pid] === session, isCurrent, list[session.pid] != nil, !session.isCurrent, !session.isFollowed else { return }
 		session.isFollowed = true
 		Task {
-			let failed: Bool
-			do {
-				try await session.follow()
-				failed = false
-			} catch LinkError.disconnected {
-				// The next connection's list follows it again.
-				failed = false
-			} catch { failed = true }
-			if failed { try? await Task.sleep(for: .seconds(2)) }
+			if let notBefore = session.notBefore { try? await Task.sleep(until: notBefore) }
+			if open[session.pid] === session, isCurrent, list[session.pid] != nil, !session.isCurrent {
+				do {
+					try await session.follow()
+					(session.refusals, session.notBefore) = (0, nil)
+				} catch LinkError.disconnected {
+					// The next connection's list follows it again.
+				} catch { session.refused() }
+			}
 			session.isFollowed = false
 			follow(session)
 		}
@@ -457,10 +466,8 @@ public final class Remote {
 		case .closed(let pid):
 			guard let session = open[pid] else { return }
 			session.interrupted()
-			Task {
-				try? await Task.sleep(for: .seconds(1))
-				follow(session)
-			}
+			// A follow on its way hears it too; after a refusal the next one waits.
+			follow(session)
 		}
 	}
 }

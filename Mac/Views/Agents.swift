@@ -77,6 +77,10 @@ private struct AgentTranscript: View {
 	@State private var closed: Set<String> = []
 	@State private var message = ""
 	@State private var problem: String?
+	/// A message to the agent on its way: it stays in the line until the agent has it.
+	@State private var steering = false
+	/// Why the last message or stop did not arrive; it stays until the next try.
+	@State private var refused: String?
 
 	private var agent: Wire.FollowAgent? { session.status.agents?.first { $0.id == id } }
 	private var isRunning: Bool { agent?.isRunning ?? false }
@@ -97,14 +101,24 @@ private struct AgentTranscript: View {
 				.frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.defaultScrollAnchor(.bottom)
-			if isRunning {
-				HStack(spacing: 10) {
-					TextField("Message \(id)", text: $message).textFieldStyle(.plain).onSubmit(steer)
-					Button("Stop", systemImage: "stop.fill") { run(Wire.Command.CancelSubagent(subagentId: id)) }.labelStyle(.iconOnly).foregroundStyle(Color.bad).buttonStyle(.plain)
+			if isRunning || !message.isEmpty {
+				VStack(alignment: .leading, spacing: 6) {
+					if let refused {
+						HStack(spacing: 8) {
+							Text("Not sent: \(refused)").foregroundStyle(Color.bad)
+							if !message.isEmpty, isRunning { Button("Try Again", action: steer).buttonStyle(.plain).foregroundStyle(Color.accent) }
+						}
+						.font(.system(size: 12))
+					}
+					HStack(spacing: 10) {
+						TextField("Message \(id)", text: $message).textFieldStyle(.plain).onSubmit(steer).disabled(steering)
+						if steering { ProgressView().controlSize(.small) }
+						Button("Stop", systemImage: "stop.fill") { run(Wire.Command.CancelSubagent(subagentId: id)) }.labelStyle(.iconOnly).foregroundStyle(Color.bad).buttonStyle(.plain).disabled(!isRunning)
+					}
+					.font(.system(size: 13.5))
+					.padding(12)
+					.background(Color.card, in: .rect(cornerRadius: 10))
 				}
-				.font(.system(size: 13.5))
-				.padding(12)
-				.background(Color.card, in: .rect(cornerRadius: 10))
 				.padding(14)
 			}
 		}
@@ -124,14 +138,26 @@ private struct AgentTranscript: View {
 		}
 	}
 
+	/// The message stays in the line until the agent has it; refused, it stays with the reason, to try again.
 	private func steer() {
 		let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard !text.isEmpty else { return }
-		message = ""
-		run(Wire.Command.SteerSubagent(subagentId: id, message: text))
+		guard !text.isEmpty, !steering else { return }
+		(steering, refused) = (true, nil)
+		Task {
+			defer { steering = false }
+			do {
+				_ = try await session.run(Wire.Command.SteerSubagent(subagentId: id, message: text))
+				if message.trimmingCharacters(in: .whitespacesAndNewlines) == text { message = "" }
+			} catch { refused = error.localizedDescription }
+		}
 	}
 
 	private func run(_ command: some WireCommand) {
-		Task { do { _ = try await session.run(command) } catch { problem = error.localizedDescription } }
+		Task {
+			do {
+				_ = try await session.run(command)
+				refused = nil
+			} catch { refused = error.localizedDescription }
+		}
 	}
 }
