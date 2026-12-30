@@ -165,7 +165,7 @@ struct PartPane: View {
 			case .session:
 				if let session = computer.session(for: item) {
 					if part.showsTerminal, preview == nil, case let (terminal, pane)? = computer.terminal(of: session) {
-						TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: isRestored)
+						TerminalPane(computer: computer, terminal: terminal, pane: terminal.panes.first { $0.named == part.pane } ?? pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: isRestored)
 							// Ids are only unique within one computer: what a view holds belongs to its computer.
 							.id("\(computer.id)/\(terminal.id)/\(isRestored)")
 							.overlay(alignment: .top) { if isRestored { Restored() } }
@@ -177,7 +177,8 @@ struct PartPane: View {
 					Gone(computer: computer, what: "This session is not running any more.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				}
 			case .terminal:
-				if let terminal = computer.terminal(for: item), let pane = terminal.activePane {
+				// The pane the user chose here, while it runs the same process; else tmux's active one.
+				if let terminal = computer.terminal(for: item), let pane = terminal.panes.first(where: { $0.named == part.pane }) ?? terminal.activePane {
 					TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: preview != nil || isRestored)
 						.id("\(computer.id)/\(terminal.id)/\(preview != nil || isRestored)")
 						.overlay(alignment: .top) { if isRestored, preview == nil { Restored() } }
@@ -267,10 +268,9 @@ private struct EdgeDrop: ViewModifier {
 			.onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
 			.onDrop(of: [.plainText], delegate: Delegate(size: size, desk: desk, side: $side) { dragged, side in
 				if let moving = dragged.part {
-					// Onto itself: nothing moves.
-					guard moving.workspace !== workspace || moving.id != part else { return }
-					workspace.place(dragged.visit, at: part, on: side)
-					moving.workspace.remove(moving.id)
+					// Onto itself: nothing moves. The part leaves its place only once it is in the new one.
+					guard moving.workspace !== workspace || moving.id != part, moving.workspace.parts.contains(where: { $0.id == moving.id }) else { return }
+					if workspace.place(dragged.visit, at: part, on: side) { moving.workspace.remove(moving.id) }
 				} else {
 					workspace.place(dragged.visit, at: part, on: side)
 				}

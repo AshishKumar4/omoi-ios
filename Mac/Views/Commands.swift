@@ -106,8 +106,16 @@ struct DeskCommands: Commands {
 
 	private var focus: Focus? { workspace.map { Focus(desk: desk, workspace: $0) } }
 
-	/// The sidebar's row of what the part with the keyboard shows.
-	private var shownEntry: Lineup.Entry? { workspace?.focused?.item.flatMap { Lineup(desk.computers).entry(for: $0) } }
+	/// What the part with the keyboard shows, exactly: the session it follows, or its terminal.
+	private var shownEntry: Lineup.Entry? {
+		guard let focus, let computer = focus.computer else { return nil }
+		// Only the very one the part was opened for: a conversation that is gone is not replaced by another in its process.
+		if let session = focus.session, case .session(_, let conversation, let pid)? = focus.item, conversation.map({ $0 == session.sessionId }) ?? (session.pid == pid) {
+			return Lineup.Entry(computer: computer, kind: .session(session))
+		}
+		if let terminal = focus.terminal { return Lineup.Entry(computer: computer, kind: .terminal(terminal)) }
+		return nil
+	}
 
 	private func closeShown() {
 		guard let entry = shownEntry else { return }

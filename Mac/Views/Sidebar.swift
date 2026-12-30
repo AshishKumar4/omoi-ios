@@ -48,8 +48,9 @@ struct Sidebar: View {
 			.onKeyPress(.upArrow) { move(-1, in: lineup) }
 			.onKeyPress(.return) { enter() }
 			// Delete closes the chosen row, with Undo.
-			.onKeyPress(.delete) { closeCursor(in: lineup) }
-			.onKeyPress(.deleteForward) { closeCursor(in: lineup) }
+			// Pressed, not held: a held key does not close one row after another.
+			.onKeyPress(.delete, phases: .down) { _ in closeCursor(in: lineup) }
+			.onKeyPress(.deleteForward, phases: .down) { _ in closeCursor(in: lineup) }
 			.onChange(of: hasKeyboard) {
 				if hasKeyboard, cursor == nil { cursor = workspace.focused?.item ?? lineup.all.first?.item }
 				if !hasKeyboard { workspace.preview = nil }

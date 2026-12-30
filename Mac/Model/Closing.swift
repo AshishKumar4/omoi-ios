@@ -18,13 +18,30 @@ import OmpKit
 		let until: ContinuousClock.Instant
 		/// The connection it was closed under: one that broke meanwhile ends nothing.
 		let connection: Int
+		let mark = Mark()
+		/// Where its Undo is registered.
+		weak var undo: UndoManager?
+
+		/// It is the same as this, on the same computer.
+		func isSame(as other: What) -> Bool {
+			switch (what, other) {
+			case (.session(let pid, let id, _, _), .session(let otherPid, let otherId, _, _)): pid == otherPid && id == otherId
+			case (.terminal(let terminal), .terminal(let other)): terminal.id == other.id
+			default: false
+			}
+		}
 	}
 
+	/// Exactly what was on the row when it was closed: only that ends, and only if it is still that when the time is over.
 	enum What {
-		case session(sessionId: String?, title: String, cwd: String)
-		/// The window with the panes it had when it was closed: the computer closes exactly those.
+		/// The process and the conversation in it.
+		case session(pid: Int, sessionId: String, title: String, cwd: String)
+		/// The window with the panes it had, each with its process: the computer closes exactly those.
 		case terminal(Terminal)
 	}
+
+	/// What Edit > Undo undoes for one close, and only for it: it is let go once that close is undone or over.
+	final class Mark {}
 
 	/// A session ended here, to be resumed from Open Recent.
 	struct Ended: Identifiable, Hashable {
@@ -44,7 +61,8 @@ import OmpKit
 	var problem: String?
 	@ObservationIgnored private var timers: [UUID: Task<Void, Never>] = [:]
 
-	/// Takes it off the sidebar now, and ends it on the computer once the time to undo is over.
+	/// Takes it off the sidebar now, and ends it on the computer once the time to undo is over: exactly the process and
+	/// conversation, or the window and its panes, that the row showed.
 	func close(_ entry: Lineup.Entry, undo: UndoManager?) {
 		let computer = entry.computer
 		guard computer.remote.isCurrent else {
@@ -55,19 +73,26 @@ import OmpKit
 		let busy: Bool
 		switch entry.kind {
 		case .session(let session):
-			what = .session(sessionId: session.sessionId, title: session.label.name, cwd: session.project)
+			// Without its conversation, the computer could only be told a process, which can run another by then.
+			guard let sessionId = session.sessionId else {
+				problem = "\(entry.name) cannot be ended from here yet: it has no conversation. End it in its terminal."
+				return
+			}
+			what = .session(pid: session.pid, sessionId: sessionId, title: session.label.name, cwd: session.project)
 			busy = session.status == .working
 		case .terminal(let terminal):
 			what = .terminal(terminal)
 			busy = terminal.command != nil
 		}
+		// Once is enough: a second close of the same would end it twice, and Undo one of them only.
+		guard !pending.contains(where: { $0.computer === computer && $0.isSame(as: what) }) else { return }
 		let closed = Pending(
 			computer: computer, item: entry.item, name: entry.name, wasBusy: busy, what: what,
-			until: .now + .seconds(busy ? Self.seconds.busy : Self.seconds.quiet), connection: computer.remote.connections)
+			until: .now + .seconds(busy ? Self.seconds.busy : Self.seconds.quiet), connection: computer.remote.connections, undo: undo)
 		pending.append(closed)
 		computer.hidden.insert(entry.item)
 		let id = closed.id
-		undo?.registerUndo(withTarget: self) { closing in MainActor.assumeIsolated { closing.undo(id) } }
+		undo?.registerUndo(withTarget: closed.mark) { [weak self] _ in MainActor.assumeIsolated { self?.undo(id) } }
 		undo?.setActionName("Close \(entry.name)")
 		timers[id] = Task { [weak self] in
 			try? await Task.sleep(until: closed.until)
@@ -82,6 +107,12 @@ import OmpKit
 		let closed = pending.remove(at: index)
 		timers.removeValue(forKey: id)?.cancel()
 		closed.computer.hidden.remove(closed.item)
+		forget(closed)
+	}
+
+	/// Its Undo goes from Edit: ⌘Z then undoes the close before it.
+	private func forget(_ closed: Pending) {
+		closed.undo?.removeAllActions(withTarget: closed.mark)
 	}
 
 	/// The app ends: nothing that could still be undone goes out.
@@ -91,26 +122,37 @@ import OmpKit
 
 	func isClosing(_ item: Item) -> Bool { pending.contains { $0.item == item } }
 
+	/// What was closed is still exactly that on the computer, as its list tells it now.
+	private func isStill(_ closed: Pending) -> Bool {
+		let remote = closed.computer.remote
+		switch closed.what {
+		case .session(let pid, let sessionId, _, _):
+			return remote.sessions.contains { $0.pid == pid && $0.sessionId == sessionId }
+		case .terminal(let terminal):
+			guard let now = remote.terminals.first(where: { $0.id == terminal.id }) else { return false }
+			return Set(now.panes.map(\.named)) == Set(terminal.panes.map(\.named))
+		}
+	}
+
 	private func end(_ id: UUID) async {
 		guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
 		let closed = pending.remove(at: index)
 		timers[id] = nil
+		forget(closed)
 		defer { closed.computer.hidden.remove(closed.item) }
 		let remote = closed.computer.remote
-		guard remote.isCurrent, remote.connections == closed.connection else {
-			problem = "\(closed.name) was not closed: the connection to \(closed.computer.name) broke meanwhile."
+		guard remote.isCurrent, remote.connections == closed.connection, isStill(closed) else {
+			problem = "\(closed.name) has changed meanwhile and was left running."
 			return
 		}
 		do {
 			switch closed.what {
-			case .session(let sessionId, let title, let cwd):
-				// The session as it is now: it can have moved to another process meanwhile.
-				guard let session = closed.computer.session(for: closed.item) else { return }
-				_ = try await remote.ask(.end(session.pid, showing: sessionId))
-				if let sessionId {
-					ended = [Ended(computer: closed.computer.id, sessionId: sessionId, title: title, cwd: cwd)] + ended.filter { $0.sessionId != sessionId }.prefix(9)
-				}
+			case .session(let pid, let sessionId, let title, let cwd):
+				// The computer checks it too: that process, while it shows that conversation.
+				_ = try await remote.ask(.end(pid, showing: sessionId))
+				ended = [Ended(computer: closed.computer.id, sessionId: sessionId, title: title, cwd: cwd)] + ended.filter { $0.sessionId != sessionId }.prefix(9)
 			case .terminal(let terminal):
+				// Only with exactly its panes, each with its process: the computer compares them in the same tmux command.
 				_ = try await remote.ask(.close(terminal.id, panes: terminal.panes))
 			}
 		} catch {

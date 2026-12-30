@@ -54,6 +54,8 @@ struct TerminalPane: View {
 		.onChange(of: isFocused) { if isFocused, !looks { host.takeSize() } }
 		.onChange(of: workspace.findsInTerminal) { if isFocused { finding = finding ?? "" } }
 		.onChange(of: host.findAsked) { finding = finding ?? "" }
+		// The pane with the keyboard is kept with the part: moved elsewhere, the part goes on with it.
+		.onChange(of: host.keyboardPane?.named) { _, pane in if terminal.panes.count > 1 { workspace.choose(pane, in: part) } }
 		.onChange(of: host.refused) {
 			keys.say(computer.remote.state != .online ? "Not sent: \(computer.name) is not reached now." : host.ended != nil ? "Not sent: the pane ended." : "Not sent: the terminal shows nothing yet.")
 		}

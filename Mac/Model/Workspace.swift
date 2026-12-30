@@ -30,15 +30,18 @@ struct Part: Codable, Hashable, Identifiable {
 	var item: Item?
 	/// A session shows its terminal in place of its conversation.
 	var showsTerminal = false
+	/// Of a terminal, the pane the user gave the keyboard here, with its process: it keeps it when the part moves.
+	var pane: Terminal.Pane.Named?
 
 	/// What it shows, as its history keeps it.
-	var visit: Visit { Visit(item: item, showsTerminal: showsTerminal) }
+	var visit: Visit { Visit(item: item, showsTerminal: showsTerminal, pane: pane) }
 }
 
 /// What a part showed once: Back and Forward go between them, as a browser's tab does.
 struct Visit: Codable, Hashable {
 	var item: Item?
 	var showsTerminal = false
+	var pane: Terminal.Pane.Named?
 }
 
 /// What a part showed before what it shows now, and what Back left.
@@ -206,7 +209,7 @@ indirect enum Arrangement: Codable, Hashable {
 		if let item = visit.item { recent = [item] + recent.filter { $0 != item }.prefix(9) }
 		change(id) { part in
 			var part = part
-			(part.item, part.showsTerminal) = (visit.item, visit.showsTerminal)
+			(part.item, part.showsTerminal, part.pane) = (visit.item, visit.showsTerminal, visit.pane)
 			return .part(part)
 		}
 	}
@@ -228,7 +231,7 @@ indirect enum Arrangement: Codable, Hashable {
 		histories[id] = history
 		change(id) { part in
 			var part = part
-			(part.item, part.showsTerminal) = (visit.item, visit.showsTerminal)
+			(part.item, part.showsTerminal, part.pane) = (visit.item, visit.showsTerminal, visit.pane)
 			return .part(part)
 		}
 	}
@@ -299,12 +302,14 @@ indirect enum Arrangement: Codable, Hashable {
 		show(visit, in: focus)
 	}
 
-	/// What was dropped on a part: on an edge, a new part on that side shows it; in the middle, the part shows it.
-	func place(_ visit: Visit, at id: UUID, on side: Side?) {
-		guard parts.contains(where: { $0.id == id }) else { return }
+	/// What was dropped on a part: on an edge, a new part on that side shows it; in the middle, the part shows it. False
+	/// when the part is gone meanwhile, and nothing was placed.
+	@discardableResult func place(_ visit: Visit, at id: UUID, on side: Side?) -> Bool {
+		guard parts.contains(where: { $0.id == id }) else { return false }
 		guard let side else {
 			enter(id)
-			return show(visit, in: id)
+			show(visit, in: id)
+			return true
 		}
 		let new = Part()
 		let axis: Arrangement.Axis = side == .left || side == .right ? .across : .down
@@ -312,6 +317,17 @@ indirect enum Arrangement: Codable, Hashable {
 		zoomed = nil
 		focus = new.id
 		show(visit, in: new.id)
+		return true
+	}
+
+	/// The pane of a terminal the user gave the keyboard in a part: kept with it, also when it moves.
+	func choose(_ pane: Terminal.Pane.Named?, in id: UUID) {
+		guard let part = parts.first(where: { $0.id == id }), part.pane != pane else { return }
+		change(id) { part in
+			var part = part
+			part.pane = pane
+			return .part(part)
+		}
 	}
 
 	/// A part leaves its place, as it moves elsewhere: nothing of it is closed, and its room goes to the others.

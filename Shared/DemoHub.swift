@@ -29,6 +29,9 @@
 			for frame in first { yield(Data(frame.utf8)) }
 		}
 
+		/// A frame of the computer, as it changes: for the checks of the Mac app.
+		func push(_ frame: String) { yield(Data(frame.utf8)) }
+
 		private func yield(_ frame: Data) {
 			let waiting = queue.withLock { queue in
 				defer { queue.waiting = nil }

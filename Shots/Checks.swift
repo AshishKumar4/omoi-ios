@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes(), closingIsExact()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -178,6 +178,90 @@ import SwiftUI
 		settle(window)
 		guard failed.isEmpty else { return fail("drop", failed.joined(separator: "; ")) }
 		print("check drop: ok")
+		return true
+	}
+
+	/// An end goes only to exactly what was closed: a terminal whose pane runs another process by then, and a process that
+	/// shows another conversation by then, are left running and the bar says so; a session without its conversation is
+	/// not ended from here. Each close has its own Undo, and a second close of the same is refused. A quit undoes at once.
+	private static func closingIsExact() -> Bool {
+		let (window, _, link) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("exact", "no desk") }
+		Closing.seconds = (quiet: 0.6, busy: 0.6)
+		defer { Closing.seconds = (quiet: 6, busy: 10) }
+		let sent = { (op: String, what: String?) in
+			link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.count { $0["op"] as? String == op && (what == nil || $0["do"] as? String == what) }
+		}
+		var failed: [String] = []
+		let closing = desk.closing
+
+		// The terminal's pane runs another process when the time is over.
+		guard let logs = Lineup([computer]).terminals.first(where: { $0.name == "logs" }), case .terminal(let terminal) = logs.kind else { return fail("exact", "no terminal logs") }
+		closing.close(logs, undo: nil)
+		var respawned = terminal
+		respawned.panes[0].pid = 999
+		if let json = try? JSONEncoder().encode(respawned), let text = String(data: json, encoding: .utf8) {
+			link.push(#"{"t":"terminals","changed":[\#(text)]}"#)
+		}
+		settle(window)
+		settle(window)
+		if sent("terminal", "close") != 0 { failed.append("a respawned pane was closed") }
+		if closing.problem != "logs has changed meanwhile and was left running." { failed.append("the bar said \(closing.problem ?? "nothing")") }
+		closing.problem = nil
+
+		// Conversation A moves from process 100 to 200, and 100 shows B by then.
+		let row = { (pid: Int, id: String) in #"{"pid":\#(pid),"sessionId":"\#(id)","name":"s\#(pid)","project":"/home/a/shop","status":"idle","since":1,"runningAgents":0,"controllable":true}"# }
+		link.push(#"{"t":"sessions","sessions":[\#(row(100, "A"))]}"#)
+		settle(window)
+		guard let a = Lineup([computer]).ready.first(where: { $0.item == .session(computer: computer.id, conversation: "A", pid: 100) }) else { return fail("exact", "no session A") }
+		closing.close(a, undo: nil)
+		link.push(#"{"t":"sessions","sessions":[\#(row(100, "B")),\#(row(200, "A"))]}"#)
+		settle(window)
+		settle(window)
+		if sent("end", nil) != 0 { failed.append("an end went out to a process that shows another conversation") }
+		if case .session(let session)? = Lineup([computer]).entry(for: .session(computer: computer.id, conversation: "A", pid: 100))?.kind, session.pid != 200 {
+			failed.append("conversation A was found in process \(session.pid)")
+		}
+		closing.problem = nil
+
+		// Without a conversation it is not ended from here.
+		link.push(#"{"t":"sessions","sessions":[{"pid":300,"name":"new","project":"/home/a","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#)
+		settle(window)
+		if let fresh = Lineup([computer]).ready.first(where: { if case .session(let s) = $0.kind { s.pid == 300 } else { false } }) {
+			closing.close(fresh, undo: nil)
+			if !closing.pending.isEmpty { failed.append("a session without a conversation was closed") }
+		} else { failed.append("no session 300") }
+		closing.problem = nil
+
+		// Two closes, the second undone by its button: ⌘Z then undoes the first, not nothing. A second close of the same
+		// is refused.
+		Closing.seconds = (quiet: 30, busy: 30)
+		link.push(#"{"t":"sessions","sessions":[\#(row(400, "C")),\#(row(500, "D"))]}"#)
+		settle(window)
+		let undo = UndoManager()
+		undo.groupsByEvent = false
+		let entries = Lineup([computer]).ready
+		guard let c = entries.first(where: { $0.name == "s400" }), let d = entries.first(where: { $0.name == "s500" }) else { return fail("exact", "no sessions C and D") }
+		for entry in [c, d] {
+			undo.beginUndoGrouping()
+			closing.close(entry, undo: undo)
+			undo.endUndoGrouping()
+		}
+		closing.close(c, undo: undo)
+		if closing.pending.count != 2 { failed.append("a second close of the same was taken: \(closing.pending.count) pending") }
+		if let second = closing.pending.last { closing.undo(second.id) }
+		undo.undo()
+		if !closing.pending.isEmpty { failed.append("⌘Z did not undo the first close: \(closing.pending.map(\.name))") }
+
+		// A quit undoes what is pending at once.
+		closing.close(c, undo: nil)
+		closing.cancelAll()
+		if !closing.pending.isEmpty || !computer.hidden.isEmpty { failed.append("a quit left a close pending") }
+		settle(window)
+		if sent("end", nil) != 0 { failed.append("\(sent("end", nil)) ends went out") }
+		guard failed.isEmpty else { return fail("exact", failed.joined(separator: "; ")) }
+		print("check exact: ok")
 		return true
 	}
 
