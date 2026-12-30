@@ -213,8 +213,6 @@ struct WaitingLine: View {
 	private func save() {
 		guard let new = changing, let submission else { return }
 		changing = nil
-		// The pictures of a message of this app's go with it again.
-		let images = session.outbox.first { $0.id.uuidString == submission }?.images ?? []
-		Task { outcome = await session.change(waiting: submission, from: text, to: new, images: images, keepsInField: keepsInField) }
+		Task { outcome = await session.change(waiting: submission, from: text, to: new, keepsInField: keepsInField) }
 	}
 }
