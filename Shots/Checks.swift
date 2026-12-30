@@ -1035,6 +1035,9 @@ import UniformTypeIdentifiers
 				failed.append("\(what): \((found as NSString).length) letters from “\(found.prefix(24))”, not \(range.length) from “\(wanted.prefix(24))”, pressed on \(took.joined(separator: " < "))")
 			}
 			selecting.letGo()
+			// Its bubble goes with the next frame, as before any hand is back.
+			RunLoop.main.run(until: .now + 0.05)
+			window.displayIfNeeded()
 		}
 
 		// To the right of the text, at the height of its second line.
