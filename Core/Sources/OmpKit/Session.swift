@@ -176,7 +176,7 @@ extension Outcome {
 		self.copy = copy
 	}
 
-	func save(_ bytes: Data, of conversation: String) async throws { try await copy.save(bytes, of: conversation) }
+	func save(_ bytes: Data, of conversation: String, written: @escaping @MainActor @Sendable (String?) -> Void) { copy.save(bytes, of: conversation, written: written) }
 	func open(_ conversation: String) -> Found { copy.found(conversation) }
 	func note(_ bytes: Data, of pid: Int64) { copy.note(bytes, of: Int(pid)) }
 	func forgetNote(of pid: Int64) { copy.removeNote(of: Int(pid)) }

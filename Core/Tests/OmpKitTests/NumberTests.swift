@@ -445,6 +445,25 @@ private final class Links: Sendable {
 	await remote.forget()
 }
 
+/// A session put away while a change of its message is on its way stays open until the change is answered: closed
+/// before, the answer would never come (review, P0).
+@Test @MainActor func aSessionPutAwayStaysOpenUntilItsChangeIsAnswered() async throws {
+	let pc = NumberedPC()
+	let (remote, session, link, _) = try await numberedSession(pc)
+	session.send("old words")
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].id
+	pc.holdsEditAnswers()
+	let change = Task { try await session.edit(number, to: "new words") }
+	try await until("the change asked") { !pc.editAnswer().isEmpty }
+	await remote.close(session)
+	#expect(remote.open[7] === session)
+	link.give(pc.editAnswer())
+	#expect(try await change.value)
+	try await until("let go once answered") { remote.open[7] == nil }
+	await remote.forget()
+}
+
 /// The entry tells first that a change did not take, and the view gives the words back; the answer that comes after
 /// does not give them again.
 @Test @MainActor func aChangeIsSettledOnce() async throws {

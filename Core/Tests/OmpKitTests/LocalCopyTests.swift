@@ -43,3 +43,12 @@ private func conversation(waiting: [String] = [], words: [String] = []) -> Data 
 extension Found {
 	fileprivate var bytes: Data? { if case .bytes(let bytes) = self { bytes } else { nil } }
 }
+
+extension LocalCopy {
+	/// Saves as for the core, and returns once it is written.
+	func save(_ bytes: Data, of sessionId: String) async throws {
+		struct NotWritten: Error { let why: String }
+		let why = await withCheckedContinuation { done in save(bytes, of: sessionId) { done.resume(returning: $0) } }
+		if let why { throw NotWritten(why: why) }
+	}
+}

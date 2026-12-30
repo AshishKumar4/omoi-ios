@@ -25,11 +25,6 @@ struct LocalCopy: Sendable {
 	/// before goes as fast.
 	func flush() async { await withCheckedContinuation { done in Self.writes.async(qos: .userInitiated, flags: .enforceQoS) { done.resume() } } }
 
-	struct NotWritten: LocalizedError {
-		var reason: String
-		var errorDescription: String? { reason }
-	}
-
 	/// The conversations with messages kept to send, written down or not yet, each by the name of its file.
 	@concurrent func waiting() async -> Set<String> {
 		let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
@@ -106,22 +101,22 @@ struct LocalCopy: Sendable {
 		return (try? Data(contentsOf: file)).map(Found.bytes) ?? .unreadable
 	}
 
-	/// Keeps `bytes` as the copy of a conversation, the core's; returns once they are on disk, and throws why they are
-	/// not. Reads give them at once, also while they are written and after a write failed.
-	func save(_ bytes: Data, of sessionId: String) async throws {
+	/// Keeps `bytes` as the copy of a conversation, the core's, from now: reads give them at once, also while they are
+	/// written and after a write failed, and `flush` returns once they are written. `written` tells, on the main actor,
+	/// nil once they are on disk, or why they are not.
+	func save(_ bytes: Data, of sessionId: String, written: @escaping @MainActor @Sendable (String?) -> Void) {
 		let (file, save) = (file(of: sessionId), UUID())
 		Self.unwritten.withLock { $0[file] = (save, bytes) }
-		try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-			Self.writes.async {
-				do {
-					try write(bytes, to: file)
-					Self.unwritten.withLock { if $0[file]?.save == save { $0[file] = nil } }
-					done.resume()
-				} catch {
-					done.resume(throwing: NotWritten(reason: error.localizedDescription))
-				}
-				prune()
+		Self.writes.async {
+			var why: String?
+			do {
+				try write(bytes, to: file)
+				Self.unwritten.withLock { if $0[file]?.save == save { $0[file] = nil } }
+			} catch {
+				why = error.localizedDescription
 			}
+			prune()
+			DispatchQueue.main.async { [why] in MainActor.assumeIsolated { written(why) } }
 		}
 	}
 

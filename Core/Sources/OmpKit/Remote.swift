@@ -128,8 +128,10 @@ public final class Remote {
 	}
 	/// Lets go of the connection. What is on the phone was saved before.
 	public func stop() async { await connection.stop() }
-	/// Keeps everything on the phone, as before it sleeps.
+	/// Keeps everything on the phone, as before it sleeps: what the sessions read so far is taken in first, and what the
+	/// user sent is kept the moment it is sent.
 	public func save() async {
+		for session in Array(open.values) { await session.conversation.caughtUp() }
 		copy.save(sessions)
 		await copy.flush()
 	}

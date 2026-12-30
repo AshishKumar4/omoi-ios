@@ -269,6 +269,22 @@ private final class Flag: Sendable {
 	await remote.forget()
 }
 
+/// A message is kept the moment it is sent: the app's save, as before it sleeps or quits, has it on disk though its
+/// session has not answered yet (review, P0).
+@Test @MainActor func aMessageSentIsOnDiskOnceTheAppSaved() async throws {
+	let name = "test-\(UUID().uuidString)"
+	let link = HandLink(first: [ready, sessions([(9, "c")])], respond: answering([9: "c"]))
+	let remote = computer(link, copy: name)
+	await remote.start()
+	let session = remote.session(9)
+	try await until("the session") { session.conversation.isCurrent }
+	session.conversation.send("kept at once")
+	await remote.save()
+	let bytes = try Data(contentsOf: LocalCopy(id: name).file(of: "c"))
+	#expect(String(decoding: bytes, as: UTF8.self).contains("kept at once"))
+	await remote.forget()
+}
+
 private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#
 
 /// A session still starting does not know its conversation: what is written there waits, noted by its process and
