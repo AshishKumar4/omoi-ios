@@ -57,7 +57,6 @@ struct Sidebar: View {
 				if !hasKeyboard { workspace.preview = nil }
 			}
 			.onChange(of: workspace.sidebarAsked) { hasKeyboard = true }
-			.onAppear { workspace.closesRow = { item in if let entry = Lineup(workspace.computers(in: desk)).entry(for: item) { close(entry) } } }
 			if !isSlim, let computer = desk.computer(workspace.focusedComputer(in: desk)) ?? desk.computers.first {
 				// All of the accounts, a click away.
 				UsageFooter(computer: computer).contentShape(.rect).onTapGesture { workspace.asking = .usage(computer: computer.id) }
@@ -103,9 +102,6 @@ struct Sidebar: View {
 					EntryRow(entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: entry.computer !== desk.computers.first) {
 						close(entry)
 					}
-						.swipedAway(workspace.swiped.flatMap { $0.item == entry.item ? $0.amount : nil } ?? 0, what: closeTitle(entry))
-						.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { workspace.rows[entry.item] = $0 }
-						.onDisappear { workspace.rows[entry.item] = nil }
 						.onTapGesture { workspace.open(entry.item) }
 						.contextMenu { menu(for: entry) }
 						// Dropped on a part's edge, it opens beside it there.
@@ -170,7 +166,7 @@ struct Sidebar: View {
 		if case .terminal = entry.kind { "Close Terminal" } else { "End Session" }
 	}
 
-	/// One act, with Undo for a while: nothing is asked. Also by a swipe to the left over the row.
+	/// One act, with Undo for a while: nothing is asked.
 	private func close(_ entry: Lineup.Entry) {
 		desk.closing.close(entry, undo: undoManager)
 		if cursor.map(entry.matches) == true { cursor = nil }
@@ -212,37 +208,6 @@ struct Sidebar: View {
 		hasKeyboard = false
 		workspace.giveKeyboard()
 		return .handled
-	}
-}
-
-extension View {
-	/// A row a swipe to the left moves: what closing it does shows behind it, in red, as Mail's rows do.
-	func swipedAway(_ amount: Double, what: String) -> some View {
-		modifier(SwipedAway(amount: amount, what: what))
-	}
-}
-
-private struct SwipedAway: ViewModifier {
-	let amount: Double
-	let what: String
-	@State private var width = 0.0
-
-	func body(content: Content) -> some View {
-		content
-			.offset(x: -amount * width)
-			.background(alignment: .trailing) {
-				if amount > 0 {
-					Text(what)
-						.font(.system(size: 12, weight: .semibold))
-						.foregroundStyle(Color.inverse)
-						.padding(.horizontal, 12)
-						.frame(width: max(amount * width, 0), alignment: .center)
-						.frame(maxHeight: .infinity)
-						.background(Color.bad, in: .rect(cornerRadius: 8, style: .continuous))
-						.lineLimit(1)
-				}
-			}
-			.onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
 	}
 }
 
