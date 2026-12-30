@@ -73,26 +73,34 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// What a line of the list is.
 	private enum Item {
 		case older
-		case row(Row)
+		/// A row, and a number given to it once for what it shows: it changes only when that does.
+		case row(Row, version: Int)
 		case tail(Int)
 
 		var id: String {
 			switch self {
 			case .older: "older"
-			case .row(let row): row.id
+			case .row(let row, _): row.id
 			case .tail: "tail"
 			}
 		}
 
-		/// Changes with what it shows.
 		var version: Int {
 			switch self {
 			case .older: 0
-			case .row(let row): row.hashValue
+			case .row(_, let version): version
 			case .tail(let version): version
 			}
 		}
 	}
+
+	/// The last number given to a row.
+	private var versions = 0
+	/// The turn that was the last one when the list last showed: a new one after it means a message went out.
+	private var lastTurn: String?
+	/// The turn before the newest one shows as it did while it was the last, until the newest one's question has gone up
+	/// out of sight: what the reader read does not fold under their eyes as they send.
+	private var held: (turn: String, until: String)?
 
 	init() {
 		super.init(frame: .zero)
@@ -130,6 +138,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if self.session !== session {
 			stopGlide()
 			(self.session, items, heights, turned, isFollowing) = (session, [], [:], [], true)
+			(lastTurn, held) = (nil, nil)
 			loadingOlder?.cancel()
 			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
 		}
@@ -173,7 +182,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	private func rows(of session: Session) -> [Row] {
 		let look = Look.shared
-		return Row.rows(of: session.turns, isWorking: session.status.working == true, foldsAll: look.detail == .answers) { (look.detail == .everything) != turned.contains($0.id) }
+		let held = held?.turn
+		return Row.rows(of: session.turns, isWorking: session.status.working == true, foldsAll: look.detail == .answers, holds: { $0.id == held }) {
+			(look.detail == .everything) != turned.contains($0.id)
+		}
 	}
 
 	/// What the end of the list shows now, as a number that changes with it.
@@ -191,30 +203,64 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard let session else { return }
 		let refreshing = signposts.beginInterval("rows")
 		defer { signposts.endInterval("rows", refreshing) }
+		// A new turn while the reader reads the end: the one before stays as it is in sight.
+		let last = session.turns.last?.id
+		if let before = lastTurn, let last, before != last, isFollowing { held = (before, last) }
+		lastTurn = last
+		// A row the same as before keeps its number; comparing is cheap where nothing changed, as the values share storage.
+		var known: [String: (row: Row, version: Int)] = [:]
+		for case .row(let row, let version) in items { known[row.id] = (row, version) }
 		var next: [Item] = session.hasMore ? [.older] : []
-		next += rows(of: session).map(Item.row)
+		for row in rows(of: session) {
+			if let same = known[row.id], same.row == row {
+				next.append(.row(row, version: same.version))
+			} else {
+				versions += 1
+				next.append(.row(row, version: versions))
+			}
+		}
 		next.append(.tail(tail(of: session)))
 		apply(next)
 		loadOlderInSight()
 	}
 
-	/// What changed in place is measured again where it is; anything else is laid out anew. The row at the top of the
-	/// sight stays where it is, unless the reader reads the end.
+	/// The newest turn's question went up out of sight: the turn before it folds, above the reader.
+	private func letGoOfHeld() {
+		guard let held, let at = items.firstIndex(where: { $0.id == held.until }), table.rect(ofRow: at).minY < contentView.bounds.minY else { return }
+		self.held = nil
+		DispatchQueue.main.async { [weak self] in self?.refresh() }
+	}
+
+	/// Rows that came or went are taken out and put in where they are, the others stay as they were; what changed in place
+	/// is measured again where it is. The row at the top of the sight stays where it is, unless the reader reads the end.
 	private func apply(_ next: [Item]) {
 		let anchor = isFollowing ? nil : top()
 		let before = items
 		items = next
-		if before.map(\.id) == next.map(\.id) {
-			let changed = IndexSet(next.indices.filter { before[$0].version != next[$0].version })
-			guard !changed.isEmpty else { return }
-			for row in changed {
-				(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? Cell)?.show(content(of: next[row], shown: true))
-			}
-			still { table.noteHeightOfRows(withIndexesChanged: changed) }
-		} else {
+		let (old, new) = (before.map(\.id), next.map(\.id))
+		// The same at the start and at the end; between them, what went and what came.
+		let start = zip(old, new).prefix { $0 == $1 }.count
+		var end = 0
+		while end < min(old.count, new.count) - start, old[old.count - 1 - end] == new[new.count - 1 - end] { end += 1 }
+		let (went, came) = (IndexSet(start..<(old.count - end)), IndexSet(start..<(new.count - end)))
+		let changed = IndexSet((0..<start).filter { before[$0].version != next[$0].version } + ((new.count - end)..<new.count).filter { before[$0 - new.count + old.count].version != next[$0].version })
+		guard !went.isEmpty || !came.isEmpty || !changed.isEmpty else { return }
+		if before.isEmpty {
 			table.reloadData()
+		} else if !went.isEmpty || !came.isEmpty {
+			still {
+				table.beginUpdates()
+				table.removeRows(at: went, withAnimation: [])
+				table.insertRows(at: came, withAnimation: [])
+				table.endUpdates()
+			}
 		}
+		for row in changed {
+			(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? Cell)?.show(content(of: next[row], shown: true))
+		}
+		if !changed.isEmpty { still { table.noteHeightOfRows(withIndexesChanged: changed) } }
 		settle(anchor)
+		letGoOfHeld()
 		measureSight(anchor)
 		if let opening, !items.isEmpty {
 			signposts.endInterval("open", opening, "\(self.items.count) rows")
@@ -235,7 +281,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let shown: AnyView
 		switch item {
 		case .older: shown = AnyView(ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 8))
-		case .row(let row): shown = AnyView(RowView(row: row, context: context))
+		case .row(let row, _): shown = AnyView(RowView(row: row, context: context))
 		case .tail:
 			guard let session else { return AnyView(EmptyView()) }
 			// What LiveTail shows changes with more than the end's version tells ("Thinking" after a tool's result, where a
@@ -325,11 +371,11 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		switch item {
 		case .older: return 32
 		case .tail: return 40
-		case .row(.prompt(_, let prompt)): text = prompt.text
-		case .row(.text(_, let said)): text = said
-		case .row(.thoughts): return 52
-		case .row(.work(_, let work)): return CGFloat(work.count) * 30
-		case .row(.past): return 44
+		case .row(.prompt(_, let prompt), _): text = prompt.text
+		case .row(.text(_, let said), _): text = said
+		case .row(.thoughts, _): return 52
+		case .row(.work(_, let work), _): return CGFloat(work.count) * 30
+		case .row(.past, _): return 44
 		}
 		let column = max(120, min(width, Transcript.column) - Transcript.side(for: width) * 2)
 		let lines = text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, Int(ceil(CGFloat($1.count) * 8.5 / column))) }
@@ -557,6 +603,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	@objc private func scrolled() {
 		witness("the sight moved")
 		loadOlderInSight()
+		letGoOfHeld()
 		// Moved by the table as it tiles: the rows that came into sight are measured once it is done, in the list's layout.
 		if table.busy > 0 { return needsLayout = true }
 		if !isMoving { measureSight(isFollowing ? nil : top()) }

@@ -21,15 +21,16 @@ public enum Row: Identifiable, Hashable, Sendable {
 	/// - Parameters:
 	///   - isWorking: a step without a result is running, if it is one of the last turn.
 	///   - foldsAll: the last turn folds too, once it is over.
+	///   - holds: a turn that shows as the last one does, though another came after it: one still in sight.
 	///   - isOpen: whether a folded turn shows its work.
-	public static func rows(of turns: [Turn], isWorking: Bool, foldsAll: Bool = false, isOpen: (Turn) -> Bool) -> [Row] {
+	public static func rows(of turns: [Turn], isWorking: Bool, foldsAll: Bool = false, holds: (Turn) -> Bool = { _ in false }, isOpen: (Turn) -> Bool) -> [Row] {
 		var rows: [Row] = []
 		for turn in turns {
 			if let prompt = turn.prompt { rows.append(.prompt(id: turn.id, prompt)) }
 			let isLast = turn.id == turns.last?.id
 			let answer = turn.answerStart
 			// An answer that took no work has nothing to fold.
-			guard !isLast || foldsAll && !isWorking, turn.work[..<answer].contains(where: { if case .event = $0 { false } else { true } }) else {
+			guard !isLast && !holds(turn) || foldsAll && !(isLast && isWorking), turn.work[..<answer].contains(where: { if case .event = $0 { false } else { true } }) else {
 				rows += self.rows(of: turn.work, isOver: !isLast || !isWorking)
 				continue
 			}

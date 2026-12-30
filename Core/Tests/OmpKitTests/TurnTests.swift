@@ -1,4 +1,5 @@
 import Foundation
+import OmpRpc
 import Testing
 
 @testable import OmpKit
@@ -111,4 +112,37 @@ private func turns(_ lines: String) throws -> [Turn] { Turn.turns(of: try JSONDe
 	let steps = turns.flatMap(\.steps)
 	#expect(steps.map(\.output) == ["first", "", "second", ""] && steps.map(\.isRunning) == [false, true, false, true])
 	#expect(Set(steps.map(\.id)).count == 4)
+}
+
+/// Turns built entry by entry are the turns of all the entries, also where a tool's result ends a call of an earlier
+/// turn; a session reads entries added after the others once each, and all again when one is written again in its place.
+@Test @MainActor func turnsBuiltAsEntriesComeAreTheTurnsOfAll() throws {
+	let lines = [
+		#"{"type":"message","id":"u1","message":{"role":"user","content":[{"type":"text","text":"First"}]}}"#,
+		#"{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Look"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}]}}"#,
+		#"{"type":"message","id":"u2","message":{"role":"user","content":[{"type":"text","text":"Second"}]}}"#,
+		#"{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"a b"}]}}"#,
+		#"{"type":"message","id":"a2","message":{"role":"assistant","content":[{"type":"text","text":"Done"}]}}"#,
+	]
+	let entries = try lines.map { try JSONDecoder().decode(Entry.self, from: Data($0.utf8)) }
+	var building = Turn.Building()
+	for (index, entry) in entries.enumerated() {
+		building.add(entry)
+		#expect(building.turns == Turn.turns(of: Array(entries[...index])))
+	}
+	#expect(building.turns.first?.steps.first?.result != nil)
+
+	let pc = PairedPC(endpoint: Endpoint(host: "a", port: 1, fingerprint: ""), device: "test-\(UUID().uuidString)", name: "a")
+	let copy = LocalCopy(of: pc)
+	defer { copy.remove() }
+	let session = Session(pid: 1, sessionId: "a", connection: Connection(watching: []) { throw LinkError.disconnected }, copy: copy)
+	for line in lines {
+		session.receive(try JSONDecoder().decode(Wire.RpcNotification.self, from: Data(#"{"type":"entry","entry":\#(line)}"#.utf8)))
+		#expect(session.turns == Turn.turns(of: session.entries))
+	}
+	// The first answer written again in its place, now with words: read anew.
+	let again = #"{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Looked"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}]}}"#
+	session.receive(try JSONDecoder().decode(Wire.RpcNotification.self, from: Data(#"{"type":"entry","entry":\#(again)}"#.utf8)))
+	#expect(session.turns == Turn.turns(of: session.entries))
+	#expect(session.turns.first?.work.contains { if case .said(_, "Looked") = $0 { true } else { false } } == true)
 }

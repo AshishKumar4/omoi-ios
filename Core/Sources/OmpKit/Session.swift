@@ -70,7 +70,26 @@ public final class Session {
 	/// The process it runs in, which changes when it is resumed.
 	public internal(set) var pid: Int
 	public internal(set) var entries: [Entry] {
-		didSet { turns = Turn.turns(of: entries) }
+		didSet {
+			// Entries added after the others, as a live session writes them, are read once each; any other change reads
+			// them all again.
+			if !isReplacing, let added = Self.added(to: oldValue, in: entries) {
+				building.add(added)
+			} else {
+				building = Turn.Building()
+				building.add(entries)
+			}
+			turns = building.turns
+		}
+	}
+	@ObservationIgnored private var building = Turn.Building()
+	/// An entry there was is written again in its place: all are read anew.
+	@ObservationIgnored private var isReplacing = false
+
+	/// What came after the entries there were, which stand where they stood: the same first, the same last.
+	private static func added(to old: [Entry], in new: [Entry]) -> ArraySlice<Entry>? {
+		guard new.count >= old.count, !old.isEmpty, old.first?.id == new.first?.id, old.last == new[old.count - 1] else { return nil }
+		return new[old.count...]
 	}
 	/// What the conversation shows. The running reply is not in it, so a new word redraws only that.
 	public internal(set) var turns: [Turn]
@@ -213,8 +232,9 @@ public final class Session {
 		self.connection = connection
 		self.copy = copy
 		let kept = sessionId.flatMap(copy.conversation)
+		building.add(kept?.entries ?? [])
 		entries = kept?.entries ?? []
-		turns = Turn.turns(of: kept?.entries ?? [])
+		turns = building.turns
 		hasMore = kept?.hasMore ?? false
 		leaf = kept?.leaf
 		gap = kept?.gap
@@ -458,9 +478,15 @@ public final class Session {
 			if entry.message?.role == "assistant" { reply = nil }
 			if let call = entry.message?.toolCallId { tools[call] = nil }
 			// The snapshot and the first frames after it can both carry an entry.
-			if let known = next.lastIndex(where: { $0.id == entry.id }) { next[known] = entry } else { next.append(entry) }
+			if let known = next.lastIndex(where: { $0.id == entry.id }) {
+				next[known] = entry
+				isReplacing = true
+			} else {
+				next.append(entry)
+			}
 		}
 		entries = next
+		isReplacing = false
 	}
 
 	/// - Parameter isWhole: its `agents` are all of them; else only those that changed or came, by id, and `agentsGone`

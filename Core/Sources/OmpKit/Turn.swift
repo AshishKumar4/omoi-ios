@@ -68,17 +68,37 @@ public struct Turn: Identifiable, Hashable, Sendable {
 	public var steps: [Step] { work.compactMap { if case .step(let step) = $0 { step } else { nil } } }
 
 	public static func turns(of entries: [Entry]) -> [Turn] {
-		/// Where the last call of each number stands: a result belongs to the call before it.
-		var calls: [String: (turn: Int, item: Int)] = [:]
-		var turns: [Turn] = []
-		func add(_ item: Work) { turns[turns.count - 1].work.append(item) }
+		var building = Building()
+		building.add(entries)
+		return building.turns
+	}
 
-		for entry in entries {
+	/// Turns built as entries come: an entry added after the others is read once, whatever came before it. A tool's
+	/// result ends its call wherever that stands, in its own turn or an earlier one.
+	public struct Building: Sendable {
+		public private(set) var turns: [Turn] = []
+		/// Where each call stands, by its id.
+		private var calls: [String: Place] = [:]
+
+		private struct Place: Sendable {
+			var turn: Int
+			var item: Int
+		}
+
+		public init() {}
+
+		public mutating func add(_ entries: some Sequence<Entry>) {
+			for entry in entries { add(entry) }
+		}
+
+		private mutating func add(_ item: Work) { turns[turns.count - 1].work.append(item) }
+
+		public mutating func add(_ entry: Entry) {
 			let role = entry.message?.role
 			if role == "user" {
 				let prompt = Prompt(text: entry.text, images: entry.blocks.count { $0.type == "image" })
 				turns.append(Turn(id: entry.id, prompt: prompt, startedAt: entry.date))
-				continue
+				return
 			}
 			if turns.isEmpty { turns.append(Turn(id: entry.id, startedAt: entry.date)) }
 			if let date = entry.date { turns[turns.count - 1].endedAt = date }
@@ -95,7 +115,7 @@ public struct Turn: Identifiable, Hashable, Sendable {
 					case "toolCall":
 						// The time of a message in parts is when its last part was written.
 						let step = Step(call: block, id: id, in: entry.id, at: entry.id.contains("#") ? nil : entry.date)
-						calls[step.call] = (turns.count - 1, turns[turns.count - 1].work.count)
+						calls[step.call] = Place(turn: turns.count - 1, item: turns[turns.count - 1].work.count)
 						add(.step(step))
 					default: break
 					}
@@ -107,7 +127,6 @@ public struct Turn: Identifiable, Hashable, Sendable {
 			}
 			for event in Event.events(of: entry) { add(.event(event)) }
 		}
-		return turns
 	}
 }
 
