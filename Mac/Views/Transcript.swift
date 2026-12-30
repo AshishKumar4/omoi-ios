@@ -37,8 +37,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var openAgent: (String) -> Void = { _ in }
 	private var tellsEnd: (Bool) -> Void = { _ in }
 	private var items: [Item] = []
-	/// Heights by item, for the version and width they were measured at.
+	/// Heights by item, for the version and width they were measured at; one measured at another serves for a guess.
 	private var heights: [String: (version: Int, width: CGFloat, height: CGFloat)] = [:]
+	/// Rows that are guessed are measured soon, a few at a time.
+	private var isRefining = false
 	/// Turns whose work shows although the look folds them, or the other way round.
 	private var turned: Set<String> = []
 	/// The reader reads the end: what comes is followed. Only the reader's own scrolling changes it: growth, shrinking,
@@ -179,6 +181,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			table.reloadData()
 		}
 		settle(anchor)
+		measureSight()
 	}
 
 	private func content(of item: Item) -> AnyView {
@@ -222,14 +225,81 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		return cell
 	}
 
+	/// Rows are measured where the reader is: in sight at once, the others a few at a time; until then a row's height is
+	/// guessed. The end is always measured.
 	func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
 		let item = items[row]
-		let width = tableView.bounds.width
-		if let known = heights[item.id], known.version == item.version, known.width == width { return known.height }
+		if let known = heights[item.id], known.version == item.version, known.width == tableView.bounds.width { return known.height }
+		if case .tail = item { return measure(row) }
+		refineSoon()
+		return guess(item, width: tableView.bounds.width)
+	}
+
+	private func measure(_ row: Int) -> CGFloat {
+		let item = items[row]
+		let width = table.bounds.width
 		sizer.rootView = content(of: item)
 		let height = max(1, ceil(sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height))
 		heights[item.id] = (item.version, width, height)
 		return height
+	}
+
+	private func isMeasured(_ row: Int) -> Bool {
+		guard let known = heights[items[row].id] else { return false }
+		return known.version == items[row].version && known.width == table.bounds.width
+	}
+
+	/// What a row is likely to take: its height at another width, by the share of the width, or else by its text.
+	private func guess(_ item: Item, width: CGFloat) -> CGFloat {
+		if let known = heights[item.id], known.width > 0 { return known.height * min(2, max(0.5, known.width / max(width, 1))) }
+		let text: String
+		switch item {
+		case .older: return 32
+		case .tail: return 40
+		case .row(.prompt(_, let prompt)): text = prompt.text
+		case .row(.text(_, let said)): text = said
+		case .row(.thoughts): return 52
+		case .row(.work(_, let work)): return CGFloat(work.count) * 30
+		case .row(.past): return 44
+		}
+		let column = max(120, min(width, Transcript.column) - Transcript.side * 2)
+		let lines = text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, Int(ceil(CGFloat($1.count) * 8.5 / column))) }
+		return CGFloat(lines) * 25 + 12
+	}
+
+	/// The rows in sight are measured before they are drawn; the sight can move as they get their heights, so twice.
+	private func measureSight() {
+		for _ in 0..<2 {
+			let rows = table.rows(in: contentView.bounds)
+			let guessed = (rows.location..<NSMaxRange(rows)).filter { $0 < items.count && !isMeasured($0) }
+			guard !guessed.isEmpty else { return }
+			let anchor = isFollowing ? nil : top()
+			for row in guessed { _ = measure(row) }
+			still { table.noteHeightOfRows(withIndexesChanged: IndexSet(guessed)) }
+			settle(anchor)
+		}
+	}
+
+	private func refineSoon() {
+		guard !isRefining else { return }
+		isRefining = true
+		DispatchQueue.main.async { [weak self] in self?.refine() }
+	}
+
+	/// Eight guessed rows, nearest to the sight first, measured under the anchor: the reader sees nothing move.
+	private func refine() {
+		isRefining = false
+		measureSight()
+		let sight = table.rows(in: contentView.bounds)
+		let middle = sight.location + sight.length / 2
+		let guessed = items.indices.filter { !isMeasured($0) }.sorted { abs($0 - middle) < abs($1 - middle) }
+		guard !guessed.isEmpty else { return }
+		let batch = Array(guessed.prefix(8))
+		let anchor = isFollowing ? nil : top()
+		for row in batch { _ = measure(row) }
+		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(batch)) }
+		settle(anchor)
+		if guessed.count > batch.count { refineSoon() }
 	}
 
 	func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
@@ -308,7 +378,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	/// The sight moved, by the reader or by the list: an earlier page may be in sight now.
-	@objc private func scrolled() { loadOlderInSight() }
+	@objc private func scrolled() {
+		loadOlderInSight()
+		measureSight()
+	}
 
 	/// The reader moved it, by wheel, trackpad, keys or scroller: away from the end they read on where they are, at the
 	/// end they follow it again.
@@ -361,6 +434,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		super.setFrameSize(size)
 		if isWider, !items.isEmpty { still { table.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices)) } }
 		settle(anchor)
+		measureSight()
 	}
 
 	// MARK: Earlier pages
