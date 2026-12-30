@@ -170,8 +170,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	private func refresh() {
 		guard let session else { return }
-		let rows = signposts.beginInterval("rows")
-		defer { signposts.endInterval("rows", rows) }
+		let refreshing = signposts.beginInterval("rows")
+		defer { signposts.endInterval("rows", refreshing) }
 		var next: [Item] = session.hasMore ? [.older] : []
 		next += rows(of: session).map(Item.row)
 		next.append(.tail(tail(of: session)))
@@ -198,7 +198,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		settle(anchor)
 		measureSight()
 		if let opening, !items.isEmpty {
-			signposts.endInterval("open", opening, "\(items.count) rows")
+			signposts.endInterval("open", opening, "\(self.items.count) rows")
 			self.opening = nil
 		}
 	}
