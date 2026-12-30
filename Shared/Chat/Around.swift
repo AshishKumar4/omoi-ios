@@ -72,7 +72,7 @@ struct Dock: View {
 			// Every message in line once, in order, by its number where it has one: a row and its field stay with their message.
 			// A message of this app's waits in its place in the conversation, where it is changed and taken back; here are
 			// the others: another client's, or one typed at the terminal.
-			ForEach(WaitingLine.Line.all(in: status, numbered: session.canEditWaiting || session.canRemoveWaiting, ours: Set(session.outbox.map(\.submission)))) { WaitingLine(line: $0, session: session) }
+			ForEach(WaitingLine.Line.all(in: status, ours: Set(session.outbox.map(\.submission)))) { WaitingLine(line: $0, session: session) }
 			if !agents.isEmpty || done < tasks.count || !changes.isEmpty {
 				ScrollView(.horizontal) {
 					HStack(spacing: 7) {
@@ -169,9 +169,10 @@ struct TodosSheet: View {
 	}
 }
 
-/// A message in the PC's line that is not this app's, a thumb away: another client's, or one typed at the terminal. An older
-/// PC tells its line in whole texts, and takes a message back by its whole text: offered where that text stands once in
-/// the line. A numbered line names a message by a label, and gets no Take Back here.
+/// A message in the PC's line that is not this app's, a thumb away: another client's, or one typed at the terminal. A PC
+/// that tells no numbers at all tells its line in whole texts and takes a message back by its whole text: offered where
+/// that text stands once in the line. Where the PC tells numbers, nothing goes by text: another device may have changed
+/// a message to the words of this one.
 struct WaitingLine: View {
 	struct Line: Identifiable {
 		let id: String
@@ -182,10 +183,9 @@ struct WaitingLine: View {
 
 		var label: String { queue == .steering ? "Next" : "After this" }
 
-		/// The numbered line where the session can change or take back by number, without this app's own (`ours`); else
-		/// the two lines of whole texts, as an older PC tells them.
-		static func all(in status: Wire.FollowStatus, numbered: Bool, ours: Set<String>) -> [Line] {
-			if numbered, let waiting = status.waiting {
+		/// The numbered line where the PC tells it, without this app's own (`ours`); else the two lines of whole texts.
+		static func all(in status: Wire.FollowStatus, ours: Set<String>) -> [Line] {
+			if let waiting = status.waiting {
 				return waiting.enumerated().compactMap { place, line in
 					guard line.submission.map({ !ours.contains($0) }) ?? true else { return nil }
 					return Line(id: line.submission ?? "\(place):\(line.text)", text: line.text, queue: line.kind == .steering ? .steering : .followUp, isWhole: false)
@@ -200,7 +200,9 @@ struct WaitingLine: View {
 	let session: Session
 
 	private var canTakeBack: Bool {
-		line.isWhole && ((session.status.steering ?? []) + (session.status.followUp ?? [])).count { $0 == line.text } == 1
+		let status = session.status
+		guard line.isWhole, status.waiting == nil, status.taken == nil else { return false }
+		return ((status.steering ?? []) + (status.followUp ?? [])).count { $0 == line.text } == 1
 	}
 
 	var body: some View {
