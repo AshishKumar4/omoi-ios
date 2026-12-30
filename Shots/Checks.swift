@@ -883,6 +883,7 @@ import UniformTypeIdentifiers
 		for round in 1...10 {
 			turn(to: first, 11)
 			let drawn = left
+			if list?.readerRow == nil { moved.append("round \(round): the first drew nothing") }
 			if drawn > 12 { moved.append("round \(round): the first drew \(Int(drawn)) points above its end") }
 			settle(window)
 			remote.demo(11, snapshot: one)

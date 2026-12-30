@@ -286,6 +286,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard !went.isEmpty || !came.isEmpty || !changed.isEmpty else { return }
 		if before.isEmpty {
 			table.reloadData()
+			// As high as its rows before the sight goes to one of them, or to the end.
+			table.tile()
 		} else if !went.isEmpty || !came.isEmpty {
 			still {
 				table.beginUpdates()
@@ -811,8 +813,22 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	override func setFrameSize(_ size: NSSize) {
 		let anchor = holds
 		super.setFrameSize(size)
+		// The list of a conversation just opened learns its width here, before anything is drawn: its first frame shows it.
+		// The table itself would learn it as it lays itself out, a frame later.
+		if waitsForWidth, contentView.bounds.width > 1 {
+			table.setFrameSize(NSSize(width: contentView.bounds.width, height: table.frame.height))
+			table.sizeLastColumnToFit()
+			width = rowWidth
+			return showNow()
+		}
 		settle(anchor)
 		measureSight(anchor)
+	}
+
+	private func showNow() {
+		guard rowWidth > 1 else { return }
+		waitsForWidth = false
+		refresh()
 	}
 
 	/// The table got a new width: every row's height is a guess now, those in sight are measured at once, and the row under
@@ -822,10 +838,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	override func layout() {
 		super.layout()
 		resized()
-		if waitsForWidth, rowWidth > 1 {
-			waitsForWidth = false
-			refresh()
-		}
+		if waitsForWidth { showNow() }
 		measureSight(holds)
 	}
 
