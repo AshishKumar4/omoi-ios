@@ -185,16 +185,30 @@ struct TableView: View {
 }
 
 extension View {
-	/// What goes on beside the edge fades out there, until it is scrolled into sight.
+	/// What goes on beyond either edge fades out there, until it is scrolled into sight.
 	func fadesAtSide() -> some View { modifier(SideFade()) }
 }
 
 private struct SideFade: ViewModifier {
-	@State private var hasMore = false
+	@State private var hidden = Sides()
+
+	/// The sides where more is out of sight.
+	private struct Sides: Equatable {
+		var leading = false
+		var trailing = false
+	}
 
 	func body(content: Content) -> some View {
 		content
-			.onScrollGeometryChange(for: Bool.self) { @Sendable in $0.contentOffset.x + $0.containerSize.width < $0.contentSize.width - 2 } action: { hasMore = $1 }
-			.mask { HStack(spacing: 0) { Rectangle(); LinearGradient(colors: [.black, .black.opacity(hasMore ? 0 : 1)], startPoint: .leading, endPoint: .trailing).frame(width: 26) } }
+			.onScrollGeometryChange(for: Sides.self) { @Sendable in
+				Sides(leading: $0.contentOffset.x > 2, trailing: $0.contentOffset.x + $0.containerSize.width < $0.contentSize.width - 2)
+			} action: { hidden = $1 }
+			.mask {
+				HStack(spacing: 0) {
+					LinearGradient(colors: [.black.opacity(hidden.leading ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing).frame(width: 26)
+					Rectangle()
+					LinearGradient(colors: [.black, .black.opacity(hidden.trailing ? 0 : 1)], startPoint: .leading, endPoint: .trailing).frame(width: 26)
+				}
+			}
 	}
 }

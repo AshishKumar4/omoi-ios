@@ -13,6 +13,7 @@ struct ConversationPane: View {
 	@State private var isAtEnd = true
 	@State private var jump = 0
 	@State private var isDropping = false
+	@State private var width: CGFloat = 900
 
 	private var row: HubSession? { computer.remote.sessions.first { $0.pid == session.pid } }
 	private var label: OmpKit.Title { OmpKit.Title(session.status.title ?? row?.title, name: row?.name, folder: row?.folder ?? "Session") }
@@ -34,11 +35,12 @@ struct ConversationPane: View {
 				.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView().controlSize(.small) } } }
 			foot
 				.frame(maxWidth: Transcript.column)
-				.padding(.horizontal, Transcript.side)
+				.padding(.horizontal, Transcript.side(for: width))
 				.padding(.bottom, 14)
 				.padding(.top, 6)
 		}
 		.background(Color.page)
+		.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
 		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 		// Pictures dropped anywhere on the conversation go with the message being written.
 		.dropDestination(for: Data.self) { items, _ in

@@ -19,7 +19,8 @@ struct Transcript: NSViewRepresentable {
 
 	/// The widest a column of text is still easy to read.
 	static let column: CGFloat = 860
-	static let side: CGFloat = 28
+	/// The margin beside the column: less where the part is narrow, so that the text keeps its room.
+	static func side(for width: CGFloat) -> CGFloat { min(28, max(12, (width * 0.06).rounded())) }
 
 	func makeNSView(context: Context) -> TranscriptView { TranscriptView() }
 
@@ -214,7 +215,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		return AnyView(
 			shown
 				.frame(maxWidth: Transcript.column, alignment: .leading)
-				.padding(.horizontal, Transcript.side)
+				.padding(.horizontal, Transcript.side(for: table.bounds.width))
 				.frame(maxWidth: .infinity)
 				.environment(\.self, environment))
 	}
@@ -280,7 +281,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		case .row(.work(_, let work)): return CGFloat(work.count) * 30
 		case .row(.past): return 44
 		}
-		let column = max(120, min(width, Transcript.column) - Transcript.side * 2)
+		let column = max(120, min(width, Transcript.column) - Transcript.side(for: width) * 2)
 		let lines = text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, Int(ceil(CGFloat($1.count) * 8.5 / column))) }
 		return CGFloat(lines) * 25 + 12
 	}

@@ -53,13 +53,6 @@ struct LiveTail: View {
 struct Dock: View {
 	let session: Session
 	let show: (ChatPlace) -> Void
-	/// The sides where more of the row is out of sight: they fade out.
-	@State private var hidden = Sides()
-
-	private struct Sides: Equatable {
-		var leading = false
-		var trailing = false
-	}
 
 	var body: some View {
 		let status = session.status
@@ -107,16 +100,7 @@ struct Dock: View {
 				}
 				// No scroller, also where the system shows them always: a trackpad, a wheel or a drag moves the row.
 				.scrollIndicators(.never)
-				.onScrollGeometryChange(for: Sides.self) { space in
-					Sides(leading: space.contentOffset.x > 1, trailing: space.contentOffset.x + space.containerSize.width < space.contentSize.width - 1)
-				} action: { _, sides in hidden = sides }
-				.mask {
-					HStack(spacing: 0) {
-						LinearGradient(colors: [hidden.leading ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing).frame(width: 24)
-						Color.black
-						LinearGradient(colors: [.black, hidden.trailing ? .clear : .black], startPoint: .leading, endPoint: .trailing).frame(width: 24)
-					}
-				}
+				.fadesAtSide()
 			}
 		}
 		.animation(.reveal, value: agents.count)
