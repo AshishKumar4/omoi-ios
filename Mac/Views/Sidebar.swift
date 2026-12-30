@@ -17,8 +17,9 @@ struct Sidebar: View {
 	private var isSlim: Bool { workspace.sidebar == .slim }
 
 	var body: some View {
-		let lineup = Lineup(desk.computers)
+		let lineup = Lineup(workspace.computers(in: desk))
 		VStack(spacing: 0) {
+			ComputerMenu(desk: desk, workspace: workspace, isSlim: isSlim)
 			ScrollView {
 				VStack(alignment: .leading, spacing: 2) {
 					if !isSlim {
@@ -27,7 +28,7 @@ struct Sidebar: View {
 							StartingDrafts(remote: computer.remote) { pid in workspace.open(.session(computer: computer.id, conversation: nil, pid: pid)) }
 						}
 					}
-					if desk.computers.count > 1 { computers }
+					if desk.computers.count > 1, workspace.shown == nil { computers }
 					section("Needs you", .attention, lineup.needsYou).id("needs")
 						.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { hasScrolledPastNeeds = !lineup.needsYou.isEmpty && $0 < 8 }
 					section("Working", .accent, lineup.working)
@@ -206,6 +207,84 @@ struct Sidebar: View {
 		hasKeyboard = false
 		workspace.giveKeyboard()
 		return .handled
+	}
+}
+
+/// The computer the sidebar shows, as a menu at its top: each computer with its state and what waits there, all of
+/// them, and the ways to add, rename, try again and manage. The others stay connected; a sign says when one of them
+/// needs the owner.
+private struct ComputerMenu: View {
+	let desk: Desk
+	let workspace: Workspace
+	let isSlim: Bool
+	@State private var renaming: Computer?
+	@State private var newName = ""
+	@Environment(\.openSettings) private var openSettings
+
+	private var current: Computer? { workspace.shown.flatMap { desk.computer($0) } ?? (desk.computers.count == 1 ? desk.computers.first : nil) }
+
+	/// Of the computers not shown, one has something that needs the owner.
+	private var othersNeed: Bool {
+		guard let current else { return false }
+		return desk.computers.contains { $0 !== current && !Lineup([$0]).needsYou.isEmpty }
+	}
+
+	var body: some View {
+		Menu {
+			// ⌃1 to ⌃9 choose them from the View menu.
+			ForEach(desk.computers, id: \.id) { computer in
+				Toggle(isOn: Binding(get: { current === computer }, set: { if $0 { workspace.shown = computer.id } })) {
+					Text(line(computer))
+				}
+			}
+			if desk.computers.count > 1 {
+				Toggle("All Computers", isOn: Binding(get: { current == nil }, set: { if $0 { workspace.shown = nil } }))
+			}
+			Divider()
+			Button("Add Computer…") { workspace.asking = .addComputer }
+			if let current {
+				Button("Rename \(current.name)…") {
+					newName = current.name
+					renaming = current
+				}
+				if case .away = current.condition { Button("Try Again") { Task { await current.retry() } } }
+			}
+			Button("Manage Computers…") { openSettings() }
+		} label: {
+			HStack(spacing: 6) {
+				if !isSlim {
+					Text(current?.name ?? "All Computers").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+				}
+				if let current { ConditionDot(condition: current.condition) }
+				if othersNeed { Circle().fill(Color.attention).frame(width: 7, height: 7).help("Another computer needs you") }
+				Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.quiet)
+			}
+		}
+		.menuStyle(.borderlessButton)
+		.menuIndicator(.hidden)
+		.fixedSize()
+		.frame(maxWidth: .infinity, alignment: isSlim ? .center : .leading)
+		.padding(.horizontal, isSlim ? 6 : 16)
+		.padding(.vertical, 8)
+		.help("Choose the computer, or add one")
+		.alert("Rename \(renaming?.name ?? "")", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+			TextField("Name", text: $newName)
+			Button("Rename") { if let renaming { desk.rename(renaming, to: newName) } }
+			Button("Cancel", role: .cancel) {}
+		} message: {
+			Text("An empty name gives it back its own.")
+		}
+	}
+
+	/// Its name, how it stands, and what waits there.
+	private func line(_ computer: Computer) -> String {
+		let state = switch computer.condition {
+		case .live: "live"
+		case .reconnecting: "connecting"
+		case .away: "away"
+		}
+		let needs = Lineup([computer]).needsYou.count
+		return needs == 0 ? "\(computer.name) · \(state)" : "\(computer.name) · \(state) · \(needs) need\(needs == 1 ? "s" : "") you"
 	}
 }
 

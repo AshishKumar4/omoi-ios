@@ -7,12 +7,17 @@ enum Item: Codable, Hashable {
 	/// A session, by its conversation where it has one: a session resumed in another process keeps it.
 	case session(computer: String, conversation: String?, pid: Int)
 	case terminal(computer: String, id: String)
+	/// An agent of a session: what it wrote and did, as a session's conversation shows.
+	case agent(computer: String, conversation: String?, pid: Int, agent: String)
 
 	var computer: String {
 		switch self {
-		case .session(let computer, _, _), .terminal(let computer, _): computer
+		case .session(let computer, _, _), .terminal(let computer, _), .agent(let computer, _, _, _): computer
 		}
 	}
+
+	/// The agent it shows, if it is one.
+	var agent: String? { if case .agent(_, _, _, let agent) = self { agent } else { nil } }
 }
 
 /// What is dragged to a part: a row of the sidebar, or a part by its header (from this window or another). The drag
@@ -129,6 +134,8 @@ indirect enum Arrangement: Codable, Hashable {
 	var asking: Asking?
 	/// The session's facts show at the right, until they are hidden again.
 	var inspects = false
+	/// The computer whose sessions and terminals the sidebar shows; none shows all of them.
+	var shown: String?
 
 	/// Each ask finds, or goes to the next or the one before, in what the part with the keyboard shows.
 	private(set) var finds = 0
@@ -158,7 +165,6 @@ indirect enum Arrangement: Codable, Hashable {
 		case controls(computer: String, pid: Int)
 		case changes(computer: String, pid: Int)
 		case todos(computer: String, pid: Int)
-		case agents(computer: String, pid: Int, first: String?)
 		/// What is left of the accounts of a computer.
 		case usage(computer: String)
 		/// Pairing a PC, an ssh host or this Mac, as at the first start.
@@ -427,9 +433,13 @@ indirect enum Arrangement: Codable, Hashable {
 		var zoomed: UUID?
 		var sidebar: SidebarLook
 		var sidebarWidth: Double
+		var shown: String?
 	}
 
-	var saved: Saved { Saved(layout: layout, focus: focus, zoomed: zoomed, sidebar: sidebar, sidebarWidth: sidebarWidth) }
+	var saved: Saved { Saved(layout: layout, focus: focus, zoomed: zoomed, sidebar: sidebar, sidebarWidth: sidebarWidth, shown: shown) }
+
+	/// The computers the sidebar shows: the one chosen, or all of them.
+	func computers(in desk: Desk) -> [Computer] { shown.flatMap { desk.computer($0) }.map { [$0] } ?? desk.computers }
 
 	func restore(_ saved: Saved) {
 		focus = saved.focus
@@ -438,6 +448,7 @@ indirect enum Arrangement: Codable, Hashable {
 		restored = Set(layout.parts.map(\.id))
 		sidebar = saved.sidebar
 		sidebarWidth = saved.sidebarWidth
+		shown = saved.shown
 	}
 }
 

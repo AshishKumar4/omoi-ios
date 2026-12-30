@@ -156,7 +156,7 @@ struct PartPane: View {
 
 	private var name: String? {
 		guard let item, let computer else { return nil }
-		return computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title
+		return item.agent ?? computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title
 	}
 
 	@ViewBuilder private var content: some View {
@@ -175,6 +175,12 @@ struct PartPane: View {
 					}
 				} else {
 					Gone(computer: computer, what: "This session is not running any more.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
+				}
+			case .agent(_, _, _, let agent):
+				if let session = computer.session(for: item) {
+					AgentPane(computer: computer, pid: session.pid, agent: agent).id("\(computer.id)/\(session.pid)/\(agent)")
+				} else {
+					Gone(computer: computer, what: "The session of \(agent) is not running any more.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				}
 			case .terminal:
 				if let terminal = computer.terminal(for: item), let pane = terminal.activePane {
@@ -390,7 +396,7 @@ private struct Nothing: View {
 	let workspace: Workspace
 
 	var body: some View {
-		let lineup = Lineup(desk.computers)
+		let lineup = Lineup(workspace.computers(in: desk))
 		let offered = Array((lineup.needsYou + lineup.working + lineup.ready + lineup.terminals).prefix(6))
 		VStack(spacing: 18) {
 			OmoiMark().opacity(0.9)

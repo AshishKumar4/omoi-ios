@@ -2,84 +2,63 @@ import OmpKit
 import OmpRpc
 import SwiftUI
 
-/// The agents of a session: each with its face, task and state at the left, and what the chosen one wrote and did.
-struct AgentsSheet: View {
-	/// The computer it is on: notes on what an agent wrote belong to that computer's conversation.
-	let computer: String
-	let session: Session
-	@State private var chosen: String?
-	@Environment(\.dismiss) private var dismiss
-	@Environment(\.sheetClose) private var sheetClose
-
-	init(computer: String, session: Session, first: String?) {
-		self.computer = computer
-		self.session = session
-		_chosen = State(initialValue: first ?? session.status.agents?.first?.id)
-	}
+/// An agent in a part, as a session is: its face, name and how it stands, the task it was given, and what it wrote and
+/// did. The list of a session's agents stands in the inspector; Back leads to what the part showed before.
+struct AgentPane: View {
+	let computer: Computer
+	let pid: Int
+	let agent: String
+	@State private var session: Session?
 
 	var body: some View {
-		let agents = session.status.agents ?? []
-		HStack(spacing: 0) {
-			ScrollView {
-				VStack(alignment: .leading, spacing: 4) {
-					ForEach(agents, id: \.id) { agent in
-						AgentLine(agent: agent, isChosen: agent.id == chosen).onTapGesture { chosen = agent.id }
-					}
-				}
-				.padding(10)
-			}
-			.frame(width: 260)
-			.background(Color.card)
-			Group {
-				if let chosen { AgentTranscript(computer: computer, session: session, id: chosen).id(chosen) } else {
-					Text("No agents yet. They show here as the session starts them.").font(.system(size: 13)).foregroundStyle(Color.quiet)
-				}
-			}
-			.frame(maxWidth: .infinity, maxHeight: .infinity)
-			.background(Color.page)
+		Group {
+			if let session { AgentPage(computer: computer, session: session, id: agent) } else { Color.page }
 		}
-		.frame(minWidth: 860, minHeight: 560)
-		.safeAreaInset(edge: .top, spacing: 0) {
-			VStack(spacing: 0) {
-				HStack {
-					Text("Agents").font(.system(size: 13, weight: .semibold))
-					Text("\(agents.count { $0.isRunning }) of \(agents.count) working").font(.system(size: 12)).foregroundStyle(Color.quiet)
-					Spacer()
-					Button("Done") { dismiss(sheetClose) }.keyboardShortcut(.cancelAction).help("Done (Esc)")
-				}
-				.padding(.horizontal, 16)
-				.frame(height: 44)
-				Divider()
-			}
-			.background(Color.page)
-		}
+		.onAppear { session = computer.show(pid) }
+		.onDisappear { if let session { computer.hide(session) } }
 	}
 }
 
-private struct AgentLine: View {
-	let agent: Wire.FollowAgent
-	let isChosen: Bool
+private struct AgentPage: View {
+	let computer: Computer
+	let session: Session
+	let id: String
+	/// What the status told last: only the last ended agents stay in it, and one that leaves it keeps its page.
+	@State private var known: Wire.FollowAgent?
+
+	private var agent: Wire.FollowAgent? { session.status.agents?.first { $0.id == id } ?? known }
 
 	var body: some View {
-		let color = Color.own(agent.id)
-		HStack(alignment: .top, spacing: 9) {
-			Face(name: agent.id, isWorking: agent.isRunning, size: 26)
-			VStack(alignment: .leading, spacing: 2) {
-				HStack {
-					Text(agent.id).font(.system(size: 13, weight: .semibold)).foregroundStyle(color).lineLimit(1)
-					Spacer(minLength: 4)
-					if agent.isRunning, let started = agent.startedAt { Elapsed(since: started).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.faint) } else {
-						Image(systemName: agent.status == .completed ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(agent.status == .completed ? Color.good : .bad)
+		VStack(spacing: 0) {
+			HStack(alignment: .top, spacing: 10) {
+				Face(name: id, isWorking: agent?.isRunning == true, size: 30)
+				VStack(alignment: .leading, spacing: 2) {
+					HStack(spacing: 8) {
+						Text(id).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.own(id)).lineLimit(1).truncationMode(.middle)
+						Text(state).font(.system(size: 12)).foregroundStyle(Color.quiet)
 					}
+					if let task = agent?.task { Text(task).font(.system(size: 12.5)).foregroundStyle(Color.quiet).lineLimit(3) }
 				}
-				Text(agent.isRunning ? agent.doing ?? agent.task ?? "" : agent.task ?? "").font(.system(size: 12)).foregroundStyle(Color.quiet).lineLimit(2)
+				Spacer(minLength: 0)
 			}
+			.padding(.horizontal, 20)
+			.padding(.vertical, 12)
+			Divider()
+			AgentTranscript(computer: computer.id, session: session, id: id, agent: agent)
 		}
-		.padding(8)
-		.background(isChosen ? color.opacity(0.16) : .clear, in: .rect(cornerRadius: 8, style: .continuous))
-		.contentShape(.rect)
-		.accessibilityElement(children: .combine)
-		.accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
+		.background(Color.page)
+		.onChange(of: session.status.agents?.first { $0.id == id }, initial: true) { _, now in if let now { known = now } }
+	}
+
+	private var state: String {
+		guard let agent else { return "" }
+		if agent.isRunning { return agent.doing ?? "working" }
+		return switch agent.status {
+		case .completed: "done"
+		case .failed: "failed"
+		case .aborted: "stopped"
+		default: agent.status.rawValue
+		}
 	}
 }
 
@@ -88,17 +67,20 @@ private struct AgentTranscript: View {
 	let computer: String
 	let session: Session
 	let id: String
+	/// As the status told it last.
+	let agent: Wire.FollowAgent?
 	@State private var entries: [Entry] = []
 	@State private var read = 0
 	@State private var closed: Set<String> = []
 	@State private var message = ""
 	@State private var problem: String?
+	/// Each ask reads the transcript again.
+	@State private var tries = 0
 	/// A message to the agent on its way: it stays in the line until the agent has it.
 	@State private var steering = false
 	/// Why the last message or stop did not arrive; it stays until the next try.
 	@State private var refused: String?
 
-	private var agent: Wire.FollowAgent? { session.status.agents?.first { $0.id == id } }
 	private var isRunning: Bool { agent?.isRunning ?? false }
 
 	var body: some View {
@@ -108,10 +90,14 @@ private struct AgentTranscript: View {
 		VStack(spacing: 0) {
 			ScrollView {
 				VStack(alignment: .leading, spacing: 13) {
-					if let task = agent?.task { Text(task).font(.system(size: 13)).foregroundStyle(Color.quiet) }
 					ForEach(rows) { RowView(row: $0, context: context) }
 					if isRunning { Shimmer { Text(agent?.doing ?? "Working").font(.system(size: 13)) } }
-					if let problem, entries.isEmpty { Text(problem).font(.system(size: 13)).foregroundStyle(Color.quiet) }
+					if let problem {
+						HStack(spacing: 10) {
+							Text(entries.isEmpty ? problem : "Not read further: \(problem)").font(.system(size: 13)).foregroundStyle(Color.quiet)
+							if !entries.isEmpty || problem != "Nothing yet" { Button("Try Again") { tries += 1 }.buttonStyle(.borderless) }
+						}
+					}
 				}
 				.padding(24)
 				.frame(maxWidth: .infinity, alignment: .leading)
@@ -139,15 +125,16 @@ private struct AgentTranscript: View {
 			}
 		}
 		.readsTexts(in: "\(computer)/\(session.sessionId ?? "pid-\(session.pid)")/\(id)") { Recipient(source: "what \(id) wrote", send: session.sendsHere) }
-		.task {
-			// Its transcript is read from where it was left, every two seconds while it runs.
+		// Read from where it was left, every two seconds while it runs, and once more when that changes: the status can
+		// come after the page, and the end of the agent after its last read.
+		.task(id: "\(isRunning)/\(tries)") {
 			repeat {
 				do {
 					let page = try await session.transcript(of: id, from: read)
 					if page.reset { entries = [] }
 					entries += page.entries
 					read = page.next
-					problem = entries.isEmpty ? "Nothing yet" : nil
+					problem = entries.isEmpty ? (isRunning ? nil : "Nothing yet") : nil
 				} catch { problem = error.localizedDescription }
 				try? await Task.sleep(for: .seconds(2))
 			} while !Task.isCancelled && isRunning

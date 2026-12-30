@@ -27,7 +27,7 @@ struct DeskToolbar: ToolbarContent {
 			.controlGroupStyle(.navigation)
 		}
 		ToolbarItemGroup(placement: .primaryAction) {
-			if let row = focus.session, focus.computer?.terminal(of: row) != nil {
+			if let row = focus.session, focus.item?.agent == nil, focus.computer?.terminal(of: row) != nil {
 				Picker("Show", selection: Binding(get: { workspace.focused?.showsTerminal == true }, set: { if $0 != (workspace.focused?.showsTerminal == true) { workspace.toggleTerminal() } })) {
 					Label("Conversation", systemImage: "text.bubble").tag(false)
 					Label("Terminal", systemImage: "apple.terminal").tag(true)
@@ -72,14 +72,15 @@ struct DeskToolbar: ToolbarContent {
 	var session: HubSession? { item.flatMap { item in computer?.session(for: item) } }
 	var terminal: Terminal? { item.flatMap { item in computer?.terminal(for: item) } }
 
-	/// The window's title: the session or terminal; the system's own for an empty part.
-	var title: String { session?.label.name ?? terminal?.title ?? "Omoi" }
+	/// The window's title: the session, its agent, or the terminal; the system's own for an empty part.
+	var title: String { item?.agent ?? session?.label.name ?? terminal?.title ?? "Omoi" }
 
 	/// Below it: the project, the computer, and how it stands.
 	var subtitle: String {
 		guard let computer else { return desk.computers.count == 1 ? desk.computers[0].name : "" }
 		var parts: [String] = []
 		if let session {
+			if item?.agent != nil { parts.append("agent of \(session.label.name)") }
 			parts.append(session.folder)
 			parts.append(computer.name)
 			parts.append(session.status == .asking ? "asks you" : session.problem != nil ? "stopped" : session.status == .working ? "working" : "ready")

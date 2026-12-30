@@ -19,7 +19,7 @@ struct ConversationPane: View {
 
 	var body: some View {
 		VStack(spacing: 0) {
-			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.asking = .agents(computer: computer.id, pid: session.pid, first: $0) }
+			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.open(.agent(computer: computer.id, conversation: session.sessionId, pid: session.pid, agent: $0)) }
 				// Notes on what was read belong to the conversation of that computer.
 				.readsTexts(in: "\(computer.id)/\(session.sessionId ?? "pid-\(session.pid)")") { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
 				.overlay(alignment: .bottom) { toTheEnd }
@@ -51,7 +51,8 @@ struct ConversationPane: View {
 					switch place {
 					case .changes: workspace.asking = .changes(computer: computer.id, pid: session.pid)
 					case .todos: workspace.asking = .todos(computer: computer.id, pid: session.pid)
-					case .agents(let first): workspace.asking = .agents(computer: computer.id, pid: session.pid, first: first)
+					case .agents(let first):
+						if let first { workspace.open(.agent(computer: computer.id, conversation: session.sessionId, pid: session.pid, agent: first)) } else { workspace.inspects = true }
 					default: workspace.asking = .controls(computer: computer.id, pid: session.pid)
 					}
 				}

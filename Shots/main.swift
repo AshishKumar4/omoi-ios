@@ -60,8 +60,8 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 			print(name, computer.id, remote.state, "current:", remote.isCurrent, "sessions:", remote.sessions.count, "terminals:", remote.terminals.count)
 		}
 		if ProcessInfo.processInfo.environment["OMOI_LAYERS"] != nil, let layer = host.layer { describe(layer, depth: 0) }
-		// The whole window, its title bar and toolbar with it.
-		for (way, picture) in [("composite", composited(window.contentView?.superview ?? host, scale: window.backingScaleFactor))] {
+		// The whole window: its title bar and toolbar above what it shows.
+		for (way, picture) in [("composite", withTitleBar(window, host: host))] {
 			guard let picture else { continue }
 			let file = folder.appending(path: "\(name)-\(dark ? "dark" : "light")\(way == "layer" ? "" : "-" + way).png")
 			try? picture.representation(using: .png, properties: [:])?.write(to: file)
@@ -69,6 +69,31 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 		}
 		window.close()
 	}
+}
+
+/// The window as the owner sees it: the title bar with its toolbar, drawn by Core Animation's own renderer as the content
+/// is, on the window's ground, and what the window shows below it. The window server draws the frame of a window that
+/// shows; this one never does, so its frame as a whole comes out empty.
+@MainActor func withTitleBar(_ window: NSWindow, host: NSView) -> NSBitmapImageRep? {
+	let scale = window.backingScaleFactor
+	let bar = window.standardWindowButton(.closeButton)?.superview?.superview
+	// The bar's layer leaves its place for the picture: the content is drawn first, the bar after.
+	guard let content = composited(host, scale: scale) else { return nil }
+	let top = bar.flatMap { composited($0, scale: scale) }
+	let (width, height) = (content.pixelsWide, content.pixelsHigh + (top?.pixelsHigh ?? 0))
+	guard let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: width * 4, bitsPerPixel: 32),
+		let context = NSGraphicsContext(bitmapImageRep: picture)
+	else { return nil }
+	NSGraphicsContext.saveGraphicsState()
+	NSGraphicsContext.current = context
+	var ground = NSColor.windowBackgroundColor
+	(window.appearance ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance { ground = NSColor.windowBackgroundColor.usingColorSpace(.deviceRGB) ?? .gray }
+	ground.setFill()
+	NSRect(x: 0, y: 0, width: width, height: height).fill()
+	content.draw(in: NSRect(x: 0, y: 0, width: content.pixelsWide, height: content.pixelsHigh))
+	if let top { top.draw(in: NSRect(x: 0, y: content.pixelsHigh, width: top.pixelsWide, height: top.pixelsHigh), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil) }
+	NSGraphicsContext.restoreGraphicsState()
+	return picture
 }
 
 /// A sheet, drawn by itself in a window of its size, dark and light: a sheet is a window of its own.

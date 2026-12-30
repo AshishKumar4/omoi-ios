@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes(), oneComputerShows()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -76,7 +76,6 @@ import SwiftUI
 			("controls", { AnyView(ControlsSheet(remote: computer.remote, session: session)) }),
 			("changes", { AnyView(ChangesSheet(session: session)) }),
 			("to-dos", { AnyView(TodosSheet(session: session)) }),
-			("agents", { AnyView(AgentsSheet(computer: id, session: session, first: nil)) }),
 			("usage", { AnyView(UsageSheet(computer: computer)) }),
 			("pair", { AnyView(PairSheet(desk: Desk(computers: [computer]))) }),
 		]
@@ -178,6 +177,28 @@ import SwiftUI
 		settle(window)
 		guard failed.isEmpty else { return fail("drop", failed.joined(separator: "; ")) }
 		print("check drop: ok")
+		return true
+	}
+
+	/// The sidebar shows the computer chosen, or all; the window keeps the choice over a restart.
+	private static func oneComputerShows() -> Bool {
+		let (window, workspace, _) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("computer", "no desk") }
+		let other = Computer(.ssh("buildbox"), remote: Remote(name: "buildbox", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { throw LinkError.disconnected }))
+		let two = Desk(computers: [computer, other])
+		var failed: [String] = []
+		workspace.shown = other.id
+		if workspace.computers(in: two).map(\.id) != [other.id] { failed.append("the chosen one is not alone") }
+		if !Lineup(workspace.computers(in: two)).terminals.isEmpty { failed.append("terminals of another computer are listed") }
+		let kept = Workspace()
+		if let data = try? JSONEncoder().encode(workspace.saved), let saved = try? JSONDecoder().decode(Workspace.Saved.self, from: data) { kept.restore(saved) }
+		if kept.shown != other.id { failed.append("not kept over a restart") }
+		workspace.shown = nil
+		if workspace.computers(in: two).count != 2 { failed.append("All Computers does not show both") }
+		_ = desk
+		guard failed.isEmpty else { return fail("computer", failed.joined(separator: "; ")) }
+		print("check computer: ok")
 		return true
 	}
 
