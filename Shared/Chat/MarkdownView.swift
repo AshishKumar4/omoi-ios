@@ -228,8 +228,22 @@ extension EnvironmentValues {
 	@Entry var keepsInField: (@MainActor (String) -> Void)?
 }
 
+/// A waiting message asked to open for a change from elsewhere: ↑ in an empty message field.
+@MainActor @Observable final class WaitingEdits {
+	static let shared = WaitingEdits()
+	var asked: Pending.ID?
+
+	/// The newest message the PC holds opens, if there is one.
+	func askLast(in session: Session) -> Bool {
+		guard let last = session.outbox.last(where: { $0.isTaken && $0.problem == nil }) else { return false }
+		asked = last.id
+		return true
+	}
+}
+
 /// A message on its way: it waits for the PC, or was refused. One the PC holds can be changed in its place before the agent
-/// reads it: a click makes it a field, Return saves, Esc leaves it as it was (CONTRACT 3e).
+/// reads it: a double click, Edit in its menu or ↑ in an empty message field make it a field, Return saves, Esc leaves it
+/// as it was (CONTRACT 3e).
 struct PendingView: View {
 	let message: Pending
 	let session: Session
@@ -264,10 +278,16 @@ struct PendingView: View {
 				.font(.meta)
 				.buttonStyle(.plain)
 			} else {
-				PromptBubble(prompt: Turn.Prompt(text: message.text, images: message.images.count), clicked: canChange ? change : nil).opacity(0.6)
+				PromptBubble(prompt: Turn.Prompt(text: message.text, images: message.images.count), isPlain: true).opacity(0.6)
 					.contentShape(.rect)
-					.onTapGesture { if canChange { change() } }
-					.help(canChange ? "Change it before the agent reads it" : "")
+					.onTapGesture(count: 2) { if canChange { change() } }
+					.contextMenu { if canChange { Button("Edit", systemImage: "pencil", action: change) } }
+					.help(canChange ? "Double-click to change it before the agent reads it" : "")
+					.onChange(of: WaitingEdits.shared.asked) { _, asked in
+						guard asked == message.id else { return }
+						WaitingEdits.shared.asked = nil
+						if canChange { change() }
+					}
 			}
 			if let outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
 			if let problem = message.problem {

@@ -88,6 +88,8 @@ struct Composer: View {
 					}
 					// Where the field takes Return itself, it submits.
 					.onSubmit(send)
+					// ↑ in an empty field changes the newest message that waits on the PC, as a terminal's history does.
+					.onKeyPress(.upArrow) { text.isEmpty && WaitingEdits.shared.askLast(in: session) ? .handled : .ignored }
 					.onKeyPress(.tab) {
 						guard let first = suggestions.first else { return .ignored }
 						drafts[key].text = "/\(first.name) "

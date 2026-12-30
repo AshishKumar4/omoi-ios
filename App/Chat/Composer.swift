@@ -72,6 +72,8 @@ struct Composer: View {
 				TextField(dictation.isListening ? "Listening" : dictation.isOn ? "Getting ready to listen" : isWorking ? "Steer this session" : "Message", text: $text, axis: .vertical)
 					.lineLimit(1...8)
 					.focused($isWriting)
+					// ↑ on a keyboard, in an empty field, changes the newest message that waits on the PC.
+					.onKeyPress(.upArrow) { text.isEmpty && WaitingEdits.shared.askLast(in: session) ? .handled : .ignored }
 					.accessibilityIdentifier("composer")
 					.padding(.vertical, 8)
 				microphone
