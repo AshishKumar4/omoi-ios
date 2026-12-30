@@ -121,7 +121,12 @@ struct TerminalStage: View {
 		if terminal == nil, remote.isCurrent {
 			Gone(text: "This terminal is closed.", action: ("Back", { dismiss() }))
 		} else if let ended = screen?.ended {
-			Gone(text: ended == "closed" ? "This pane is closed." : ended == "changed" ? "It runs something else now." : ended, action: ended == "closed" ? nil : ("Show It Again", { screen?.reopen(pane) }))
+			// Swift 6.4.4 breaks on this as one expression: a closed pane has nothing to show again.
+			if ended == "closed" {
+				Gone(text: "This pane is closed.", action: nil)
+			} else {
+				Gone(text: ended == "changed" ? "It runs something else now." : ended, action: ("Show It Again", { if let screen { screen.reopen(pane) } }))
+			}
 		} else if !remote.isCurrent {
 			WaitLine(text: "\(remote.name) is not reached. Nothing typed is sent until it is back.", busy: false)
 		} else if let screen, !screen.hasShown {
