@@ -11,10 +11,11 @@ private struct Key: DeviceKey {
 	func sign(_ message: Data) throws -> Data { try key.signature(for: message).rawRepresentation }
 }
 
-/// What the PC answers after a break: what came since, or its newest page when it cannot tell.
-@MainActor private func answer(_ session: Session, in conversation: String, came texts: [String] = [], left: Int = 0, isAll: Bool = true) throws {
+/// What the PC answers after a break: what came since, or its newest page when it cannot tell. Asking: from the session's
+/// file, while the session itself is asked (an early follow).
+@MainActor private func answer(_ session: Session, in conversation: String, came texts: [String] = [], left: Int = 0, isAll: Bool = true, asking: Bool = false) throws {
 	let entries = texts.map { #"{"type":"message","id":"\#(UUID().uuidString)","message":{"role":"user","content":[{"type":"text","text":"\#($0)","elided":\#(left)}]}}"# }
-	let frame = #"{"type":"snapshot","snapshot":{"entries":[\#(entries.joined(separator: ","))],"reset":\#(!isAll),"hasMore":false,"status":{"sessionId":"\#(conversation)"}}}"#
+	let frame = #"{"type":"snapshot","snapshot":{"entries":[\#(entries.joined(separator: ","))],"reset":\#(!isAll),"hasMore":false,"status":{"sessionId":"\#(conversation)"\#(asking ? #","asking":true"# : "")}}}"#
 	session.receive(try JSONDecoder().decode(Wire.RpcNotification.self, from: Data(frame.utf8)))
 }
 
@@ -63,6 +64,21 @@ private struct Key: DeviceKey {
 	try await breaks(sending: "two")
 	try answer(session, in: "a", came: ["something else"])
 	try #require(session.outbox.map(\.text) == ["two"] && session.outbox[0].problem == nil)
+	session.discard(session.outbox[0].id)
+
+	// The PC answers from the file while it asks the session: nothing is concluded until the session answers itself. Found
+	// in that page, it arrived; found nowhere, it goes out again, but only then.
+	try await breaks(sending: "three")
+	try answer(session, in: "a", came: ["three"], asking: true)
+	try #require(session.isAsking && session.outbox.map(\.text) == ["three"] && session.outbox[0].sent && session.outbox[0].problem == nil)
+	try answer(session, in: "a")
+	try #require(!session.isAsking && session.outbox.isEmpty)
+	try await breaks(sending: "four")
+	try answer(session, in: "a", asking: true)
+	try #require(session.outbox.map(\.text) == ["four"] && session.outbox[0].sent)
+	try answer(session, in: "a")
+	try #require(session.outbox.map(\.text) == ["four"] && session.outbox[0].problem == nil)
+	try await isOver()
 	session.discard(session.outbox[0].id)
 
 	// The start alone does not make it the same message, and where nothing is certain the owner is asked.
