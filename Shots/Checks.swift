@@ -850,7 +850,6 @@ import UniformTypeIdentifiers
 		var springLoadingHighlight: NSSpringLoadingHighlight { .none }
 		func slideDraggedImage(to _: NSPoint) {}
 		func resetSpringLoading() {}
-		func namesOfPromisedFilesDropped(atDestination _: URL) -> [String]? { nil }
 		func enumerateDraggingItems(
 			options _: NSDraggingItemEnumerationOptions, for _: NSView?, classes _: [AnyClass], searchOptions _: [NSPasteboard.ReadingOptionKey: Any],
 			using _: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
