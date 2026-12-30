@@ -21,6 +21,8 @@ final class ScreenView: NSView, NSTextInputClient {
 	var keys: ((ScreenInput) -> Bool)?
 	/// It took the keyboard.
 	var focused: (() -> Void)?
+	/// The user clicked it.
+	var clicked: (() -> Void)?
 	/// A step was drawn.
 	var stepped: (() -> Void)?
 	/// What was typed could not be sent: the computer is not reached.
@@ -29,8 +31,7 @@ final class ScreenView: NSView, NSTextInputClient {
 	var isScrolling = false
 	/// What is only looked at takes no keys, no clicks and no clipboard of its program.
 	var takesInput = true
-	/// Input goes to the program while its view is open and the computer is reached; the computer keeps it until the
-	/// first picture.
+	/// The mouse goes to the program once its picture shows, while the computer is reached.
 	private var isLive: Bool { takesInput && screen?.takesInput == true }
 	/// The text of the selection as it was seen when it was made: what is copied is what was selected.
 	private var selected: String?
@@ -105,7 +106,8 @@ final class ScreenView: NSView, NSTextInputClient {
 		context.setFillColor(TerminalColors.background.cgColor)
 		context.fill(dirty)
 		guard let screen else { return }
-		if dirty.contains(bounds) { painter.beginWhole() }
+		// Whole is all that shows: of a pane larger than the part, only some does.
+		painter.begin(whole: dirty.contains(visibleRect))
 		let first = firstShown
 		let visible = Self.fitting(bounds.size, cell: cell).rows + 1
 		var missing: Int?
@@ -185,10 +187,9 @@ final class ScreenView: NSView, NSTextInputClient {
 		needsDisplay = true
 	}
 
-	/// The user's tmux keys first; then the program, if it can be reached, or the user hears that it could not.
+	/// Through the user's tmux keys to the program; the user hears when it could not be sent.
 	private func deliver(_ input: ScreenInput) {
-		if keys?(input) == true { return }
-		if !isLive || screen?.send([input]) != true { refused?() }
+		if keys?(input) != true { refused?() }
 	}
 
 	/// tmux's name of a key that is not plain text: `Enter`, `C-a`, `M-Left`, `S-F5`.
@@ -298,6 +299,7 @@ final class ScreenView: NSView, NSTextInputClient {
 	override func mouseDown(with event: NSEvent) {
 		guard takesInput else { return }
 		window?.makeFirstResponder(self)
+		clicked?()
 		if event.modifierFlags.contains(.command), let screen, let link = ScreenLinks.link(at: spot(at: event.locationInWindow), in: screen) {
 			NSWorkspace.shared.open(link)
 			return

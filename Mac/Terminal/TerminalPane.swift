@@ -30,8 +30,8 @@ struct TerminalPane: View {
 	private var keys: TmuxKeys { control.keys }
 
 	var body: some View {
-		TerminalHost(computer: computer, terminal: terminal, first: pane, isFocused: isFocused && !looks, sizes: !looks, state: host, size: 13 * Look.shared.size, asked: keyboardAsked) { input, pane in
-			keys.take(input, run: { act($0, on: pane) }, otherwise: { host.send($0, to: pane) })
+		TerminalHost(computer: computer, terminal: terminal, first: pane, isFocused: isFocused && !looks, sizes: !looks, state: host, size: 13 * Look.shared.size, asked: keyboardAsked) { input, screen in
+			control.type(input, in: screen, panes: panes)
 		}
 		.background(Color.page)
 		.overlay(alignment: .bottom) { if keys.showsKeys, let bindings = keys.bindings { KeyPanel(bindings: bindings, showsAll: keys.showsAll).padding(16) } }
@@ -44,14 +44,21 @@ struct TerminalPane: View {
 					host.find("")
 				}.padding(12) } }
 		.overlay { if let ended = host.ended { Ended(reason: ended) { host.reopen() } } }
-		// Until the screen is here, the part says what it waits for; what is typed meanwhile waits on the computer.
+		// Until the screen is here, the part says what it waits for; what is typed meanwhile is not sent, and the user hears it.
 		.overlay(alignment: .top) { if !host.isShown, host.ended == nil { waiting } }
-		.overlay(alignment: .top) { if host.onlyLooks, !isFocused, !looks { looking } }
+		.overlay(alignment: .top) { if host.onlyLooks, !looks { looking } }
+		// Read again at each connection: the user can change them meanwhile.
 		.task(id: [computer.remote.isCurrent ? "on" : "off", terminal.server ?? ""]) { await keys.load(for: terminal, from: computer.remote) }
-		.onAppear { host.tookKeyboard = { if !looks { takesKeyboard() } } }
+		.onAppear {
+			host.tookKeyboard = { if !looks { takesKeyboard() } }
+			host.chose = { control.moved() }
+			host.stepped = { control.shows($0) }
+		}
 		.onChange(of: isFocused) { if isFocused, !looks { host.takeSize() } }
 		.onChange(of: workspace.findsInTerminal) { if isFocused { finding = finding ?? "" } }
-		.onChange(of: host.refused) { keys.say("Not sent: \(computer.name) is not reached now.") }
+		.onChange(of: host.refused) {
+			keys.say(computer.remote.state != .online ? "Not sent: \(computer.name) is not reached now." : host.ended != nil ? "Not sent: the pane ended." : "Not sent: the terminal shows nothing yet.")
+		}
 		.asks(for: control)
 		.accessibilityElement(children: .contain)
 		.accessibilityLabel("Terminal \(terminal.title)")
@@ -80,20 +87,26 @@ struct TerminalPane: View {
 			.padding(.top, 8)
 	}
 
-	private func act(_ action: TmuxKeys.Action, on pane: Terminal.Pane) {
-		guard let screen = host.screen(of: pane) else { return keys.say("That pane is not shown any more.") }
-		let (item, part, computer, desk) = (Item.terminal(computer: computer.id, id: terminal.id), part, computer, desk)
+	/// The panes of this window, for what is typed in them.
+	private var panes: TerminalControl.Panes {
+		TerminalControl.Panes(screen: { host.screen($0) }, focus: { host.focus($0) }, act: { act($0, on: $1) })
+	}
+
+	private func act(_ action: TmuxKeys.Action, on screen: Screen) {
+		// What the part shows now, as a conversation shown as its terminal: another window takes its place only while it
+		// shows that, of a computer that is still there.
+		let shown = workspace.parts.first { $0.id == self.part }?.item
+		let (part, computer, desk) = (part, computer, desk)
 		control.act(action, on: screen, of: terminal) { [workspace] other in
-			// Where the keys were typed, if that part still shows this window of a computer that is still there.
 			guard desk.computer(computer.id) === computer else { return }
-			workspace.open(.terminal(computer: computer.id, id: other.id), in: part, replacing: item)
+			workspace.open(.terminal(computer: computer.id, id: other.id), in: part, replacing: shown)
 		} own: { action in
 			switch action {
 			case .find: workspace.isFinding = true
 			case .sidebar: workspace.askSidebar()
-			case .zoomPane: host.zoom(pane)
-			case .copyMode: host.scrollMode(pane)
-			case .sendPrefix: if let prefix = keys.bindings?.prefix { host.send(.key(prefix), to: pane) }
+			case .zoomPane: host.zoom(screen.pane)
+			case .copyMode: host.scrollMode(screen.pane)
+			case .sendPrefix: if let prefix = keys.bindings?.prefix, !screen.send([.key(prefix)]) { host.refused += 1 }
 			// One window only: the sidebar's order.
 			case .nextWindow, .previousWindow: workspace.step(action == .nextWindow ? 1 : -1, in: Lineup(desk.computers).all)
 			default: break
