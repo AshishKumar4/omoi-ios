@@ -300,12 +300,22 @@ public final class Session {
 		case .snapshot(let frame): apply(frame.snapshot)
 		case .entry(let frame):
 			guard let entry = try? Entry(json: frame.entry) else { return }
+			// While the PC asks the session, what its file tells is kept unseen with the early page, and read with the
+			// session's own answer (CONTRACT 3d): it can be of another conversation, and nothing is concluded from it.
+			if isAsking, var page = early {
+				if let known = page.entries.lastIndex(where: { $0.id == entry.id }) { page.entries[known] = entry } else { page.entries.append(entry) }
+				early = page
+				return
+			}
 			// It can come before the answer to the message; after a break nothing would tell of it any more.
 			arrived([entry])
 			append([entry])
 			leaf = entry.id.split(separator: "#").first.map(String.init)
 		case .status(let frame):
 			merge(frame.status, isWhole: !tellsAgentsByChange)
+			// While the PC asks the session, a status gives the title and state to show, and nothing else: not another
+			// conversation, not what was taken (CONTRACT 3d). The session's own answer tells those.
+			guard !isAsking else { return }
 			// The conversation is known now: what waited for it is noted under it, and goes.
 			if let now = status.sessionId, now != sessionId {
 				change(to: now)
