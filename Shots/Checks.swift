@@ -710,8 +710,10 @@ import SwiftUI
 			if !list.followsEnd { fault("live", "\"Live\" showed \(at)") }
 			let left = table.frame.height - list.contentView.bounds.maxY
 			if left > 12 { fault("end", "the end was \(Int(left)) points below the sight \(at)") }
-			let (needs, has) = tailFits()
-			if needs > has + 2 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(needs)) of what it shows \(at)") }
+			// What the end's row shows, as it was laid out in the row itself: more than the row is cut off. Beside it, what a
+			// sizer of the check's own makes of it, told only, as its surroundings are not the window's.
+			let has = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).height : 0
+			if list.tailLaidOut > has + 1 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(list.tailLaidOut)) laid out in it (a sizer of its own: \(Int(tailFits().needs))) \(at)") }
 		}
 		/// The trackpad touched and let go where the reader is, as a resting hand does.
 		func touch() {
