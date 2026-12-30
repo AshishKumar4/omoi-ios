@@ -118,6 +118,53 @@ jobs:
             derived-xcode27-${{ hashFiles('OMP.xcodeproj/project.pbxproj', 'scripts/omoi-revision') }}-
             derived-xcode27-
 
+      # The apps come first: whoever wants them at once need not wait for the checks, which tell of them after.
+      - name: Omoi.app for arm64
+        if: env.ONLY_NUMBERS != 'true'
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme Omoi -configuration Release -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- ${VERSION:+MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=$VERSION} build >build-app.log 2>&1 ||
+            { grep -E "error:" build-app.log | sort -u | head -60; exit 1; }
+
+      - name: Its Info.plist and signature
+        if: env.ONLY_NUMBERS != 'true'
+        run: |
+          app=derived/Build/Products/Release/Omoi.app
+          # The PC's own certificate is accepted only with this exception: without it, pairing fails with -1200.
+          plutil -p "$app/Contents/Info.plist" | grep -A6 NSAppTransportSecurity | grep -q "100.64.0.0/10"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|CDHash"
+
+      - name: Omoi.app as a zip
+        if: env.ONLY_NUMBERS != 'true'
+        run: ditto -c -k --keepParent derived/Build/Products/Release/Omoi.app omoi-app-darwin.zip
+
+      - name: The app
+        if: env.ONLY_NUMBERS != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: omoi-app-darwin
+          path: omoi-app-darwin.zip
+          if-no-files-found: error
+
+      # Not signed: whoever installs it signs it with their own certificate and profile.
+      - name: The iPhone app, for a device
+        id: device
+        if: success() && env.ONLY_NUMBERS != 'true' && inputs.version == ''
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Release -destination "generic/platform=iOS" \
+            -derivedDataPath derived -quiet CODE_SIGNING_ALLOWED=NO build >build-device.log 2>&1 ||
+            { grep -E "error:" build-device.log | sort -u | head -40; exit 1; }
+          ditto -c -k --keepParent derived/Build/Products/Release-iphoneos/OMP.app omoi-app-ios-unsigned.zip
+
+      - name: The iPhone app, as a file
+        if: success() && steps.device.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: omoi-app-ios-unsigned
+          path: omoi-app-ios-unsigned.zip
+          if-no-files-found: error
+
       - name: The pictures tool
         id: shots
         if: env.ONLY_NUMBERS != 'true'
@@ -147,13 +194,6 @@ jobs:
             out/checks/
           if-no-files-found: warn
 
-      - name: Omoi.app for arm64
-        if: env.ONLY_NUMBERS != 'true'
-        run: |
-          xcodebuild -project OMP.xcodeproj -scheme Omoi -configuration Release -destination "platform=macOS,arch=arm64" \
-            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- ${VERSION:+MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=$VERSION} build >build-app.log 2>&1 ||
-            { grep -E "error:" build-app.log | sort -u | head -60; exit 1; }
-
       - name: The iPhone app, for the simulator
         id: phone
         # Also after a check failed: what does not compile for it is told in the same run.
@@ -162,46 +202,6 @@ jobs:
           xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Debug -destination "generic/platform=iOS Simulator" \
             -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-iphone.log 2>&1 ||
             { grep -E "error:" build-iphone.log | sort -u | head -60; exit 1; }
-
-      # Not signed: whoever installs it signs it with their own certificate and profile.
-      - name: The iPhone app, for a device
-        id: device
-        if: success() && env.ONLY_NUMBERS != 'true' && inputs.version == ''
-        run: |
-          xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Release -destination "generic/platform=iOS" \
-            -derivedDataPath derived -quiet CODE_SIGNING_ALLOWED=NO build >build-device.log 2>&1 ||
-            { grep -E "error:" build-device.log | sort -u | head -40; exit 1; }
-          ditto -c -k --keepParent derived/Build/Products/Release-iphoneos/OMP.app omoi-app-ios-unsigned.zip
-
-      - name: The iPhone app, as a file
-        if: success() && steps.device.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: omoi-app-ios-unsigned
-          path: omoi-app-ios-unsigned.zip
-          if-no-files-found: error
-
-      - name: Its Info.plist and signature
-        if: env.ONLY_NUMBERS != 'true'
-        run: |
-          app=derived/Build/Products/Release/Omoi.app
-          # The PC's own certificate is accepted only with this exception: without it, pairing fails with -1200.
-          plutil -p "$app/Contents/Info.plist" | grep -A6 NSAppTransportSecurity | grep -q "100.64.0.0/10"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|CDHash"
-
-      # Once the checks passed, the app goes up: what the pictures and the measures find after this does not hold it back.
-      - name: Omoi.app as a zip
-        if: env.ONLY_NUMBERS != 'true'
-        run: ditto -c -k --keepParent derived/Build/Products/Release/Omoi.app omoi-app-darwin.zip
-
-      - name: The app
-        if: env.ONLY_NUMBERS != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: omoi-app-darwin
-          path: omoi-app-darwin.zip
-          if-no-files-found: error
 
       # What the runner's own screen allows, for pictures of the real window with the system's bar.
       - name: The runner's screen
