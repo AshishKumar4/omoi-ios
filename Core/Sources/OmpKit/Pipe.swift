@@ -70,7 +70,7 @@
 					return
 				}
 			}
-			throw await ended()
+			throw await ended(beforeReady: true)
 		}
 
 		public func send(_ json: Data) async throws {
@@ -86,7 +86,7 @@
 		}
 
 		public func receive() async throws -> Data {
-			guard let line = await nextLine() else { throw await ended() }
+			guard let line = await nextLine() else { throw await ended(beforeReady: false) }
 			return line
 		}
 
@@ -179,8 +179,11 @@
 			state.withLock { $0.errors = ($0.errors + data).suffix(4096) }
 		}
 
+		/// What the login shell over ssh ends with when there is no omoi and omp did not start a hub.
+		static let notOmoi: Int32 = 120
+
 		/// Why it ended, as one sentence for the user where the case is known, else in the words of what failed.
-		private func ended() async -> any Error {
+		private func ended(beforeReady: Bool) async -> any Error {
 			guard state.withLock(\.hasLaunched) else { return LinkError.disconnected }
 			await exit()
 			// What it wrote last may still be on its way.
@@ -189,6 +192,11 @@
 			let last = text.split(whereSeparator: \.isNewline).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
 			let place = command.place
 			if process.terminationReason == .uncaughtSignal || process.terminationStatus == 0 { return Ended("The connection to \(place) was lost.") }
+			// An omp that never said it was ready, where there was no omoi to start, is oh-my-pi's own: it has no hub.
+			let isOhMyPi = process.terminationStatus == Self.notOmoi || !command.isSSH && command.executable.lastPathComponent == "omp" && process.terminationStatus != 127
+			if beforeReady, isOhMyPi {
+				return LinkError.refused("The omp on \(place) is oh-my-pi's own, not Omoi. Install Omoi there: curl -fsSL https://omoi.sh/install | bash")
+			}
 			switch process.terminationStatus {
 			case 127: return LinkError.refused("omp is not installed on \(place), or not on the PATH of its login shell.")
 			// ssh's own failures; it says no more than its words.
@@ -232,7 +240,7 @@
 				executable: URL(filePath: "/usr/bin/ssh"),
 				// Compressed, the frames are about as small as they get. Nobody could answer a question of ssh here; it says
 				// what it wanted instead.
-				arguments: ["-C", "-T", "-o", "BatchMode=yes", host, #"exec "$SHELL" -lc 'command -v omoi >/dev/null && exec omoi remote stdio; exec omp remote stdio'"#],
+				arguments: ["-C", "-T", "-o", "BatchMode=yes", host, #"exec "$SHELL" -lc 'command -v omoi >/dev/null && exec omoi remote stdio; command -v omp >/dev/null || exit 127; omp remote stdio || exit \#(PipeLink.notOmoi)'"#],
 				environment: nil, place: host, isSSH: true)
 		}
 
