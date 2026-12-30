@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), oneComputerShows()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -303,7 +303,7 @@ import SwiftUI
 		settle(window)
 		let focus = Focus(desk: desk, workspace: workspace)
 		if focus.item != b.item || focus.title != b.name { failed.append("the menus show \(focus.title) while the part shows \(b.name)") }
-		if let entry = focus.entry { desk.closing.close(entry, undo: nil) }
+		if let drawn = focus.drawn { desk.closing.close(drawn, on: computer, undo: nil) }
 		if desk.closing.pending.map(\.item) != [b.item] { failed.append("File > Close closed \(desk.closing.pending.map(\.name)) in place of \(b.name)") }
 		desk.closing.cancelAll()
 		workspace.preview = nil
@@ -336,6 +336,57 @@ import SwiftUI
 		settle(window)
 		guard failed.isEmpty else { return fail("shows", failed.joined(separator: "; ")) }
 		print("check shows: ok")
+		return true
+	}
+
+	/// What is ended is what is drawn: File > Close takes the identity from the screens and the `Session` on screen, and
+	/// the list is only asked whether exactly that still lives. A pane run again while the old one is still drawn is left
+	/// running; a conversation that moved to another process is ended there, never the one that took its old number; and
+	/// that number is no longer taken for the moved conversation.
+	private static func whatIsDrawnEnds() -> Bool {
+		let (window, workspace, link) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("drawn", "no desk") }
+		Closing.seconds = (quiet: 30, busy: 30)
+		defer { Closing.seconds = (quiet: 6, busy: 10) }
+		var failed: [String] = []
+		let remote = computer.remote
+		let focus = { Focus(desk: desk, workspace: workspace) }
+
+		// The list names a new process in the pane, while the screen still draws the old one.
+		guard case .terminal(let id, let panes)? = focus().drawn, id == "@1", panes.map(\.pid) == [101] else { return fail("drawn", "the terminal draws \(String(describing: focus().drawn))") }
+		guard var respawned = remote.terminals.first(where: { $0.id == "@1" }) else { return fail("drawn", "no terminal @1") }
+		respawned.panes[0].pid = 999
+		if let json = try? JSONEncoder().encode(respawned), let text = String(data: json, encoding: .utf8) { link.push(#"{"t":"terminals","changed":[\#(text)]}"#) }
+		settle(window)
+		if case .terminal(_, let panes)? = focus().drawn, panes.map(\.pid) != [101] { failed.append("the terminal is said to draw \(panes.map(\.pid))") }
+		if let drawn = focus().drawn { desk.closing.close(drawn, on: computer, undo: nil) }
+		if !desk.closing.pending.isEmpty || desk.closing.problem != "It has changed meanwhile and was left running." {
+			failed.append("a replaced pane was closed: \(desk.closing.pending.map(\.name)), \(desk.closing.problem ?? "nothing said")")
+		}
+		desk.closing.problem = nil
+
+		// Conversation A in process 100 moves to 200, and 100 is used again by B.
+		let row = { (pid: Int, id: String) in #"{"pid":\#(pid),"sessionId":"\#(id)","name":"s\#(pid)","project":"/home/a/shop","status":"idle","since":1,"runningAgents":0,"controllable":true}"# }
+		link.push(#"{"t":"sessions","sessions":[\#(row(100, "A"))]}"#)
+		settle(window)
+		workspace.open(.session(computer: computer.id, conversation: "A", pid: 100))
+		settle(window)
+		if focus().drawn != .session(pid: 100, sessionId: "A") { failed.append("the conversation draws \(String(describing: focus().drawn))") }
+		let a = remote.session(100)
+		link.push(#"{"t":"sessions","sessions":[\#(row(200, "A"))]}"#)
+		settle(window)
+		link.push(#"{"t":"sessions","sessions":[\#(row(100, "B")),\#(row(200, "A"))]}"#)
+		settle(window)
+		if a.pid != 200 { failed.append("A did not go on in its new process") }
+		if remote.session(100) === a { failed.append("number 100 still leads to A while B runs there") }
+		if focus().drawn != .session(pid: 200, sessionId: "A") { failed.append("the part draws \(String(describing: focus().drawn)) for A") }
+		if let drawn = focus().drawn { desk.closing.close(drawn, on: computer, undo: nil) }
+		if desk.closing.pending.map(\.what) != [.session(pid: 200, sessionId: "A")] { failed.append("File > End Session closed \(desk.closing.pending.map(\.what))") }
+		desk.closing.cancelAll()
+		settle(window)
+		guard failed.isEmpty else { return fail("drawn", failed.joined(separator: "; ")) }
+		print("check drawn: ok")
 		return true
 	}
 

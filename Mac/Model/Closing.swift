@@ -22,22 +22,26 @@ import OmpKit
 		/// Where its Undo is registered.
 		weak var undo: UndoManager?
 
-		/// It is the same as this, on the same computer.
+		/// To resume from Open Recent, once it ended.
+		let resume: Ended?
+
+		/// It is the same as this, on the same computer: a window by its id, whatever its panes run.
 		func isSame(as other: What) -> Bool {
 			switch (what, other) {
-			case (.session(let pid, let id, _, _), .session(let otherPid, let otherId, _, _)): pid == otherPid && id == otherId
-			case (.terminal(let terminal), .terminal(let other)): terminal.id == other.id
+			case (.session(let pid, let id), .session(let otherPid, let otherId)): pid == otherPid && id == otherId
+			case (.terminal(let id, _), .terminal(let other, _)): id == other
 			default: false
 			}
 		}
 	}
 
-	/// Exactly what was on the row when it was closed: only that ends, and only if it is still that when the time is over.
-	enum What {
-		/// The process and the conversation in it.
-		case session(pid: Int, sessionId: String, title: String, cwd: String)
-		/// The window with the panes it had, each with its process: the computer closes exactly those.
-		case terminal(Terminal)
+	/// Exactly what was drawn when it was closed, as the object that draws it tells, never as a list names it: only that
+	/// ends, and only while the list says exactly that still lives.
+	enum What: Hashable {
+		/// The process and the conversation in it, as the `Session` on screen, or the sidebar's row, has them.
+		case session(pid: Int, sessionId: String)
+		/// The window and the panes its screens draw, each with its process: the computer closes exactly those.
+		case terminal(id: String, panes: [Terminal.Pane.Named])
 	}
 
 	/// What Edit > Undo undoes for one close, and only for it: it is let go once that close is undone or over.
@@ -63,16 +67,8 @@ import OmpKit
 	var problem: String?
 	@ObservationIgnored private var timers: [UUID: Task<Void, Never>] = [:]
 
-	/// Takes it off the sidebar now, and ends it on the computer once the time to undo is over: exactly the process and
-	/// conversation, or the window and its panes, that the row showed.
+	/// A row of the sidebar: what the row itself shows.
 	func close(_ entry: Lineup.Entry, undo: UndoManager?) {
-		let computer = entry.computer
-		guard computer.remote.isCurrent else {
-			problem = "\(entry.name) was not closed: \(computer.name) is not reached now."
-			return
-		}
-		let what: What
-		let busy: Bool
 		switch entry.kind {
 		case .session(let session):
 			// Without its conversation, the computer could only be told a process, which can run another by then.
@@ -80,17 +76,40 @@ import OmpKit
 				problem = "\(entry.name) cannot be ended from here yet: it has no conversation. End it in its terminal."
 				return
 			}
-			what = .session(pid: session.pid, sessionId: sessionId, title: session.label.name, cwd: session.project)
-			busy = session.status == .working
+			close(.session(pid: session.pid, sessionId: sessionId), on: entry.computer, undo: undo)
 		case .terminal(let terminal):
-			what = .terminal(terminal)
+			close(.terminal(id: terminal.id, panes: terminal.panes.map(\.named)), on: entry.computer, undo: undo)
+		}
+	}
+
+	/// Takes it off the sidebar now, and ends it on the computer once the time to undo is over: exactly that process and
+	/// conversation, or that window with exactly those panes. The list is only asked whether exactly that still lives,
+	/// and for its name.
+	func close(_ what: What, on computer: Computer, undo: UndoManager?) {
+		guard computer.remote.isCurrent else {
+			problem = "Nothing was closed: \(computer.name) is not reached now."
+			return
+		}
+		guard let entry = living(what, on: computer) else {
+			problem = "It has changed meanwhile and was left running."
+			return
+		}
+		let busy: Bool
+		let resume: Ended?
+		switch entry.kind {
+		case .session(let session):
+			busy = session.status == .working
+			resume = session.sessionId.map { Ended(computer: computer.id, sessionId: $0, title: session.label.name, cwd: session.project) }
+		case .terminal(let terminal):
 			busy = terminal.command != nil
+			resume = nil
 		}
 		// Once is enough: a second close of the same would end it twice, and Undo one of them only.
 		guard !(pending + ending).contains(where: { $0.computer === computer && $0.isSame(as: what) }) else { return }
 		let closed = Pending(
 			computer: computer, item: entry.item, name: entry.name, wasBusy: busy, what: what,
-			until: .now + .seconds(busy ? Self.seconds.busy : Self.seconds.quiet), connection: computer.remote.connections, undo: undo)
+			until: .now + .seconds(busy ? Self.seconds.busy : Self.seconds.quiet), connection: computer.remote.connections, undo: undo,
+			resume: resume)
 		pending.append(closed)
 		computer.hidden.insert(entry.item)
 		let id = closed.id
@@ -124,15 +143,14 @@ import OmpKit
 
 	func isClosing(_ item: Item) -> Bool { pending.contains { $0.item == item } }
 
-	/// What was closed is still exactly that on the computer, as its list tells it now.
-	private func isStill(_ closed: Pending) -> Bool {
-		let remote = closed.computer.remote
-		switch closed.what {
-		case .session(let pid, let sessionId, _, _):
-			return remote.sessions.contains { $0.pid == pid && $0.sessionId == sessionId }
-		case .terminal(let terminal):
-			guard let now = remote.terminals.first(where: { $0.id == terminal.id }) else { return false }
-			return Set(now.panes.map(\.named)) == Set(terminal.panes.map(\.named))
+	/// The row of exactly that, as the computer's list has it now; none when the list has something else there.
+	private func living(_ what: What, on computer: Computer) -> Lineup.Entry? {
+		let remote = computer.remote
+		switch what {
+		case .session(let pid, let sessionId):
+			return remote.sessions.first { $0.pid == pid && $0.sessionId == sessionId }.map { Lineup.Entry(computer: computer, kind: .session($0)) }
+		case .terminal(let id, let panes):
+			return remote.terminals.first { $0.id == id && Set($0.panes.map(\.named)) == Set(panes) }.map { Lineup.Entry(computer: computer, kind: .terminal($0)) }
 		}
 	}
 
@@ -147,20 +165,19 @@ import OmpKit
 			closed.computer.hidden.remove(closed.item)
 		}
 		let remote = closed.computer.remote
-		guard remote.isCurrent, remote.connections == closed.connection, isStill(closed) else {
+		guard remote.isCurrent, remote.connections == closed.connection, living(closed.what, on: closed.computer) != nil else {
 			problem = "\(closed.name) has changed meanwhile and was left running."
 			return
 		}
 		do {
 			switch closed.what {
-			case .session(let pid, let sessionId, let title, let cwd):
+			case .session(let pid, let sessionId):
 				// The computer checks it too: that process, while it shows that conversation.
 				_ = try await remote.ask(.end(pid, showing: sessionId))
-				ended = [Ended(computer: closed.computer.id, sessionId: sessionId, title: title, cwd: cwd)] + ended.filter { $0.sessionId != sessionId }.prefix(9)
-			case .terminal(let terminal):
-				// Only with exactly its panes, each with its process: the computer compares them in the same tmux command.
-				_ = try await remote.ask(.close(terminal.id, panes: terminal.panes))
+			case .terminal(let id, let panes):
+				_ = try await remote.ask(.close(id, panes: panes))
 			}
+			if let resume = closed.resume { ended = [resume] + ended.filter { $0.sessionId != resume.sessionId }.prefix(9) }
 		} catch {
 			problem = "\(closed.name) was not closed: \(error.localizedDescription)"
 		}

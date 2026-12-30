@@ -94,10 +94,10 @@
 		try await wait("the second pane") { remote.terminals.first { $0.id == started.id }?.panes.count == 2 }
 		let split = try #require(remote.terminals.first { $0.id == started.id })
 		// Only with exactly its panes: one that came meanwhile is not closed unasked.
-		await #expect(throws: LinkError.self) { _ = try await remote.ask(.close(started.id, panes: started.panes)) }
+		await #expect(throws: LinkError.self) { _ = try await remote.ask(.close(started.id, panes: started.panes.map(\.named))) }
 		#expect(remote.terminals.contains { $0.id == started.id })
 
-		_ = try await remote.ask(.close(started.id, panes: split.panes))
+		_ = try await remote.ask(.close(started.id, panes: split.panes.map(\.named)))
 		try await wait("the end of the view") { screen.ended != nil }
 		try await wait("the terminal gone from the list") { !remote.terminals.contains { $0.id == started.id } }
 		await remote.forget()

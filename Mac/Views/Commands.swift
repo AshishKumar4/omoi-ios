@@ -36,7 +36,7 @@ struct DeskCommands: Commands {
 			Button("Reopen Closed Part") { workspace?.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(workspace?.canReopen != true)
 			Divider()
 			// What the part with the keyboard shows ends on the computer, with Undo for a while.
-			Button(focus?.terminal != nil ? "Close Terminal" : "End Session") { closeShown() }.disabled(focus?.entry == nil)
+			Button(focus?.terminal != nil ? "Close Terminal" : "End Session") { closeShown() }.disabled(focus?.drawn == nil)
 		}
 		CommandGroup(after: .pasteboard) {
 			Divider()
@@ -117,8 +117,8 @@ struct DeskCommands: Commands {
 	private var focus: Focus? { workspace.map { Focus(desk: desk, workspace: $0) } }
 
 	private func closeShown() {
-		guard let entry = focus?.entry else { return }
-		desk.closing.close(entry, undo: NSApp.keyWindow?.undoManager)
+		guard let focus, let computer = focus.computer, let drawn = focus.drawn else { return }
+		desk.closing.close(drawn, on: computer, undo: NSApp.keyWindow?.undoManager)
 	}
 
 	/// A session ended here goes on, in a new process, where the part with the keyboard is.

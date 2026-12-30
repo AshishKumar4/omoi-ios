@@ -72,15 +72,16 @@ struct DeskToolbar: ToolbarContent {
 	var session: HubSession? { item.flatMap { item in computer?.session(for: item) } }
 	var terminal: Terminal? { item.flatMap { item in computer?.terminal(for: item) } }
 
-	/// What the part shows, exactly, as a row of the sidebar: the session it was opened for, or its terminal. A
-	/// conversation that is gone is not replaced by another in its old process. File > Close acts on it.
-	var entry: Lineup.Entry? {
-		guard let computer, let item else { return nil }
-		if let session, case .session(_, let conversation, let pid) = item, conversation.map({ $0 == session.sessionId }) ?? (session.pid == pid) {
-			return Lineup.Entry(computer: computer, kind: .session(session))
+	/// Exactly what the part draws, as its views tell: the process and conversation of the session on screen, or the
+	/// window and the panes its screens draw. File > Close ends that, and nothing else.
+	var drawn: Closing.What? {
+		guard let item, let drawn = workspace.drawn[workspace.focus] else { return nil }
+		switch item {
+		case .session: return drawn.session
+		case .terminal: return drawn.terminal
+		// An agent's page ends nothing: its session is ended from the session.
+		case .agent: return nil
 		}
-		if let terminal { return Lineup.Entry(computer: computer, kind: .terminal(terminal)) }
-		return nil
 	}
 
 	/// The window's title: the session, its agent, or the terminal; the system's own for an empty part.

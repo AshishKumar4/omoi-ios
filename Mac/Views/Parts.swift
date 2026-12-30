@@ -164,15 +164,17 @@ struct PartPane: View {
 			switch item {
 			case .session:
 				if let session = computer.session(for: item) {
-					if part.showsTerminal, preview == nil, case let (terminal, pane)? = computer.terminal(of: session) {
-						TerminalPane(computer: computer, terminal: terminal, pane: terminal.panes.first { $0.named == part.pane } ?? pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: isRestored)
-							// Ids are only unique within one computer: what a view holds belongs to its computer.
-							.id("\(computer.id)/\(terminal.id)/\(isRestored)")
-							.overlay(alignment: .top) { if isRestored { Restored() } }
-					} else {
-						OpenSession(computer: computer, pid: session.pid, workspace: workspace, isFocused: isFocused)
-							.id("\(computer.id)/\(session.pid)")
+					OpenSession(computer: computer, pid: session.pid, part: part.id, workspace: workspace) { open in
+						if part.showsTerminal, preview == nil, case let (terminal, pane)? = computer.terminal(of: session) {
+							TerminalPane(computer: computer, terminal: terminal, pane: terminal.panes.first { $0.named == part.pane } ?? pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: isRestored, draws: false)
+								// Ids are only unique within one computer: what a view holds belongs to its computer.
+								.id("\(computer.id)/\(terminal.id)/\(isRestored)")
+								.overlay(alignment: .top) { if isRestored { Restored() } }
+						} else {
+							ConversationPane(computer: computer, session: open, workspace: workspace, isFocused: isFocused)
+						}
 					}
+					.id("\(computer.id)/\(session.pid)")
 				} else {
 					Gone(computer: computer, what: "This session is not running any more.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				}
@@ -185,7 +187,7 @@ struct PartPane: View {
 			case .terminal:
 				// The pane the user chose here, while it runs the same process; else tmux's active one.
 				if let terminal = computer.terminal(for: item), let pane = terminal.panes.first(where: { $0.named == part.pane }) ?? terminal.activePane {
-					TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: preview != nil || isRestored)
+					TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: preview != nil || isRestored, draws: true)
 						.id("\(computer.id)/\(terminal.id)/\(preview != nil || isRestored)")
 						.overlay(alignment: .top) { if isRestored, preview == nil { Restored() } }
 				} else if computer.remote.isCurrent {
@@ -240,7 +242,8 @@ private struct PartHeader: View {
 		// Moved by its head, to another place of this window or of another.
 		.onDrag {
 			let token = "\(name ?? "Part") (Omoi \(UUID().uuidString))"
-			desk.dragged = Dragged(token: token, visit: part.visit, part: (workspace, part.id))
+			// What it shows, a preview too: a part leaves its place only while it shows its own.
+			desk.dragged = Dragged(token: token, visit: workspace.showing(part), part: (workspace, part.id))
 			return NSItemProvider(object: token as NSString)
 		}
 		.help(name.map { "\($0). Drag to move this part." } ?? "")
@@ -339,20 +342,29 @@ private struct EdgeDrop: ViewModifier {
 	}
 }
 
-/// Holds the session open while the part shows it, and lets it go after.
-private struct OpenSession: View {
+/// A session the part shows, held open while it shows, as its conversation or its terminal. Its own `Session` tells the
+/// part what it draws: that process with that conversation, which File > End Session ends.
+private struct OpenSession<Content: View>: View {
 	let computer: Computer
 	let pid: Int
+	let part: UUID
 	let workspace: Workspace
-	let isFocused: Bool
+	@ViewBuilder let content: (Session) -> Content
 	@State private var session: Session?
+
+	/// None while it has no conversation: the computer could only be told a process, which can run another by then.
+	private var drawn: Closing.What? { session.flatMap { session in session.sessionId.map { .session(pid: session.pid, sessionId: $0) } } }
 
 	var body: some View {
 		Group {
-			if let session { ConversationPane(computer: computer, session: session, workspace: workspace, isFocused: isFocused) } else { Color.page }
+			if let session { content(session) } else { Color.page }
 		}
 		.onAppear { session = computer.show(pid) }
-		.onDisappear { if let session { computer.hide(session) } }
+		.onDisappear {
+			if let session { computer.hide(session) }
+			workspace.draws(nil, before: drawn, in: part, at: \.session)
+		}
+		.onChange(of: drawn, initial: true) { before, now in workspace.draws(now, before: before, in: part, at: \.session) }
 	}
 }
 
