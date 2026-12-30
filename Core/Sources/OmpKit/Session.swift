@@ -359,6 +359,15 @@ public final class Session {
 		Task { await deliver() }
 	}
 
+	/// Changes a message that waits in the PC's line, where it stands: the same number, the same place (CONTRACT 3e). True
+	/// once it is changed; false when the agent has it already and nothing changed: the new text is then the caller's to
+	/// keep in the message field, never sent by itself.
+	/// - Parameter submission: the number the message went out with, as `status.taken` names it.
+	public func edit(_ submission: String, to text: String, images: [Data] = []) async throws -> Bool {
+		let pictures = images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") }
+		return try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures.isEmpty ? nil : pictures)).edited
+	}
+
 	public func discard(_ message: Pending.ID) {
 		outbox.removeAll { $0.id == message }
 		save()
