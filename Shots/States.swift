@@ -84,6 +84,7 @@ import SwiftUI
 		selecting.select(from: (first, first.text.length / 2), to: (second, second.text.length / 3))
 		if let writing { selecting.write(writing) }
 		if keeps { selecting.keep() }
+
 	}
 
 	/// A computer on the wire with terminals, one of them open.

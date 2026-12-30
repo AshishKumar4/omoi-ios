@@ -55,12 +55,19 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	private let container = NSTextContainer(size: .zero)
 	/// The width it was laid out for.
 	private var laid: CGFloat = -1
+	/// Measured for SwiftUI apart from what is drawn: SwiftUI asks for other widths than the one it then gives.
+	private let measuring = NSTextContentStorage()
+	private let measurer = NSTextLayoutManager()
+	private let measured = NSTextContainer(size: .zero)
+	private var sizes: [CGFloat: CGSize] = [:]
 
 	override init(frame: NSRect) {
 		super.init(frame: frame)
-		container.lineFragmentPadding = 0
-		lines.textContainer = container
-		content.addTextLayoutManager(lines)
+		for (storage, layout, box) in [(content, lines, container), (measuring, measurer, measured)] {
+			box.lineFragmentPadding = 0
+			layout.textContainer = box
+			storage.addTextLayoutManager(layout)
+		}
 		setAccessibilityRole(.staticText)
 	}
 
@@ -77,10 +84,13 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 		}
 		self.source = source
 		guard wraps != self.wraps || lineLimit != self.lineLimit || !text.isEqual(to: self.text) else { return }
-		(self.text, self.wraps, self.lineLimit, laid) = (text, wraps, lineLimit, -1)
-		container.maximumNumberOfLines = lineLimit ?? 0
-		container.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
+		(self.text, self.wraps, self.lineLimit, laid, sizes) = (text, wraps, lineLimit, -1, [:])
+		for box in [container, measured] {
+			box.maximumNumberOfLines = lineLimit ?? 0
+			box.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
+		}
 		content.attributedString = text
+		measuring.attributedString = text
 		setAccessibilityValue(text.string)
 		needsDisplay = true
 		window?.invalidateCursorRects(for: self)
@@ -97,10 +107,18 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	/// Its size for `width`, or as wide as its longest line.
 	func fit(width: CGFloat?) -> CGSize {
 		let room = width.flatMap { $0.isFinite && wraps ? $0 : nil }
-		lay(room ?? .greatestFiniteMagnitude)
-		let used = lines.usageBoundsForTextContainer
-		return CGSize(width: room ?? ceil(used.width), height: ceil(max(used.height, 1)))
+		let key = room ?? -1
+		if let size = sizes[key] { return size }
+		measured.size = CGSize(width: room ?? .greatestFiniteMagnitude, height: 0)
+		measurer.ensureLayout(for: measurer.documentRange)
+		let used = measurer.usageBoundsForTextContainer
+		let size = CGSize(width: room ?? ceil(used.width), height: ceil(max(used.height, 1)))
+		sizes[key] = size
+		return size
 	}
+
+	/// Laid out for the width it has, before anything is drawn or found in it.
+	private func layNow() { lay(wraps ? bounds.width : .greatestFiniteMagnitude) }
 
 	private func lay(_ width: CGFloat) {
 		guard width != laid else { return }
@@ -119,6 +137,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	override var lastBaselineOffsetFromBottom: CGFloat { bounds.height - baseline(ofFirst: false) }
 
 	private func baseline(ofFirst first: Bool) -> CGFloat {
+		layNow()
 		var found: CGFloat = 0
 		let from = first ? lines.documentRange.location : lines.documentRange.endLocation
 		lines.enumerateTextLayoutFragments(from: from, options: first ? [.ensuresLayout] : [.ensuresLayout, .reverse]) { fragment in
@@ -133,6 +152,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 
 	override func draw(_ dirty: NSRect) {
 		guard let context = NSGraphicsContext.current?.cgContext else { return }
+		layNow()
 		for (range, color) in selecting?.paint(of: key) ?? [] {
 			color.setFill()
 			for rect in rects(of: range) { NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: 0), xRadius: 3, yRadius: 3).fill() }
@@ -147,6 +167,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 
 	/// Where the letters of `range` are, line by line.
 	func rects(of range: NSRange) -> [CGRect] {
+		layNow()
 		guard range.length > 0, let start = content.location(content.documentRange.location, offsetBy: range.location), let end = content.location(start, offsetBy: range.length),
 			let part = NSTextRange(location: start, end: end)
 		else { return [] }
@@ -162,6 +183,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	func index(at point: CGPoint) -> Int {
 		if point.y < 0 { return 0 }
 		if point.y > bounds.height { return text.length }
+		layNow()
 		let found = lines.textSelectionNavigation.textSelections(interactingAt: point, inContainerAt: lines.documentRange.location, anchors: [], modifiers: [], selecting: false, bounds: bounds)
 		guard let location = found.first?.textRanges.first?.location else { return 0 }
 		return content.offset(from: content.documentRange.location, to: location)
@@ -208,7 +230,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 
 	@objc func copy(_ sender: Any?) { selecting?.copy() }
 
-	@objc func selectAll(_ sender: Any?) { selecting?.selectAll(of: key.row) }
+	override func selectAll(_ sender: Any?) { selecting?.selectAll(of: key.row) }
 
 	func validateMenuItem(_ item: NSMenuItem) -> Bool {
 		switch item.action {

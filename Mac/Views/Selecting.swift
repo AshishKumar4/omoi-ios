@@ -18,7 +18,7 @@ extension EnvironmentValues {
 
 	/// At the end of what is selected: offered, or with the comment being written.
 	struct Bubble: Equatable {
-		/// Below the last line of it, in the conversation's scrolled content.
+		/// Below the last line of it, in the window from its top left, as SwiftUI's global space has it.
 		var place: CGPoint
 		var writing: String?
 		/// The comment it changes.
@@ -41,6 +41,9 @@ extension EnvironmentValues {
 	@ObservationIgnored private var selection: [PieceKey: NSRange] = [:]
 	/// Where the whole of a text is commented on, without a selection.
 	@ObservationIgnored private var whole: [PieceKey: NSRange] = [:]
+	/// What the bubble stands at, to find it again when the conversation scrolls.
+	@ObservationIgnored private var anchored: [PieceKey: NSRange] = [:]
+	@ObservationIgnored private var scrolling: (NSView, NSObjectProtocol)?
 
 	private enum Unit { case letter, word, line }
 
@@ -252,23 +255,41 @@ extension EnvironmentValues {
 
 	/// The bubble at the end of what is selected.
 	private func offer() {
-		guard let place = end(of: selection.isEmpty ? whole : selection) else { return bubble = nil }
+		anchored = selection.isEmpty ? whole : selection
+		guard let place = end(of: anchored) else { return bubble = nil }
 		bubble = Bubble(place: place)
 	}
 
-	/// Below the last line of `ranges`, in the content of the conversation's scroll view.
+	/// Below the last line of `ranges`, in the window from its top left. The bubble moves with it while the conversation
+	/// scrolls.
 	private func end(of ranges: [PieceKey: NSRange]) -> CGPoint? {
 		guard let key = order.last(where: { (ranges[$0]?.length ?? 0) > 0 }), let range = ranges[key], let piece = piece(key),
-			let line = piece.rects(of: range).last, let document = piece.outermostScrollView?.documentView
+			let line = piece.rects(of: range).last, let root = piece.window?.contentView
 		else { return nil }
-		let rect = piece.convert(line, to: document)
-		return CGPoint(x: rect.maxX, y: document.isFlipped ? rect.maxY : document.bounds.height - rect.minY)
+		follow(piece.outermostScrollView?.contentView)
+		let rect = root.convert(piece.convert(line, to: nil), from: nil)
+		return CGPoint(x: rect.maxX, y: root.isFlipped ? rect.maxY : root.bounds.height - rect.minY)
+	}
+
+	/// The bubble goes where its text went.
+	private func follow(_ clip: NSView?) {
+		guard let clip, scrolling?.0 !== clip else { return }
+		if let (_, watching) = scrolling { NotificationCenter.default.removeObserver(watching) }
+		clip.postsBoundsChangedNotifications = true
+		let watching = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+			MainActor.assumeIsolated {
+				guard let self, self.bubble != nil, let place = self.end(of: self.anchored) else { return }
+				self.bubble?.place = place
+			}
+		}
+		scrolling = (clip, watching)
 	}
 
 	/// The comment begins with what was typed.
 	func write(_ letters: String = "") {
 		if bubble == nil { offer() }
-		bubble?.writing = (bubble?.writing ?? "") + letters
+		let before = bubble?.writing ?? ""
+		bubble?.writing = before + letters
 	}
 
 	/// The whole of these pieces, as one text: a message, a code block, a table.
@@ -306,6 +327,7 @@ extension EnvironmentValues {
 	func open(_ remark: Remarks.Remark) {
 		(anchor, focus, selection, whole) = (nil, nil, [:], [:])
 		_ = ordered()
+		anchored = remark.marks
 		guard let place = end(of: remark.marks) else { return }
 		bubble = Bubble(place: place, writing: remark.comment, remark: remark.id)
 		repaint()
@@ -341,7 +363,7 @@ extension EnvironmentValues {
 		menu.addItem(.separator())
 		let words = selected.count > 24 ? selected.prefix(21) + "…" : Substring(selected)
 		menu.addItem(withTitle: "Look Up “\(words)”", action: #selector(Actions.lookUp), keyEquivalent: "").target = actions
-		menu.addItem(NSMenuItem.standardShareMenuItem(for: [selected]))
+		menu.addItem(NSSharingServicePicker(items: [selected]).standardShareMenuItem)
 		return menu
 	}
 
@@ -414,51 +436,64 @@ extension EnvironmentValues {
 struct SelectionBubble: View {
 	@Environment(\.selecting) private var selecting
 	@State private var caret: TextSelection?
+	@State private var width: CGFloat = 0
 	@FocusState private var isWriting: Bool
 
 	var body: some View {
-		if let selecting, let bubble = selecting.bubble {
-			Group {
-				if let writing = bubble.writing {
-					HStack(spacing: 8) {
-						Image(systemName: "text.bubble").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.attention)
-						TextField("Comment", text: Binding(get: { writing }, set: { selecting.change($0) }), selection: $caret)
-							.textFieldStyle(.plain)
-							.font(.system(size: 13))
-							.frame(width: 260)
-							.focused($isWriting)
-							.onSubmit(selecting.keep)
-							.onExitCommand(perform: selecting.letGo)
-						Button(bubble.remark == nil ? "Keep" : "Save", action: selecting.keep).buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accent)
+		GeometryReader { space in
+			Color.clear.overlay(alignment: .topLeading) {
+				if let selecting, let bubble = selecting.bubble {
+					let origin = space.frame(in: .global).origin
+					let place = CGPoint(x: bubble.place.x - origin.x, y: bubble.place.y - origin.y)
+					// Out of sight once its text is scrolled away; back with it.
+					if (0...space.size.height).contains(place.y) {
+						// Its end at the end of the selection, inside the conversation.
+						shown(bubble, in: selecting).offset(x: min(max(8, place.x - width), space.size.width - width - 8), y: place.y + 6)
 					}
-					.padding(.horizontal, 12)
-					.frame(height: 34)
-					.onAppear {
-						caret = TextSelection(insertionPoint: writing.endIndex)
-						isWriting = true
-					}
-				} else {
-					HStack(spacing: 0) {
-						Button { selecting.write() } label: { Label("Comment", systemImage: "text.bubble").padding(.horizontal, 11).frame(height: 28) }
-						Rectangle().fill(Color.hair).frame(width: 0.7, height: 16)
-						Button(action: selecting.copy) { Label("Copy", systemImage: "square.on.square").padding(.horizontal, 11).frame(height: 28) }
-					}
-					.buttonStyle(.plain)
-					.labelStyle(TightLabel())
-					.font(.system(size: 12, weight: .semibold))
-					.foregroundStyle(Color.ink)
 				}
 			}
-			.background(Color.card, in: .rect(cornerRadius: 10, style: .continuous))
-			.overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.hair, lineWidth: 0.7) }
-			.shadow(color: .black.opacity(0.18), radius: 10, y: 3)
-			.fixedSize()
-			.onHover { selecting.isOverBubble = $0 }
-			// Its end at the end of the selection, inside the column.
-			.alignmentGuide(.leading) { -max(8, bubble.place.x - $0.width) }
-			.alignmentGuide(.top) { _ in -bubble.place.y - 6 }
-			.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
 		}
+	}
+
+	private func shown(_ bubble: Selecting.Bubble, in selecting: Selecting) -> some View {
+		Group {
+			if let writing = bubble.writing {
+				HStack(spacing: 8) {
+					Image(systemName: "text.bubble").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.attention)
+					TextField("Comment", text: Binding(get: { writing }, set: { selecting.change($0) }), selection: $caret)
+						.textFieldStyle(.plain)
+						.font(.system(size: 13))
+						.frame(width: 260)
+						.focused($isWriting)
+						.onSubmit(selecting.keep)
+						.onExitCommand(perform: selecting.letGo)
+					Button(bubble.remark == nil ? "Keep" : "Save", action: selecting.keep).buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accent)
+				}
+				.padding(.horizontal, 12)
+				.frame(height: 34)
+				.onAppear {
+					caret = TextSelection(insertionPoint: writing.endIndex)
+					isWriting = true
+				}
+			} else {
+				HStack(spacing: 0) {
+					Button { selecting.write() } label: { Label("Comment", systemImage: "text.bubble").padding(.horizontal, 11).frame(height: 28) }
+					Rectangle().fill(Color.hair).frame(width: 0.7, height: 16)
+					Button(action: selecting.copy) { Label("Copy", systemImage: "square.on.square").padding(.horizontal, 11).frame(height: 28) }
+				}
+				.buttonStyle(.plain)
+				.labelStyle(TightLabel())
+				.font(.system(size: 12, weight: .semibold))
+				.foregroundStyle(Color.ink)
+			}
+		}
+		.background(Color.card, in: .rect(cornerRadius: 10, style: .continuous))
+		.overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.hair, lineWidth: 0.7) }
+		.shadow(color: .black.opacity(0.18), radius: 10, y: 3)
+		.fixedSize()
+		.onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+		.onHover { selecting.isOverBubble = $0 }
+		.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
 	}
 }
 

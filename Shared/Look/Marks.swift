@@ -17,7 +17,7 @@ struct Shimmer<Content: View>: View {
 	var body: some View {
 		if active, !still {
 			// What the light shows is the same text, set as the one below it.
-			let lit = content.font(font).lineLimit(lineLimit)
+			let lit = AnyView(content.font(font).lineLimit(lineLimit))
 			content.opacity(0.55).overlay { Loop { SweepView(lit) } update: { $0.show(lit) } }
 		} else {
 			content.opacity(active ? 0.85 : 0.6)

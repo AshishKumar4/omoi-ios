@@ -185,16 +185,17 @@ final class RingView: LoopView {
 	override func animate() { turning.add(Self.forever("transform.rotation.z", from: 0, to: Double.pi * 2, duration: 1.3), forKey: "turn") }
 }
 
-/// A light that sweeps over what it holds: the content, drawn once, shows only where the band passes.
-final class SweepView<Content: View>: LoopView {
+/// A light that sweeps over what it holds: the content, drawn once, shows only where the band passes. It is its own
+/// hosting view, never compared with the content below it, so it holds it as it is.
+final class SweepView: LoopView {
 	private let band = CAGradientLayer()
 	#if os(iOS)
-		private let host: UIHostingController<Content>
+		private let host: UIHostingController<AnyView>
 	#else
-		private let host: NSHostingView<Content>
+		private let host: NSHostingView<AnyView>
 	#endif
 
-	init(_ content: Content) {
+	init(_ content: AnyView) {
 		#if os(iOS)
 			host = UIHostingController(rootView: content)
 			host.view.backgroundColor = .clear
@@ -216,7 +217,7 @@ final class SweepView<Content: View>: LoopView {
 
 	required init?(coder: NSCoder) { nil }
 
-	func show(_ content: Content) { host.rootView = content }
+	func show(_ content: AnyView) { host.rootView = content }
 
 	private var hosted: PlatformView {
 		#if os(iOS)

@@ -8,6 +8,7 @@ import SwiftUI
 // shows on the screen: the window is never put there, and the app can never become active.
 //   OmoiShots <folder> [state ...]
 //   OmoiShots <folder> checks
+//   OmoiShots <folder> measure
 //   OmoiShots road <pairing link> <log file>
 
 NSApplication.shared.setActivationPolicy(.prohibited)
@@ -156,6 +157,7 @@ extension NSView {
 
 let failed = MainActor.assumeIsolated {
 	Shots.all()
+	if Run.wanted.contains("measure") { Measure.all() }
 	return Run.wanted.contains("checks") ? Checks.all() : 0
 }
 exit(failed == 0 ? 0 : 1)

@@ -153,9 +153,9 @@ struct Transcript: View {
 			.padding(.bottom, 12)
 			.frame(maxWidth: .infinity)
 			.scrollTargetLayout()
-			// At what is selected, and scrolled with it.
-			.overlay(alignment: .topLeading) { SelectionBubble() }
 		}
+		// At what is selected, wherever it is scrolled to.
+		.overlay { SelectionBubble() }
 		.scrollPosition($position)
 		.defaultScrollAnchor(.bottom, for: .initialOffset)
 		.scrollIndicators(.automatic)

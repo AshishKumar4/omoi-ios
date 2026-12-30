@@ -190,9 +190,11 @@ private struct CodeBlock: View {
 			case .heading(let level, let text):
 				piece(MarkdownView.inline(text), Lettering.text(level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5, .bold), color: MarkdownView.heading(level), spacing: 4.5).padding(.top, 7)
 			case .item(let depth, let marker, let text):
-				HStack(alignment: .firstTextBaseline, spacing: 9) {
-					if marker == "•" { Circle().fill(Color.accent.opacity(depth > 0 ? 0.55 : 1)).frame(width: 5.5, height: 5.5).offset(y: -3) } else {
-						Text(marker).font(.mono(size - 2.5, .semibold)).foregroundStyle(Color.accent).frame(minWidth: 19, alignment: .leading)
+				// The mark stands on the first line: SwiftUI does not learn the baseline of a view of the platform.
+				let line = Lettering.text(size).ascender - Lettering.text(size).descender
+				HStack(alignment: .top, spacing: 9) {
+					if marker == "•" { Circle().fill(Color.accent.opacity(depth > 0 ? 0.55 : 1)).frame(width: 5.5, height: 5.5).padding(.top, (line - 5.5) / 2) } else {
+						Text(marker).font(.mono(size - 2.5, .semibold)).foregroundStyle(Color.accent).frame(minWidth: 19, alignment: .leading).padding(.top, 2)
 					}
 					piece(MarkdownView.inline(text), Lettering.text(size), spacing: 3.5)
 				}
