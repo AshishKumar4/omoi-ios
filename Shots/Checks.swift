@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aConversationOpensAtItsEnd()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -62,6 +62,50 @@ import SwiftUI
 	/// A long conversation with more before it opens at its end, and stays there when the todos show above the message
 	/// field a moment later: neither is the reader scrolling away.
 	private static func aConversationOpensAtItsEnd() -> Bool {
+		let (window, remote, scroll, status) = longConversation()
+		defer { window.close() }
+		guard let paper = scroll?.documentView, let scroll else { return fail("end", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
+		guard paper.frame.height > 2000 else { return fail("end", "the conversation is \(Int(paper.frame.height)) high, too short to tell") }
+		guard left < 40 else { return fail("end", "it opened \(Int(left)) above its end") }
+		remote.demo(11, status: #"{\#(status),"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]}"#)
+		settle(window)
+		guard left < 40 else { return fail("end", "with the todos it is \(Int(left)) above its end") }
+		print("check end: ok")
+		return true
+	}
+
+	/// The reader scrolls away from the end in the moment the todos show above the message field: they stay where they
+	/// scrolled to, the room that changed does not take them back.
+	private static func theReaderLeavesTheEnd() -> Bool {
+		let (window, remote, scroll, status) = longConversation()
+		defer { window.close() }
+		guard let paper = scroll?.documentView, let scroll else { return fail("leave", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
+		guard left < 40 else { return fail("leave", "it opened \(Int(left)) above its end") }
+		// A trackpad's scroll: it begins, goes on and ends; the todos come while it goes on.
+		wheel(scroll, phase: 1, by: 240)
+		remote.demo(11, status: #"{\#(status),"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"}]}]}"#)
+		wheel(scroll, phase: 2, by: 240)
+		settle(window)
+		wheel(scroll, phase: 4, by: 0)
+		settle(window)
+		guard left > 300 else { return fail("leave", "the reader scrolled up, and it went back to \(Int(left)) above its end") }
+		print("check leave: ok")
+		return true
+	}
+
+	/// A scroll of the trackpad, in one of its phases (began 1, changed 2, ended 4).
+	private static func wheel(_ scroll: NSScrollView, phase: Int64, by points: Int32) {
+		guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: points, wheel2: 0, wheel3: 0) else { return }
+		event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+		event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+		if let scrolled = NSEvent(cgEvent: event) { scroll.scrollWheel(with: scrolled) }
+		RunLoop.main.run(until: .now + 0.05)
+	}
+
+	/// A long conversation with more before it, open in a window: its scroll view, and its status without todos.
+	private static func longConversation() -> (NSWindow, Remote, NSScrollView?, String) {
 		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
 		let said = (1...24).flatMap { number in
 			["user", "assistant"].map { role in
@@ -77,18 +121,9 @@ import SwiftUI
 		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
 		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 		window.contentView = host
-		defer { window.close() }
 		settle(window)
 		settle(window)
-		guard let scroll = host.descendants(NSScrollView.self).max(by: { $0.frame.width < $1.frame.width }), let paper = scroll.documentView else { return fail("end", "no conversation shows") }
-		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
-		guard paper.frame.height > 2000 else { return fail("end", "the conversation is \(Int(paper.frame.height)) high, too short to tell") }
-		guard left < 40 else { return fail("end", "it opened \(Int(left)) above its end") }
-		remote.demo(11, status: #"{\#(status),"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]}"#)
-		settle(window)
-		guard left < 40 else { return fail("end", "with the todos it is \(Int(left)) above its end") }
-		print("check end: ok")
-		return true
+		return (window, remote, host.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width }, status)
 	}
 
 	private static func make(_ terminal: String) -> (NSWindow, Workspace, ScriptedLink) {

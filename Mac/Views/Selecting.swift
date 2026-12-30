@@ -229,6 +229,15 @@ extension EnvironmentValues {
 		offer()
 	}
 
+	/// What a drag from one letter to another selects, with its bubble.
+	func select(from start: (piece: PieceView, index: Int), to end: (piece: PieceView, index: Int)) {
+		let pieces = ordered()
+		(anchor, focus, unit, whole) = (Spot(piece: start.piece.key, index: start.index), Spot(piece: end.piece.key, index: end.index), .letter, [:])
+		anchorUnit = NSRange(location: start.index, length: 0)
+		select(in: pieces)
+		offer()
+	}
+
 	func copy() { Platform.copy(selected) }
 
 	/// Nothing is selected any more, and nothing is being written.

@@ -49,7 +49,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	var clicked: (() -> Void)?
 	private var wraps = true
 	private var lineLimit: Int?
-	private weak var selecting: Selecting?
+	private(set) weak var selecting: Selecting?
 	private let content = NSTextContentStorage()
 	private let lines = NSTextLayoutManager()
 	private let container = NSTextContainer(size: .zero)

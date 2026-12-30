@@ -117,7 +117,12 @@ struct Transcript: View {
 	let openAgent: (String) -> Void
 	@State private var position = ScrollPosition(edge: .bottom)
 	@State private var turned: Set<String> = []
-	@State private var isLoading = false
+	/// The reader moves it now: their offset alone says whether they read the end.
+	@State private var isScrolling = false
+	/// The first entry above which the spinner is in sight, waiting for the page before it.
+	@State private var olderInSight: String?
+	/// Tries of that page that failed.
+	@State private var olderTries = 0
 	@Environment(\.accessibilityReduceMotion) private var still
 	private let look = Look.shared
 
@@ -158,10 +163,16 @@ struct Transcript: View {
 		.onScrollGeometryChange(for: Place.self) { @Sendable geometry in
 			Place(height: geometry.contentSize.height, room: geometry.containerSize.height, isAtEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40)
 		} action: { old, new in
-			// More came, or there is less room: who read the end goes on reading it; anything else stays where the reader
-			// left it. Only the reader leaves the end, by scrolling: what grows in several steps is away from it in between.
-			if new.height != old.height || new.room != old.room { if isAtEnd { goToEnd(animated: false) } } else if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
+			// While the reader scrolls, their offset decides, also when more comes in the same moment. Otherwise more came,
+			// or there is less room: who read the end goes on reading it, and anything else stays where the reader left it.
+			// Only the reader leaves the end: what grows in several steps is away from it in between.
+			if isScrolling || new.height == old.height && new.room == old.room {
+				if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
+			} else if isAtEnd {
+				goToEnd(animated: false)
+			}
 		}
+		.onScrollPhaseChange { _, phase in isScrolling = [.tracking, .interacting, .decelerating].contains(phase) }
 		.onChange(of: jump) { goToEnd(animated: true) }
 	}
 
@@ -172,18 +183,31 @@ struct Transcript: View {
 
 	/// Earlier entries come above the first one once the reader is there; the one that was first stays in its place, and
 	/// who reads the end, in a conversation shorter than the window, stays at the end.
+	///
+	/// It loads while it is in sight and the session is current: also once the session becomes current with the spinner
+	/// already there, and again a moment after a call that failed.
 	private func older(first: String?) -> some View {
 		ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 8)
 			.onScrollVisibilityChange { isSeen in
-				guard isSeen, !isLoading else { return }
-				isLoading = true
-				Task {
-					try? await session.loadOlder()
+				if isSeen { olderInSight = first } else if olderInSight == first { olderInSight = nil }
+			}
+			.task(id: OlderTry(isInSight: olderInSight == first, isCurrent: session.isCurrent, tries: olderTries)) {
+				guard olderInSight == first, session.isCurrent else { return }
+				do {
+					try await session.loadOlder()
 					if isAtEnd { goToEnd(animated: false) } else if let first { position.scrollTo(id: first, anchor: .top) }
-					isLoading = false
+				} catch is CancellationError {} catch {
+					try? await Task.sleep(for: .seconds(2))
+					if !Task.isCancelled { olderTries += 1 }
 				}
 			}
 			// For each page anew: one that does not fill the window leaves the next one in sight.
 			.id("older \(first ?? "")")
+	}
+
+	private struct OlderTry: Equatable {
+		var isInSight: Bool
+		var isCurrent: Bool
+		var tries: Int
 	}
 }

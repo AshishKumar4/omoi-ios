@@ -67,6 +67,23 @@ import SwiftUI
 			workspace.open(.session(computer: desk.computers[0].id, conversation: nil, pid: 11))
 			return (desk, workspace)
 		}
+		// Last: a conversation keeps what is selected and commented on for as long as the app runs.
+		shoot("comment") { one() } then: { select(in: $0) }
+		shoot("commenting") { one() } then: { select(in: $0, writing: "Why twice? The provider already retries.") }
+		shoot("comments") { one() } then: { select(in: $0, writing: "Why twice? The provider already retries.", keeps: true) }
+	}
+
+	/// Over two texts near the end of the answer, from the middle of one to the middle of the next, as a drag selects:
+	/// with its bubble, a comment being written, or the comment kept.
+	private static func select(in window: NSWindow, writing: String? = nil, keeps: Bool = false) {
+		let pieces = (window.contentView?.descendants(PieceView.self) ?? []).filter { $0.text.length > 30 && $0.visibleRect.height > 0 }
+			.sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
+		guard pieces.count >= 2, let selecting = pieces[0].selecting else { return print("comment: fewer than two texts show") }
+		for remark in selecting.remarks.all { selecting.remarks.remove(remark.id) }
+		let (first, second) = (pieces[pieces.count - 2], pieces[pieces.count - 1])
+		selecting.select(from: (first, first.text.length / 2), to: (second, second.text.length / 3))
+		if let writing { selecting.write(writing) }
+		if keeps { selecting.keep() }
 	}
 
 	/// A computer on the wire with terminals, one of them open.
