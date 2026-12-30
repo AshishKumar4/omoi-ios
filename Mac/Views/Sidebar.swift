@@ -420,8 +420,7 @@ struct EntryRow: View {
 		HStack(alignment: .top, spacing: 9) {
 			tile
 			VStack(alignment: .leading, spacing: 2) {
-				// Centered: the time is drawn in a view of its own, which has no line of text to align to.
-				HStack(alignment: .center, spacing: 5) {
+				HStack(alignment: .firstTextBaseline, spacing: 5) {
 					Text(entry.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(isAsking ? Color.attention : .ink).lineLimit(1)
 					// The rows of the first computer have no tag; those of the others a small one with its name.
 					if showsComputer {
