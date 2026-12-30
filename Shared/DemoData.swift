@@ -24,8 +24,8 @@
 				{"at":0,"accounts":[
 				{"provider":"anthropic","label":"ana@example.com","credentialId":1,"limits":[{"label":"5 hours","left":84,"resetsAt":\(ahead(3.2))},{"label":"Week","left":71,"resetsAt":\(ahead(90))},{"label":"7 Day (Fable)","family":"fable","left":12,"resetsAt":\(ahead(90))}],"familyHolds":[{"family":"fable"}]},
 				{"provider":"anthropic","label":"studio@example.com","credentialId":2,"hold":{"until":\(ahead(13))},"limits":[{"label":"5 hours","left":100},{"label":"Week","left":38,"resetsAt":\(ahead(31))}]},
-				{"provider":"anthropic","label":"old@example.com","credentialId":3,"problem":"The sign-in expired. Run /login on your PC.","limits":[]},
-				{"provider":"anthropic","label":"key ending in 4f2a","credentialId":4,"isKey":true,"limits":[]},
+				{"provider":"anthropic","label":"old@example.com","credentialId":3,"hold":{},"problem":"The sign-in expired. Run /login on your PC.","limits":[]},
+				{"provider":"anthropic","label":"key ending in 4f2a","credentialId":4,"isKey":true,"hold":{},"limits":[]},
 				{"provider":"openai-codex","label":"ana@example.com","credentialId":5,"blocks":[{"scope":"","until":\(ahead(1.4))}],"limits":[{"label":"5 hours","left":0,"resetsAt":\(ahead(1.4))},{"label":"Week","left":46,"resetsAt":\(ahead(60))}]},
 				{"provider":"antigravity-cli","label":"ana@example.com","credentialId":6,"limits":[{"label":"Gemini 5 hours","left":93,"resetsAt":\(ahead(4))},{"label":"Gemini week","left":88,"resetsAt":\(ahead(120))},{"label":"Claude and GPT 5 hours","left":100,"family":"Claude and GPT"},{"label":"Claude and GPT week","left":99,"family":"Claude and GPT","resetsAt":\(ahead(140))}]},
 				{"provider":"antigravity-cli","label":"studio@example.com","credentialId":7,"problem":"Signed out of Google","limits":[]}]}
@@ -33,16 +33,18 @@
 			let turns = ProcessInfo.processInfo.environment["OMP_TURNS"].flatMap(Double.init)
 			let remote = Remote(
 				demo: try! JSONDecoder().decode([HubSession].self, from: Data(list.utf8)).filter { !name.hasPrefix("/") && turns == nil || $0.pid == 2 }, usage: try! JSONDecoder().decode(Usage.self, from: Data(usage.utf8)))
-			remote.demoAnswer = { request in
+			remote.demoAnswer = { [unowned remote] request in
 				switch request.op {
 				case "usage": Data(usage.utf8)
 				case "settings": ProcessInfo.processInfo.environment["OMP_SETTINGS"].flatMap { try? Data(contentsOf: URL(filePath: $0)) }
-				case "signIn" where request.accepted != true: Data(#"{"warning":"Google does not support this use of its subscription. It may limit or close an account that is used this way."}"#.utf8)
-				case "signIn": Data(#"{"id":"1","url":"https://example.com"}"#.utf8)
-				case "signInCode": Data("{}".utf8)
+				case "providers": Data(Scripted.providers.utf8)
+				case "add": Scripted.started(on: remote)
+				case "signInReply": Scripted.answered(on: remote)
+				case "use", "hold", "unblock", "signOut", "signInCancel": Data("{}".utf8)
 				default: nil
 				}
 			}
+			remote.demo(providers: try! JSONDecoder().decode([Provider].self, from: Data(Scripted.providers.utf8)))
 			if let turns { remote.demoTurns(2, every: turns) }
 			let time = { (seconds: Double) in Date.now.addingTimeInterval(seconds).ISO8601Format(.iso8601.year().month().day().time(includingFractionalSeconds: true)) }
 			let past = """

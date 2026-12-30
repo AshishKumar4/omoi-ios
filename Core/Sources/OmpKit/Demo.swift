@@ -19,6 +19,15 @@
 			sortTerminals()
 		}
 
+		/// A computer that adds accounts of these providers.
+		public func demo(providers: [Provider]) {
+			features.insert("accounts")
+			self.providers = providers
+		}
+
+		/// The steps an account being added has come to.
+		public func demo(signIn: String, steps: [SignInStep]) { signIns[signIn] = steps }
+
 		/// A computer that cannot be reached, and why.
 		public func demo(away reason: String) {
 			state = .refused(reason)

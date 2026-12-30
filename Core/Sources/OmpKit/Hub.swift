@@ -114,10 +114,17 @@ public struct HubRequest: Encodable, Sendable {
 	public var until: Double?
 	public var family: String?
 	public var range: String?
-	public var add: Bool?
 	public var accepted: Bool?
 	public var signIn: String?
-	public var code: String?
+	/// How an account is added: `signIn` or `key`.
+	public var how: String?
+	/// agy only: sign agy itself in again, rather than add one more Google account.
+	public var own: Bool?
+	/// A key to add. It goes to the computer once and never comes back.
+	public var key: String?
+	/// The step of a sign-in that an answer is for, and the answer.
+	public var n: Int?
+	public var text: String?
 	/// What to do with a terminal: `start`, `rename`, `close`, `command`, `bindings`.
 	public var `do`: String?
 	public var terminal: String?
@@ -166,20 +173,76 @@ public struct HubRequest: Encodable, Sendable {
 	/// Sessions use this account; the others of its provider are set aside.
 	public static func use(_ provider: String, _ credentialId: Int) -> Self { .init(op: "use", provider: provider, credentialId: credentialId) }
 	public static func signOut(_ provider: String, _ credentialId: Int) -> Self { .init(op: "signOut", provider: provider, credentialId: credentialId) }
-	/// Signs agy in, or one more account beside its own; answers a `SignIn`.
-	public static func signIn(adding: Bool, accepted: Bool) -> Self { .init(op: "signIn", add: adding, accepted: accepted) }
-	public static func finish(_ signIn: String, with code: String) -> Self { .init(op: "signInCode", signIn: signIn, code: code) }
+	/// The providers an account can be added of, as /login offers them.
+	public static let providers = HubRequest(op: "providers")
+	/// Adds an account by its provider's sign-in, or a key; answers `Adding`, and the steps come as frames.
+	public static func add(_ provider: String, signingIn: Bool, accepted: Bool = false, own: Bool = false, key: String? = nil) -> Self {
+		.init(op: "add", provider: provider, accepted: accepted, how: signingIn ? "signIn" : "key", own: own ? true : nil, key: key)
+	}
+	/// What the user typed or pasted for step `n` of a sign-in.
+	public static func reply(_ signIn: String, step n: Int, _ text: String) -> Self { .init(op: "signInReply", signIn: signIn, n: n, text: text) }
+	public static func cancel(_ signIn: String) -> Self { .init(op: "signInCancel", signIn: signIn) }
 	/// Forgets the rate limits OMP waits out; holds stay.
 	public static func unblock(_ provider: String, _ credentialId: Int) -> Self { .init(op: "unblock", provider: provider, credentialId: credentialId) }
 }
 
 // MARK: Answers
 
-/// A sign-in that began: what it puts at risk, until that is accepted, or the page to open.
-public struct SignIn: Codable, Hashable, Sendable {
+/// A provider an account can be added of.
+public struct Provider: Codable, Hashable, Sendable, Identifiable {
+	public var id: String
+	public var name: String
+	public var signIn: Bool
+	/// It takes a plain API key too.
+	public var key: Bool
+	/// What signing in puts at risk; shown, and accepted, first.
 	public var warning: String?
-	public var id: String?
+}
+
+/// An account being added: its steps come as `SignInStep` frames.
+public struct Adding: Decodable, Sendable { public var signIn: String }
+
+/// One step of adding an account, as the computer's sign-in comes to it.
+public struct SignInStep: Codable, Hashable, Sendable {
+	public enum Kind: String, Codable, Sendable {
+		/// A page to open.
+		case open
+		/// Words while it waits, such as a code to type on another page.
+		case progress
+		/// The code, or the address the browser ended on, to paste back.
+		case paste
+		/// A question; `choices` when it is one of them.
+		case ask
+		case done
+		case failed
+	}
+
+	public struct Added: Codable, Hashable, Sendable {
+		public var provider: String
+		public var credentialId: Int?
+		public var label: String
+	}
+
+	public var kind: Kind
 	public var url: String?
+	public var instructions: String?
+	public var message: String?
+	public var placeholder: String?
+	/// Typed hidden, as a key is.
+	public var secret: Bool?
+	public var allowEmpty: Bool?
+	public var choices: [String]?
+	public var account: Added?
+	public var reason: String?
+	/// It waits for what the user types.
+	public var asks: Bool { kind == .paste || kind == .ask }
+}
+
+/// A step of the sign-in `signIn`, numbered from 1.
+public struct SignInFrame: Decodable, Sendable {
+	public var signIn: String
+	public var n: Int
+	public var step: SignInStep
 }
 
 public struct Usage: Codable, Hashable, Sendable {
