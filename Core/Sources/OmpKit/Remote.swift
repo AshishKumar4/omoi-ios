@@ -43,6 +43,9 @@ public final class Remote {
 	@ObservationIgnored var screens: [String: Screen] = [:]
 	private var list: [Int: HubSession] = [:]
 	var open: [Int: Session] = [:]
+	/// Sessions let go lately, with all they hold, the newest last: one opened again shows at once as it was left, and is
+	/// followed from there on, as after a break.
+	@ObservationIgnored private var rested: [Session] = []
 	/// The session that opens with its agents, when one is on its way there.
 	@ObservationIgnored public var opensAgents: Int?
 	#if DEBUG
@@ -211,7 +214,10 @@ public final class Remote {
 					if let opened = open[session.pid] { follow(opened) }
 					continue
 				}
-				if kept.isSending, kept.isCurrent { open[session.pid] = kept } else { await connection.close(session.pid) }
+				if kept.isSending, kept.isCurrent { open[session.pid] = kept } else {
+					rest(kept)
+					await connection.close(session.pid)
+				}
 			}
 		}
 	}
@@ -242,12 +248,27 @@ public final class Remote {
 
 	private func letGo(_ session: Session) async {
 		guard !session.isOnScreen, !session.isSending, open[session.pid] === session else { return }
-		session.save()
 		open[session.pid] = nil
+		rest(session)
 		await connection.close(session.pid)
 	}
 
+	private func rest(_ session: Session) {
+		session.lostConnection()
+		// One without its kept copy reads that again when it is opened.
+		guard session.sessionId != nil, !session.isCopyClosed else { return }
+		rested.removeAll { $0.sessionId == session.sessionId }
+		rested = rested.suffix(11) + [session]
+	}
+
+	/// The session of a conversation: as it was let go, or anew from its kept copy.
 	private func made(_ pid: Int, _ sessionId: String?) -> Session {
+		if let sessionId, let at = rested.firstIndex(where: { $0.sessionId == sessionId }) {
+			let session = rested.remove(at: at)
+			session.goesOn(in: pid)
+			session.folder = list[pid]?.project
+			return session
+		}
 		let session = Session(pid: pid, sessionId: sessionId, connection: connection, copy: copy)
 		session.folder = list[pid]?.project
 		session.hasSent = { [weak self, weak session] in if let session { await self?.letGo(session) } }
@@ -330,6 +351,7 @@ public final class Remote {
 	/// Removes everything this phone kept of the PC.
 	public func forget() async {
 		await connection.stop()
+		rested = []
 		copy.remove()
 	}
 

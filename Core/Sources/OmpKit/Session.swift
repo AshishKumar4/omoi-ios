@@ -207,7 +207,7 @@ public final class Session {
 	@ObservationIgnored private var heldNote: Int?
 	@ObservationIgnored private var heldCount = 0
 	/// The copy could not be read, so it must not be replaced by what is known without it.
-	private var isCopyClosed = false
+	private(set) var isCopyClosed = false
 	/// Something waits to be sent that the PC has not refused.
 	var isSending: Bool { outbox.contains { $0.problem == nil && !$0.isTaken } }
 	/// The PC knows messages by their numbers (CONTRACT 3c): its status tells what it took, and an entry which message it
@@ -258,6 +258,12 @@ public final class Session {
 		try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf, early: true), in: pid, opens: true) { [weak self] snapshot in
 			self?.apply(snapshot)
 		}
+	}
+
+	/// Opened again after it was let go, in the process that has its conversation now. What the last one refused is over.
+	func goesOn(in pid: Int) {
+		self.pid = pid
+		(hasEnded, refusals, notBefore) = (false, 0, nil)
 	}
 
 	func lostConnection() {

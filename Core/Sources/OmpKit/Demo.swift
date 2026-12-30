@@ -41,9 +41,10 @@
 			problem = reason
 		}
 
-		public func demo(_ pid: Int, entries: String, status: String, reply: Session.Reply?, tools: [String: String], hasMore: Bool = false) {
+		/// - Parameter conversation: its id, where the made-up computer's list tells one.
+		public func demo(_ pid: Int, conversation: String? = nil, entries: String, status: String, reply: Session.Reply?, tools: [String: String], hasMore: Bool = false) {
 			let connection = Connection(watching: []) { throw LinkError.disconnected }
-			let session = Session(pid: pid, sessionId: nil, connection: connection, copy: LocalCopy(id: "demo-\(name)"))
+			let session = Session(pid: pid, sessionId: conversation, connection: connection, copy: LocalCopy(id: "demo-\(name)"))
 			let decoder = JSONDecoder()
 			session.entries = try! decoder.decode([Entry].self, from: Data(entries.utf8))
 			session.status = try! decoder.decode(Wire.FollowStatus.self, from: Data(status.utf8))

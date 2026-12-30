@@ -847,7 +847,7 @@ import UniformTypeIdentifiers
 	/// one read at its end at its end, the other with the row under the eye where it was; the computer sending a
 	/// conversation again with the same rows, as its snapshot does after the kept copy showed, moves nothing.
 	private static func switchingShowsItAsLeft() -> Bool {
-		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link(conversations: true) })
 		func said(_ prefix: String) -> String {
 			let all = (1...24).flatMap { number in
 				["user", "assistant"].map { role in
@@ -858,8 +858,8 @@ import UniformTypeIdentifiers
 		}
 		let (one, two) = (said("a"), said("b"))
 		let status = #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#
-		remote.demo(11, entries: one, status: status, reply: nil, tools: [:], hasMore: false)
-		remote.demo(12, entries: two, status: status, reply: nil, tools: [:], hasMore: false)
+		remote.demo(11, conversation: "s11", entries: one, status: status, reply: nil, tools: [:], hasMore: false)
+		remote.demo(12, conversation: "s12", entries: two, status: status, reply: nil, tools: [:], hasMore: false)
 		let computer = Computer(.here, remote: remote)
 		Task { await remote.start() }
 		let workspace = Workspace()
@@ -892,7 +892,7 @@ import UniformTypeIdentifiers
 		for round in 1...10 {
 			turn(to: first, 11)
 			let drawn = left
-			if list?.readerRow == nil { moved.append("round \(round): the first drew nothing") }
+			if (list?.documentView?.frame.height ?? 0) < 3000 { moved.append("round \(round): the first drew only \(Int(list?.documentView?.frame.height ?? 0)) points of itself") }
 			if drawn > 12 { moved.append("round \(round): the first drew \(Int(drawn)) points above its end") }
 			settle(window)
 			remote.demo(11, snapshot: one)

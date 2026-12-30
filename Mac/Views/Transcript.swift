@@ -189,8 +189,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
 		if isAnotherConversation { showAgain() }
 		if !isObserving { observe() }
-		// Nothing shows before its width is known: rows measured at another one would move once it is.
-		guard rowWidth > 1 else { return waitsForWidth = true }
+		// Nothing shows before its width is known: rows measured at another one would move once it is. A column that was
+		// never laid out says 100.
+		guard contentView.bounds.width > 1 else { return waitsForWidth = true }
 		refresh()
 	}
 
@@ -826,7 +827,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	private func showNow() {
-		guard rowWidth > 1 else { return }
+		guard contentView.bounds.width > 1 else { return }
 		waitsForWidth = false
 		refresh()
 	}
