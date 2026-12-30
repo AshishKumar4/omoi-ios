@@ -50,6 +50,15 @@ import SwiftUI
 			workspace.open(item(desk, 2))
 			return (desk, workspace)
 		}
+		shoot("one-of-two") {
+			let home = computer(.here, "chat")
+			let away = Computer(.ssh("buildbox"), remote: Remote(name: "buildbox", copy: "demo-away", connection: Connection(watching: []) { throw LinkError.disconnected }))
+			let desk = Desk(computers: [home, away])
+			let workspace = Workspace()
+			workspace.sidebarComputer = home.id
+			workspace.open(item(desk, 2))
+			return (desk, workspace)
+		}
 		shoot("narrow", size: CGSize(width: 900, height: 640)) { one() }
 		shoot("terminal") { terminal("@1") }
 		shoot("panes") { terminal("@2") }
@@ -60,6 +69,30 @@ import SwiftUI
 			else { return }
 			window.makeFirstResponder(screen)
 			screen.keyDown(with: prefix)
+		}
+		// On GitHub's screen, with the real bar: one part, two parts, an agent open.
+		let onScreen = [CGSize(width: 1920, height: 1205), CGSize(width: 1440, height: 900), CGSize(width: 790, height: 900), CGSize(width: 640, height: 420)]
+		shootOnScreen("one", sizes: onScreen) { one() }
+		shootOnScreen("two", sizes: onScreen) {
+			let (desk, workspace) = one()
+			workspace.split(.across)
+			workspace.open(item(desk, 5))
+			return (desk, workspace)
+		}
+		shootOnScreen("agent", sizes: onScreen) {
+			let (desk, workspace) = one()
+			desk.computers[0].remote.demo(2, status: Shots.agents)
+			workspace.open(.agent(computer: desk.computers[0].id, conversation: nil, pid: 2, agent: "PoolFinder-0"))
+			workspace.inspects = true
+			return (desk, workspace)
+		}
+		shoot("agent") {
+			let (desk, workspace) = one()
+			let id = desk.computers[0].id
+			desk.computers[0].remote.demo(2, status: Shots.agents)
+			workspace.open(.agent(computer: id, conversation: nil, pid: 2, agent: "PoolFinder-0"))
+			workspace.inspects = true
+			return (desk, workspace)
 		}
 		shoot("inspector") {
 			let (desk, workspace) = one()
@@ -78,15 +111,14 @@ import SwiftUI
 		}
 		let sheets = computer(.here, "chat")
 		let media = sheets.remote.session(2)
-		shootSheet("sheet-controls") { AnyView(ControlsSheet(remote: sheets.remote, session: media)) }
-		shootSheet("sheet-model") { AnyView(ControlsSheet(remote: sheets.remote, session: media, picksModel: true)) }
-		shootSheet("sheet-changes") { AnyView(ChangesSheet(session: media)) }
-		shootSheet("sheet-todos") { AnyView(TodosSheet(session: media)) }
-		shootSheet("sheet-agents", size: CGSize(width: 900, height: 600)) { AnyView(AgentsSheet(computer: sheets.id, session: media, first: nil)) }
-		shootSheet("sheet-new-session") { AnyView(NewSessionSheet(remote: sheets.remote) { _ in }) }
-		shootSheet("sheet-new-terminal") { AnyView(NewTerminalSheet(computer: sheets) { _ in }) }
-		shootSheet("sheet-usage") { AnyView(UsageSheet(computer: sheets)) }
-		shootSheet("sheet-add-computer", size: CGSize(width: 680, height: 640)) { AnyView(FirstStart(desk: Desk(computers: [sheets])) {}) }
+		shootSheet("sheet-controls", wanted: SheetSize.controls) { AnyView(ControlsSheet(remote: sheets.remote, session: media)) }
+		shootSheet("sheet-model", wanted: SheetSize.controls) { AnyView(ControlsSheet(remote: sheets.remote, session: media, picksModel: true)) }
+		shootSheet("sheet-changes", wanted: SheetSize.changes) { AnyView(ChangesSheet(session: media)) }
+		shootSheet("sheet-todos", wanted: SheetSize.todos) { AnyView(TodosSheet(session: media)) }
+		shootSheet("sheet-new-session", wanted: SheetSize.newSession) { AnyView(NewSessionSheet(remote: sheets.remote) { _ in }) }
+		shootSheet("sheet-new-terminal", wanted: SheetSize.newTerminal) { AnyView(NewTerminalSheet(computer: sheets) { _ in }) }
+		shootSheet("sheet-usage", wanted: SheetSize.usage) { AnyView(UsageSheet(computer: sheets)) }
+		shootSheet("sheet-add-computer", wanted: SheetSize.addComputer) { AnyView(FirstStart(desk: Desk(computers: [sheets])) {}) }
 		shootSheet("sheet-pair", size: CGSize(width: 520, height: 520)) { AnyView(PairSheet(desk: Desk(computers: [sheets]))) }
 		shootSheet("shortcuts", size: CGSize(width: 480, height: 620)) { AnyView(ShortcutsView()) }
 		shoot("beside") {
@@ -114,6 +146,17 @@ import SwiftUI
 		if keeps { selecting.keep() }
 
 	}
+
+	/// Twenty-three agents with long names, as a big session has: the first one ended, the newest working.
+	static let agents: String = {
+		let names = ["PoolFinder", "CiTimingsCollector", "FixtureShrinkerForTheMediaSuite", "SchemaDiffReader", "FlakeHunter", "ImageResizeBench"]
+		let now = Date.now.timeIntervalSince1970 * 1000
+		let list = (0..<23).map { index in
+			let status = index == 0 || index % 4 == 1 ? "completed" : index % 7 == 3 ? "failed" : "running"
+			return #"{"id":"\#(names[index % names.count])-\#(index)","name":"task","status":"\#(status)","task":"Find every test that starts its own worker pool, part \#(index + 1) of the suite","doing":"bash","startedAt":\#(now - Double(23 - index) * 60_000)}"#
+		}
+		return #"{"title":"🏎️ media: Speed up image pipeline","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"contextPercent":41,"cost":3.42,"working":true,"agents":[\#(list.joined(separator: ","))]}"#
+	}()
 
 	/// A computer on the wire with terminals, one of them open.
 	private static func terminal(_ id: String) -> (Desk, Workspace) {

@@ -120,7 +120,9 @@ private func answering(_ conversations: [Int: String]) -> @Sendable (Data) -> [S
 	}
 }
 
-@MainActor func until(_ what: String, seconds: Double = 5, for condition: () -> Bool) async throws {
+/// Waits for what the fake computer makes happen. The bound only ends a test that hangs: a passing one goes on at
+/// once, and on a PC busy with other work the main actor can wait seconds for its turn.
+@MainActor func until(_ what: String, seconds: Double = 30, for condition: () -> Bool) async throws {
 	let end = Date.now.addingTimeInterval(seconds)
 	while !condition() {
 		try #require(Date.now < end, "\(what)")
@@ -205,7 +207,7 @@ private final class Flag: Sendable {
 	// Six newer ones are warmed first.
 	link.give([sessions([(1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e"), (6, "f"), (8, "late")])])
 	try await until("the kept message") { link.prompts == ["kept"] }
-	try await until("the copy without it") { copy.conversation("late")?.outbox.isEmpty == true }
+	try await until("the copy with it taken") { copy.conversation("late")?.outbox.map(\.isTaken) == [true] }
 	await remote.forget()
 }
 
@@ -349,11 +351,11 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 		try await until("it goes out") { link.prompts.count == before + 1 && session.inFlight == nil }
 	}
 
-	// The PC has it, and the conversation does not: it stays, and is not among what would go out after a restart.
+	// The PC has it, and the conversation does not: it stays, also on disk, and does not keep the session open.
 	try await sends("one")
 	#expect(session.outbox.map(\.text) == ["one"] && session.outbox[0].isTaken && !session.isSending)
 	await LocalCopy(id: copy).flush()
-	#expect(LocalCopy(id: copy).conversation("a")?.outbox.isEmpty == true)
+	#expect(LocalCopy(id: copy).conversation("a")?.outbox.map(\.isTaken) == [true])
 	// Nothing told of it when the PC tells all anew, and it does not go out twice.
 	link.give([#"{"s":7,"f":{"type":"snapshot","snapshot":{"entries":[],"reset":false,"hasMore":false,"status":{"sessionId":"a"}}}}"#])
 	try await Task.sleep(for: .milliseconds(50))
@@ -377,7 +379,8 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	// Pictures only: no text finds it; the answer in a snapshot after a break ends it, as one that comes by itself.
 	try await sends("")
 	#expect(session.outbox.map(\.isTaken) == [true])
-	link.give([#"{"s":7,"f":{"type":"snapshot","snapshot":{"entries":[\#(message("after-pictures"))],"reset":false,"hasMore":false,"status":{"sessionId":"a"}}}}"#])
+	let pictures = #"{"type":"message","id":"u4","message":{"role":"user","content":[{"type":"image","data":"","mimeType":"image/jpeg"}]}}"#
+	link.give([#"{"s":7,"f":{"type":"snapshot","snapshot":{"entries":[\#(pictures),\#(message("after-pictures"))],"reset":false,"hasMore":false,"status":{"sessionId":"a"}}}}"#])
 	try await until("the answer in the snapshot") { session.outbox.isEmpty }
 
 	// A command never shows.

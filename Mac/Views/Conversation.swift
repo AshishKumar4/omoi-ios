@@ -23,7 +23,7 @@ struct ConversationPane: View {
 
 	var body: some View {
 		VStack(spacing: 0) {
-			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.asking = .agents(computer: computer.id, pid: session.pid, first: $0) }
+			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.open(.agent(computer: computer.id, conversation: session.sessionId, pid: session.pid, agent: $0)) }
 				// At what is selected, wherever it is scrolled to.
 				.overlay { SelectionBubble() }
 				.readsTexts(in: conversation) { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
@@ -81,7 +81,8 @@ struct ConversationPane: View {
 					switch place {
 					case .changes: workspace.asking = .changes(computer: computer.id, pid: session.pid)
 					case .todos: workspace.asking = .todos(computer: computer.id, pid: session.pid)
-					case .agents(let first): workspace.asking = .agents(computer: computer.id, pid: session.pid, first: first)
+					case .agents(let first):
+						if let first { workspace.open(.agent(computer: computer.id, conversation: session.sessionId, pid: session.pid, agent: first)) } else { workspace.inspects = true }
 					default: workspace.asking = .controls(computer: computer.id, pid: session.pid)
 					}
 				}

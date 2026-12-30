@@ -65,9 +65,11 @@ enum Place: Codable, Hashable {
 	let place: Place
 	let remote: Remote
 	var id: String { place.id }
+	/// The name the owner gave it here, in place of the one it says itself.
+	var given: String?
 	/// Closed, and not ended yet: the sidebar leaves them out while they can be undone.
 	var hidden: Set<Item> = []
-	var name: String { remote.name }
+	var name: String { given ?? remote.name }
 
 	init(_ place: Place, remote: Remote? = nil) {
 		self.place = place
@@ -129,6 +131,8 @@ enum Place: Codable, Hashable {
 	init(places: [Place]) {
 		computers = places.map { Computer($0) }
 		keeps = true
+		let names = UserDefaults.standard.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
+		for computer in computers { computer.given = names[computer.id] }
 	}
 
 	init(computers: [Computer]) {
@@ -162,6 +166,17 @@ enum Place: Codable, Hashable {
 	}
 
 	private static let key = "computers"
+	private static let namesKey = "computer.names"
+
+	/// The owner's own name for it; an empty one gives it back its own.
+	func rename(_ computer: Computer, to name: String) {
+		let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+		computer.given = name.isEmpty ? nil : name
+		guard keeps else { return }
+		var names = UserDefaults.standard.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
+		names[computer.id] = computer.given
+		UserDefaults.standard.set(names, forKey: Self.namesKey)
+	}
 
 	/// None the first time: the user pairs a PC, or adds one, before any is tried.
 	private static var saved: [Place] {

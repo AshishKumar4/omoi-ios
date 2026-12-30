@@ -77,9 +77,13 @@ extension Lineup.Entry {
 
 extension Computer {
 	/// The session an item stands for now: the one with its conversation, or else the one in its process.
+	/// Of an agent, the session it works for.
 	func session(for item: Item) -> HubSession? {
-		guard case .session(_, let conversation, let pid) = item else { return nil }
-		return remote.sessions.first { conversation != nil && $0.sessionId == conversation } ?? remote.sessions.first { $0.pid == pid }
+		switch item {
+		case .session(_, let conversation, let pid), .agent(_, let conversation, let pid, _):
+			return remote.sessions.first { conversation != nil && $0.sessionId == conversation } ?? remote.sessions.first { $0.pid == pid }
+		case .terminal: return nil
+		}
 	}
 
 	func terminal(for item: Item) -> Terminal? {

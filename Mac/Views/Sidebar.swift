@@ -17,8 +17,9 @@ struct Sidebar: View {
 	private var isSlim: Bool { workspace.sidebar == .slim }
 
 	var body: some View {
-		let lineup = Lineup(desk.computers)
+		let lineup = Lineup(workspace.computers(in: desk))
 		VStack(spacing: 0) {
+			ComputerMenu(desk: desk, workspace: workspace, isSlim: isSlim)
 			ScrollView {
 				VStack(alignment: .leading, spacing: 2) {
 					if !isSlim {
@@ -27,7 +28,7 @@ struct Sidebar: View {
 							StartingDrafts(remote: computer.remote) { pid in workspace.open(.session(computer: computer.id, conversation: nil, pid: pid)) }
 						}
 					}
-					if desk.computers.count > 1 { computers }
+					if desk.computers.count > 1, workspace.sidebarComputer == nil { computers }
 					section("Needs you", .attention, lineup.needsYou).id("needs")
 						.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { hasScrolledPastNeeds = !lineup.needsYou.isEmpty && $0 < 8 }
 					section("Working", .accent, lineup.working)
@@ -56,6 +57,7 @@ struct Sidebar: View {
 				if !hasKeyboard { workspace.preview = nil }
 			}
 			.onChange(of: workspace.sidebarAsked) { hasKeyboard = true }
+			.onAppear { workspace.closesRow = { item in if let entry = Lineup(workspace.computers(in: desk)).entry(for: item) { close(entry) } } }
 			if !isSlim, let computer = desk.computer(workspace.focusedComputer(in: desk)) ?? desk.computers.first {
 				// All of the accounts, a click away.
 				UsageFooter(computer: computer).contentShape(.rect).onTapGesture { workspace.asking = .usage(computer: computer.id) }
@@ -101,6 +103,15 @@ struct Sidebar: View {
 					EntryRow(entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: entry.computer !== desk.computers.first) {
 						close(entry)
 					}
+						.swipedAway(workspace.swiped.flatMap { $0.item == entry.item ? $0.amount : nil } ?? 0, what: closeTitle(entry))
+						// Only what shows of it: inside the list's own room, not under its head or foot.
+						.onGeometryChange(for: CGRect?.self) { proxy in
+							let own = CGRect(origin: .zero, size: proxy.size)
+							guard let room = proxy.bounds(of: .scrollView), case let seen = own.intersection(room), !seen.isNull, seen.height > 0 else { return nil }
+							let global = proxy.frame(in: .global)
+							return seen.offsetBy(dx: global.minX, dy: global.minY)
+						} action: { workspace.rows[entry.item] = $0 }
+						.onDisappear { workspace.rows[entry.item] = nil }
 						.onTapGesture { workspace.open(entry.item) }
 						.contextMenu { menu(for: entry) }
 						// Dropped on a part's edge, it opens beside it there.
@@ -165,7 +176,7 @@ struct Sidebar: View {
 		if case .terminal = entry.kind { "Close Terminal" } else { "End Session" }
 	}
 
-	/// One act, with Undo for a while: nothing is asked.
+	/// One act, with Undo for a while: nothing is asked. Also by a swipe to the left over the row.
 	private func close(_ entry: Lineup.Entry) {
 		desk.closing.close(entry, undo: undoManager)
 		if cursor.map(entry.matches) == true { cursor = nil }
@@ -207,6 +218,115 @@ struct Sidebar: View {
 		hasKeyboard = false
 		workspace.giveKeyboard()
 		return .handled
+	}
+}
+
+extension View {
+	/// A row a swipe to the left moves: what closing it does shows behind it, in red, as Mail's rows do.
+	func swipedAway(_ amount: Double, what: String) -> some View {
+		modifier(SwipedAway(amount: amount, what: what))
+	}
+}
+
+private struct SwipedAway: ViewModifier {
+	let amount: Double
+	let what: String
+	@State private var width = 0.0
+
+	func body(content: Content) -> some View {
+		content
+			.offset(x: -amount * width)
+			.background(alignment: .trailing) {
+				if amount > 0 {
+					Text(what)
+						.font(.system(size: 12, weight: .semibold))
+						.foregroundStyle(Color.inverse)
+						.padding(.horizontal, 12)
+						.frame(width: max(amount * width, 0), alignment: .center)
+						.frame(maxHeight: .infinity)
+						.background(Color.bad, in: .rect(cornerRadius: 8, style: .continuous))
+						.lineLimit(1)
+				}
+			}
+			.onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+	}
+}
+
+/// The computer the sidebar shows, as a menu at its top: each computer with its state and what waits there, all of
+/// them, and the ways to add, rename, try again and manage. The others stay connected; a sign says when one of them
+/// needs the owner.
+private struct ComputerMenu: View {
+	let desk: Desk
+	let workspace: Workspace
+	let isSlim: Bool
+	@State private var renaming: Computer?
+	@State private var newName = ""
+	@Environment(\.openSettings) private var openSettings
+
+	private var current: Computer? { workspace.sidebarComputer.flatMap { desk.computer($0) } ?? (desk.computers.count == 1 ? desk.computers.first : nil) }
+
+	/// Of the computers not shown, one has something that needs the owner.
+	private var othersNeed: Bool {
+		guard let current else { return false }
+		return desk.computers.contains { $0 !== current && !Lineup([$0]).needsYou.isEmpty }
+	}
+
+	var body: some View {
+		Menu {
+			// ⌃1 to ⌃9 choose them from the View menu.
+			ForEach(desk.computers, id: \.id) { computer in
+				Toggle(isOn: Binding(get: { current === computer }, set: { if $0 { workspace.sidebarComputer = computer.id } })) {
+					Text(line(computer))
+				}
+			}
+			if desk.computers.count > 1 {
+				Toggle("All Computers", isOn: Binding(get: { current == nil }, set: { if $0 { workspace.sidebarComputer = nil } }))
+			}
+			Divider()
+			Button("Add Computer…") { workspace.asking = .addComputer }
+			if let current {
+				Button("Rename \(current.name)…") {
+					newName = current.name
+					renaming = current
+				}
+				if case .away = current.condition { Button("Try Again") { Task { await current.retry() } } }
+			}
+			Button("Manage Computers…") { openSettings() }
+		} label: {
+			HStack(spacing: 6) {
+				if !isSlim {
+					Text(current?.name ?? "All Computers").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+				}
+				if let current { ConditionDot(condition: current.condition) }
+				if othersNeed { Circle().fill(Color.attention).frame(width: 7, height: 7).help("Another computer needs you") }
+				Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.quiet)
+			}
+		}
+		.menuStyle(.borderlessButton)
+		.menuIndicator(.hidden)
+		.fixedSize()
+		.frame(maxWidth: .infinity, alignment: isSlim ? .center : .leading)
+		.padding(.horizontal, isSlim ? 6 : 16)
+		.padding(.vertical, 8)
+		.help("Choose the computer, or add one")
+		.alert("Rename \(renaming?.name ?? "")", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+			TextField("Name", text: $newName)
+			Button("Rename") { if let renaming { desk.rename(renaming, to: newName) } }
+			Button("Cancel", role: .cancel) {}
+		} message: {
+			Text("An empty name gives it back its own.")
+		}
+	}
+
+	/// Its name, how it stands, and what waits there.
+	private func line(_ computer: Computer) -> String {
+		let state = switch computer.condition {
+		case .live: "live"
+		case .reconnecting: "connecting"
+		case .away: "away"
+		}
+		let needs = Lineup([computer]).needsYou.count
+		return needs == 0 ? "\(computer.name) · \(state)" : "\(computer.name) · \(state) · \(needs) need\(needs == 1 ? "s" : "") you"
 	}
 }
 

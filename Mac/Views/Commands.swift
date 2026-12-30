@@ -53,6 +53,15 @@ struct DeskCommands: Commands {
 			Button(workspace?.zoomed == nil ? "Only This Part" : "All Parts") { workspace?.toggleZoom() }.keyboardShortcut(.return, modifiers: [.command, .shift]).disabled((workspace?.parts.count ?? 0) < 2)
 			Button("Split Right") { workspace?.split(.across) }.keyboardShortcut("d").disabled(workspace == nil)
 			Button("Split Down") { workspace?.split(.down) }.keyboardShortcut("d", modifiers: [.command, .shift]).disabled(workspace == nil)
+			Divider()
+			// The computer the sidebar shows.
+			Button("All Computers") { workspace?.sidebarComputer = nil }.keyboardShortcut("0", modifiers: .control).disabled(workspace == nil || desk.computers.count < 2)
+			ForEach(Array(desk.computers.prefix(9).enumerated()), id: \.element.id) { index, computer in
+				Button("Show \(computer.name)") { workspace?.sidebarComputer = computer.id }
+					.keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .control)
+					.disabled(workspace == nil)
+			}
+			Divider()
 			Menu("Layout") {
 				ForEach(Workspace.Shape.allCases, id: \.self) { shape in
 					Button { workspace?.arrange(shape) } label: { Label(shape.name, systemImage: shape.symbol) }
@@ -72,7 +81,8 @@ struct DeskCommands: Commands {
 			Button("Model…") { sheet { .model(computer: $0, pid: $1) } }.disabled(focus?.session == nil)
 			Button("Changes…") { sheet { .changes(computer: $0, pid: $1) } }.keyboardShortcut("c", modifiers: [.command, .option]).disabled(focus?.session == nil)
 			Button("To-dos…") { sheet { .todos(computer: $0, pid: $1) } }.keyboardShortcut("t", modifiers: [.command, .option]).disabled(focus?.session == nil)
-			Button("Agents…") { sheet { .agents(computer: $0, pid: $1, first: nil) } }.keyboardShortcut("a", modifiers: [.command, .option]).disabled(focus?.session == nil)
+			// The agents stand in the inspector; one opens in the part, as a session does.
+			Button("Agents") { workspace?.inspects = true }.keyboardShortcut("a", modifiers: [.command, .option]).disabled(focus?.session == nil)
 			Divider()
 			Button("Copy Session ID") { copy(focus?.session?.sessionId) }.disabled(focus?.session?.sessionId == nil)
 			Button("Copy Folder") { copy(focus?.session?.project ?? focus?.terminal?.cwd) }.disabled(focus?.session == nil && focus?.terminal == nil)
@@ -145,7 +155,8 @@ struct DeskCommands: Commands {
 	/// What was shown last and is there still, by its name.
 	private var recent: [Recent] {
 		(workspace?.recent ?? []).compactMap { item in
-			guard let computer = desk.computer(item.computer), let name = computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title else { return nil }
+			guard let computer = desk.computer(item.computer), var name = computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title else { return nil }
+			if let agent = item.agent { name = "\(agent) · agent of \(name)" }
 			return Recent(item: item, name: desk.computers.count > 1 ? "\(name) · \(computer.name)" : name)
 		}
 	}
@@ -180,7 +191,8 @@ struct DeskCommands: Commands {
 		NSPasteboard.general.setString(text, forType: .string)
 	}
 
-	private var lineup: [Lineup.Entry] { Lineup(desk.computers).all }
+	/// What the sidebar of the window lists, in its order.
+	private var lineup: [Lineup.Entry] { Lineup(workspace?.computers(in: desk) ?? desk.computers).all }
 
 	private func entry(_ number: Int) {
 		let all = lineup

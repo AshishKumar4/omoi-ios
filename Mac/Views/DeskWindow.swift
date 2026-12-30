@@ -8,6 +8,8 @@ struct DeskWindow: View {
 	/// What this window showed, for when the app starts again.
 	@SceneStorage("workspace") private var saved: Data?
 	@State private var hasRestored = false
+	/// What the window shows below its toolbar: a sheet is sized from it.
+	@State private var content = CGSize(width: 1280, height: 780)
 	@Environment(\.accessibilityReduceMotion) private var still
 
 	init(desk: Desk = .shared, workspace: Workspace = Workspace()) {
@@ -36,6 +38,7 @@ struct DeskWindow: View {
 		.animation(still ? nil : .smooth(duration: 0.2), value: workspace.sidebar)
 		.background(Color.card)
 		.frame(minWidth: 640, minHeight: 420)
+		.onGeometryChange(for: CGSize.self) { $0.size } action: { content = $0 }
 		.overlay {
 			if workspace.isFinding {
 				// A click beside the palette closes it, as Esc does.
@@ -44,14 +47,15 @@ struct DeskWindow: View {
 			}
 		}
 		.sheet(item: Binding(get: { workspace.asking }, set: { workspace.asking = $0 })) { asking in
-			Asked(asking: asking, desk: desk, workspace: workspace).frame(minWidth: 520, minHeight: 460)
+			let size = SheetSize.of(SheetSize.wanted(asking), in: content)
+			Asked(asking: asking, desk: desk, workspace: workspace).frame(width: size.width, height: size.height)
 		}
 		.overlay(alignment: .bottom) { ClosingBar(closing: desk.closing) }
 		.toolbar { DeskToolbar(desk: desk, workspace: workspace) }
 		.background { NavigationInput(workspace: workspace) }
 		.focusedSceneValue(\.workspace, workspace)
+		// For the Window menu and Mission Control; the toolbar has its own line with the project beside it.
 		.navigationTitle(focus.title)
-		.navigationSubtitle(focus.subtitle)
 		.onAppear(perform: restore)
 		.onChange(of: try? JSONEncoder().encode(workspace.saved)) { _, data in if hasRestored { saved = data } }
 	}
@@ -83,6 +87,36 @@ private struct SidebarEdge: View {
 					.onEnded { _ in start = nil }
 			)
 			.accessibilityHidden(true)
+	}
+}
+
+/// How large a sheet is: the size it wants, but never more than its window has room for. A sheet is exactly as large as
+/// it is made: macOS cuts off what is larger than it at both sides, and a frame with only a least size leaves the sheet
+/// at that least size, also in a large window.
+enum SheetSize {
+	static let newSession = CGSize(width: 560, height: 560)
+	static let newTerminal = CGSize(width: 560, height: 520)
+	static let controls = CGSize(width: 620, height: 760)
+	static let changes = CGSize(width: 980, height: 820)
+	static let todos = CGSize(width: 560, height: 660)
+	static let usage = CGSize(width: 720, height: 760)
+	static let addComputer = CGSize(width: 640, height: 600)
+
+	static func wanted(_ asking: Workspace.Asking) -> CGSize {
+		switch asking {
+		case .newSession: newSession
+		case .newTerminal: newTerminal
+		case .controls, .model: controls
+		case .changes: changes
+		case .todos: todos
+		case .usage: usage
+		case .addComputer: addComputer
+		}
+	}
+
+	/// In a window that shows `content` below its toolbar: a margin is left at the sides and below.
+	static func of(_ wanted: CGSize, in content: CGSize) -> CGSize {
+		CGSize(width: min(wanted.width, content.width - 80), height: min(wanted.height, content.height - 60))
 	}
 }
 
@@ -118,12 +152,10 @@ private struct Asked: View {
 			if let computer = desk.computer(id) { ChangesSheet(session: computer.remote.session(pid)) }
 		case .todos(let id, let pid):
 			if let computer = desk.computer(id) { TodosSheet(session: computer.remote.session(pid)) }
-		case .agents(let id, let pid, let first):
-			if let computer = desk.computer(id) { AgentsSheet(computer: id, session: computer.remote.session(pid), first: first) }
 		case .usage(let id):
 			if let computer = desk.computer(id) { UsageSheet(computer: computer) }
 		case .addComputer:
-			FirstStart(desk: desk) { workspace.asking = nil }.frame(minWidth: 640, minHeight: 560)
+			FirstStart(desk: desk) { workspace.asking = nil }
 		}
 	}
 }

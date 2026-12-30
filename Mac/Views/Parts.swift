@@ -94,9 +94,6 @@ struct PartPane: View {
 	private var item: Item? { workspace.showing(part).item }
 	private var computer: Computer? { item.flatMap { desk.computer($0.computer) } }
 
-	/// The pointer is over the part: a part alone shows its header then.
-	@State private var isHovered = false
-
 	private var hasHeader: Bool { workspace.parts.count > 1 && workspace.zoomed == nil }
 
 	var body: some View {
@@ -104,11 +101,7 @@ struct PartPane: View {
 			if hasHeader { PartHeader(part: part, name: name, desk: desk, workspace: workspace) }
 			content.frame(maxWidth: .infinity, maxHeight: .infinity)
 		}
-			.overlay(alignment: .top) {
-				// Alone, the header comes with the pointer, over what the part shows.
-				if !hasHeader, isHovered, part.item != nil { PartHeader(part: part, name: name, desk: desk, workspace: workspace).background(.bar) }
-			}
-			.onHover { isHovered = $0 }
+			// Alone, a part has no header: the toolbar says what it shows.
 			.frame(maxWidth: .infinity, maxHeight: .infinity)
 			.background(Color.page)
 			// With several parts, the one with the keyboard has an edge in its color.
@@ -156,7 +149,7 @@ struct PartPane: View {
 
 	private var name: String? {
 		guard let item, let computer else { return nil }
-		return computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title
+		return item.agent ?? computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title
 	}
 
 	@ViewBuilder private var content: some View {
@@ -177,6 +170,12 @@ struct PartPane: View {
 					.id("\(computer.id)/\(session.pid)")
 				} else {
 					Gone(computer: computer, what: "This session is not running any more.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
+				}
+			case .agent(_, _, _, let agent):
+				if let session = computer.session(for: item) {
+					AgentPane(computer: computer, pid: session.pid, agent: agent).id("\(computer.id)/\(session.pid)/\(agent)")
+				} else {
+					Gone(computer: computer, what: "The session of \(agent) is not running any more.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				}
 			case .terminal:
 				// The pane the user chose here, while it runs the same process; else tmux's active one.
@@ -213,20 +212,22 @@ private struct PartHeader: View {
 		HStack(spacing: 6) {
 			if let name {
 				SessionSign(label: OmpKit.Title(nil, name: name, folder: name), size: 16)
-				Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(workspace.focus == part.id ? Color.ink : .quiet).lineLimit(1)
+				// The name first: the buttons give way to it in a narrow part, and are in its right-click menu all the same.
+				Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(workspace.focus == part.id ? Color.ink : .quiet).lineLimit(1).layoutPriority(1)
 			} else {
 				Text("Empty").font(.system(size: 12)).foregroundStyle(Color.faint)
 			}
 			Spacer(minLength: 8)
-			button("Split Right", "rectangle.split.2x1", "Split to the right (⌘D)") { workspace.split(.across) }
-			button("Split Down", "rectangle.split.1x2", "Split down (⇧⌘D)") { workspace.split(.down) }
-			button(
-				workspace.zoomed == nil ? "Only This Part" : "All Parts", workspace.zoomed == nil ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
-				workspace.zoomed == nil ? "Only this part (⇧⌘↩)" : "All parts again (⇧⌘↩)"
-			) { workspace.toggleZoom() }
-			.disabled(workspace.parts.count < 2)
-			button("Close Part", "xmark", "Close this part (⌘W). What it shows goes on running; close that in the sidebar.") { _ = workspace.closePart() }
-				.disabled(workspace.parts.count < 2)
+			ViewThatFits(in: .horizontal) {
+				HStack(spacing: 0) {
+					button("Split Right", "rectangle.split.2x1", "Split to the right (⌘D)") { workspace.split(.across) }
+					button("Split Down", "rectangle.split.1x2", "Split down (⇧⌘D)") { workspace.split(.down) }
+					zoom
+					close
+				}
+				close
+				Color.clear.frame(width: 0)
+			}
 		}
 		.padding(.horizontal, 10)
 		.frame(height: 28)
@@ -241,6 +242,19 @@ private struct PartHeader: View {
 			return NSItemProvider(object: token as NSString)
 		}
 		.help(name.map { "\($0). Drag to move this part." } ?? "")
+	}
+
+	private var zoom: some View {
+		button(
+			workspace.zoomed == nil ? "Only This Part" : "All Parts", workspace.zoomed == nil ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+			workspace.zoomed == nil ? "Only this part (⇧⌘↩)" : "All parts again (⇧⌘↩)"
+		) { workspace.toggleZoom() }
+		.disabled(workspace.parts.count < 2)
+	}
+
+	private var close: some View {
+		button("Close Part", "xmark", "Close this part (⌘W). What it shows goes on running; close that in the sidebar.") { _ = workspace.closePart() }
+			.disabled(workspace.parts.count < 2)
 	}
 
 	private func button(_ title: String, _ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
@@ -402,7 +416,7 @@ private struct Nothing: View {
 	let workspace: Workspace
 
 	var body: some View {
-		let lineup = Lineup(desk.computers)
+		let lineup = Lineup(workspace.computers(in: desk))
 		let offered = Array((lineup.needsYou + lineup.working + lineup.ready + lineup.terminals).prefix(6))
 		VStack(spacing: 18) {
 			OmoiMark().opacity(0.9)

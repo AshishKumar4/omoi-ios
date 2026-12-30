@@ -136,3 +136,29 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 	#expect(!typed().contains { $0.hasSuffix(" y") })
 	await remote.forget()
 }
+
+/// A view that follows goes on with the pane tmux made active when its own ends: its next step names it, with its
+/// screen, and what is typed goes there; what the computer dropped meanwhile is told. One that does not, asks nothing.
+@Test @MainActor func aFollowingViewGoesOnWithTheActivePane() async throws {
+	let link = HandLink(first: [ready])
+	let remote = computer(link)
+	await remote.start()
+	try await until("the start") { remote.state == .online }
+	let pane = Terminal.Pane(id: "%1", pid: 101, tty: "/dev/pts/1", active: true)
+	let screen = Screen(pane, in: remote, sizes: false, follows: true)
+	screen.open(columns: 20, rows: 2)
+	let plain = Screen(pane, in: remote, sizes: false)
+	plain.open(columns: 20, rows: 2)
+	try await until("the openings") { link.sent(op: "view").count == 2 }
+	// Each view sends in its own order: they are told apart by their names.
+	let view = try #require(screen.view)
+	let openings = Dictionary(uniqueKeysWithValues: link.sent(op: "view").compactMap { frame in (frame["v"] as? String).map { ($0, frame) } })
+	let other = try #require(plain.view)
+	#expect(openings[view]?["follows"] as? Bool == true && openings[other] != nil && openings[other]?["follows"] == nil)
+	link.give([#"{"v":"\#(view)","n":1,"size":[20,2],"rows":[[0,["one"]]]}"#])
+	try await until("the first screen") { screen.hasShown && screen.lines.first?.text == "one" }
+	link.give([#"{"v":"\#(view)","n":2,"size":[20,2],"rows":[[0,["two"]]],"pane":{"id":"%2","pid":102},"lost":true}"#])
+	try await until("the next pane") { screen.pane.named == Terminal.Pane.Named(id: "%2", pid: 102) }
+	#expect(screen.lines.first?.text == "two" && screen.dropped == 1 && screen.ended == nil)
+	await remote.forget()
+}

@@ -11,7 +11,10 @@ import SwiftUI
 //   OmoiShots <folder> measure
 //   OmoiShots road <pairing link> <log file>
 
-NSApplication.shared.setActivationPolicy(.prohibited)
+/// On GitHub's runner only: there the windows of `screen` are put on its screen and taken by the system's screencapture.
+/// Never on anyone's own Mac.
+let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+NSApplication.shared.setActivationPolicy(onRunner && CommandLine.arguments.contains("screen") ? .accessory : .prohibited)
 // Each line out at once: a run that is stopped still says how far it got.
 setvbuf(stdout, nil, _IONBF, 0)
 
@@ -33,16 +36,30 @@ guard let folder = Run.folder else {
 }
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
+/// Each window and sheet is also drawn in the smallest window the app allows and in a narrow, tall one: what fits a large
+/// screen can be cut off there, as the agents sheet was in a window 790 wide.
+let smallWindows = [CGSize(width: 640, height: 420), CGSize(width: 790, height: 1500)]
+
+/// The sizes to draw at, each with what its file name gets: its own size plainly, the others by their numbers.
+func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
+	[("", size)] + smallWindows.map { ("-\(Int($0.width))x\(Int($0.height))", $0) }
+}
+
 /// - Parameter then: what happens in the window once it is drawn, before the picture.
 @MainActor func shoot(_ name: String, size: CGSize = CGSize(width: 1440, height: 900), _ make: () -> (Desk, Workspace), then: (NSWindow) -> Void = { _ in }) {
 	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	for (suffix, size) in sizes(size) {
+		shoot(name + suffix, in: folder, size: size, make, then: then)
+	}
+}
+
+@MainActor private func shoot(_ name: String, in folder: URL, size: CGSize, _ make: () -> (Desk, Workspace), then: (NSWindow) -> Void) {
 	for dark in [true, false] {
 		let (desk, workspace) = make()
 		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
 		// The toolbar and the title, as the app's window has them.
 		host.sceneBridgingOptions = [.toolbars, .title]
-		let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar], backing: .buffered, defer: false)
-		window.toolbarStyle = .unified
+		let window = deskWindow(size: size)
 		window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 		window.contentView = host
 		window.setContentSize(size)
@@ -63,8 +80,8 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 			print(name, computer.id, remote.state, "current:", remote.isCurrent, "sessions:", remote.sessions.count, "terminals:", remote.terminals.count)
 		}
 		if ProcessInfo.processInfo.environment["OMOI_LAYERS"] != nil, let layer = host.layer { describe(layer, depth: 0) }
-		// The whole window, its title bar and toolbar with it.
-		for (way, picture) in [("composite", composited(window.contentView?.superview ?? host, scale: window.backingScaleFactor))] {
+		// The whole window: its title bar and toolbar above what it shows.
+		for (way, picture) in [("composite", withTitleBar(window, host: host))] {
 			guard let picture else { continue }
 			let file = folder.appending(path: "\(name)-\(dark ? "dark" : "light")\(way == "layer" ? "" : "-" + way).png")
 			try? picture.representation(using: .png, properties: [:])?.write(to: file)
@@ -74,11 +91,98 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 	}
 }
 
-/// A sheet, drawn by itself in a window of its size, dark and light: a sheet is a window of its own.
-@MainActor func shootSheet(_ name: String, size: CGSize = CGSize(width: 620, height: 640), _ make: () -> AnyView) {
+/// The window as the owner sees it: the title bar with its toolbar, drawn by Core Animation's own renderer as the content
+/// is, on the window's ground, and what the window shows below it. The window server draws the frame of a window that
+/// shows; this one never does, so its frame as a whole comes out empty.
+@MainActor func withTitleBar(_ window: NSWindow, host: NSView) -> NSBitmapImageRep? {
+	let scale = window.backingScaleFactor
+	let bar = window.standardWindowButton(.closeButton)?.superview?.superview
+	// The bar's layer leaves its place for the picture: the content is drawn first, the bar after.
+	guard let content = composited(host, scale: scale) else { return nil }
+	let top = bar.flatMap { composited($0, scale: scale) }
+	let (width, height) = (content.pixelsWide, content.pixelsHigh + (top?.pixelsHigh ?? 0))
+	guard let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: width * 4, bitsPerPixel: 32),
+		let context = NSGraphicsContext(bitmapImageRep: picture)
+	else { return nil }
+	NSGraphicsContext.saveGraphicsState()
+	NSGraphicsContext.current = context
+	var ground = NSColor.windowBackgroundColor
+	(window.appearance ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance { ground = NSColor.windowBackgroundColor.usingColorSpace(.deviceRGB) ?? .gray }
+	ground.setFill()
+	NSRect(x: 0, y: 0, width: width, height: height).fill()
+	content.draw(in: NSRect(x: 0, y: 0, width: content.pixelsWide, height: content.pixelsHigh))
+	if let top { top.draw(in: NSRect(x: 0, y: content.pixelsHigh, width: top.pixelsWide, height: top.pixelsHigh), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil) }
+	NSGraphicsContext.restoreGraphicsState()
+	return picture
+}
+
+/// A window of any size on any screen: GitHub's runner has one of 1024×768, and the window server keeps a window inside
+/// it unless the window says otherwise. Its picture is of the whole window, also where it is past the screen's edge.
+final class AnySize: NSWindow {
+	override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect { frameRect }
+}
+
+/// A window as the app makes it: the slim bar, whose title is the toolbar's own line.
+@MainActor func deskWindow(size: CGSize) -> NSWindow {
+	let window = AnySize(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar], backing: .buffered, defer: false)
+	window.toolbarStyle = .unifiedCompact
+	window.titleVisibility = .hidden
+	return window
+}
+
+/// A sheet, drawn by itself, dark and light: a sheet is a window of its own. It is as large as the app makes it in a
+/// window of 1440×900, and in the small ones: what it wants, but never more than the window has room for.
+@MainActor func shootSheet(_ name: String, wanted: CGSize, _ make: () -> AnyView) {
 	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	for (suffix, window) in sizes(CGSize(width: 1440, height: 900)) {
+		// Below a slim bar of 38 points.
+		shootSheet(name + suffix, in: folder, size: SheetSize.of(wanted, in: CGSize(width: window.width, height: window.height - 38)), make)
+	}
+}
+
+/// A sheet that is not of the desk's window, as the shortcuts are: at its own size.
+@MainActor func shootSheet(_ name: String, size: CGSize, _ make: () -> AnyView) {
+	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	shootSheet(name, in: folder, size: size, make)
+}
+
+/// The window put on GitHub's screen, in front, and taken there with its title bar and toolbar by the system's own
+/// screencapture: the offscreen pictures draw the bar's glass black. Dark, as the owner has it.
+@MainActor func shootOnScreen(_ name: String, sizes: [CGSize], _ make: () -> (Desk, Workspace)) {
+	guard onRunner, let folder = Run.folder, Run.wanted.contains("screen") else { return }
+	for size in sizes {
+		let (desk, workspace) = make()
+		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
+		host.sceneBridgingOptions = [.toolbars, .title]
+		let window = deskWindow(size: size)
+		window.appearance = NSAppearance(named: .darkAqua)
+		window.contentView = host
+		window.orderFrontRegardless()
+		window.setFrame(CGRect(origin: CGPoint(x: 0, y: 0), size: size), display: true)
+		for _ in 0..<10 {
+			window.displayIfNeeded()
+			CATransaction.flush()
+			RunLoop.main.run(until: .now + 0.25)
+		}
+		let file = folder.appending(path: "screen-\(name)-\(Int(size.width))x\(Int(size.height)).png")
+		let capture = Process()
+		capture.executableURL = URL(filePath: "/usr/sbin/screencapture")
+		capture.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", file.path]
+		do {
+			try capture.run()
+			capture.waitUntilExit()
+			print("wrote", file.lastPathComponent, "window", Int(window.frame.width), "x", Int(window.frame.height), "exit", capture.terminationStatus)
+		} catch {
+			print("screencapture", error)
+		}
+		window.close()
+	}
+}
+
+@MainActor private func shootSheet(_ name: String, in folder: URL, size: CGSize, _ make: () -> AnyView) {
 	for dark in [true, false] {
-		let host = NSHostingView(rootView: make().tint(.accent))
+		// Exactly as large as the window makes it, as the app's sheets are.
+		let host = NSHostingView(rootView: make().frame(width: size.width, height: size.height).tint(.accent))
 		let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
 		window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 		window.contentView = host
@@ -110,7 +214,8 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 	layer.removeFromSuperlayer()
 	let root = CALayer()
 	root.frame = CGRect(x: 0, y: 0, width: width, height: height)
-	layer.position = CGPoint(x: size.width / 2, y: size.height / 2)
+	// Where its anchor is: AppKit's layers have theirs at a corner, others in the middle.
+	layer.position = CGPoint(x: size.width * layer.anchorPoint.x, y: size.height * layer.anchorPoint.y)
 	root.sublayerTransform = CATransform3DMakeScale(scale, scale, 1)
 	root.addSublayer(layer)
 	let renderer = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace as String: space])

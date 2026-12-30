@@ -58,14 +58,20 @@ private struct FactList: View {
 					fact(status.model?.name ?? "–", detail: status.thinkingLevel.map { "thinks \($0.rawValue)" })
 					if let percent = status.contextPercent { gauge("Context", percent, detail: status.contextWindow.map { "of \(Int($0 / 1000))k" }) }
 					if let cost = status.cost { fact(cost.formatted(.currency(code: "USD").precision(.fractionLength(2))), detail: "so far") }
+					// As the terminal's status line tells it.
+					if let cache = status.cacheHitPercent { fact("\(cache.formatted(.number.precision(.fractionLength(0...1))))%", detail: "of the prompt from the cache") }
+					if session.isAsking { quiet("Asking the session; this is its file until it answers.") }
 					Button("Controls…") { workspace.asking = .controls(computer: computer.id, pid: session.pid) }.controlSize(.small)
 				}
 				section("Agents", count: agents.isEmpty ? nil : "\(agents.count { $0.isRunning }) of \(agents.count) working") {
 					if agents.isEmpty { quiet("None yet.") }
-					ForEach(agents, id: \.id) { agent in
-						Button { workspace.asking = .agents(computer: computer.id, pid: session.pid, first: agent.id) } label: { AgentFact(agent: agent) }
-							.buttonStyle(.plain)
-							.help("Show what \(agent.id) wrote and did")
+					// Working ones first, the newest first among each.
+					ForEach(agents.sorted { ($0.isRunning ? 0 : 1, -($0.startedAt ?? 0)) < ($1.isRunning ? 0 : 1, -($1.startedAt ?? 0)) }, id: \.id) { agent in
+						Button { workspace.open(.agent(computer: computer.id, conversation: session.sessionId, pid: session.pid, agent: agent.id)) } label: {
+							AgentFact(agent: agent, isShown: workspace.focused?.item?.agent == agent.id)
+						}
+						.buttonStyle(.plain)
+						.help("Show what \(agent.id) wrote and did, here; Back returns")
 					}
 				}
 				section("To-dos", count: tasks.isEmpty ? nil : "\(done) of \(tasks.count) done") {
@@ -127,6 +133,7 @@ private struct FactList: View {
 
 private struct AgentFact: View {
 	let agent: Wire.FollowAgent
+	var isShown = false
 
 	var body: some View {
 		HStack(alignment: .top, spacing: 8) {
@@ -143,7 +150,9 @@ private struct AgentFact: View {
 			}
 		}
 		.padding(6)
+		.background(isShown ? Color.own(agent.id).opacity(0.16) : .clear, in: .rect(cornerRadius: 7, style: .continuous))
 		.contentShape(.rect)
 		.accessibilityElement(children: .combine)
+		.accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)
 	}
 }

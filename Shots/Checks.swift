@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -76,7 +76,6 @@ import SwiftUI
 			("controls", { AnyView(ControlsSheet(remote: computer.remote, session: session)) }),
 			("changes", { AnyView(ChangesSheet(session: session)) }),
 			("to-dos", { AnyView(TodosSheet(session: session)) }),
-			("agents", { AnyView(AgentsSheet(computer: id, session: session, first: nil)) }),
 			("usage", { AnyView(UsageSheet(computer: computer)) }),
 			("pair", { AnyView(PairSheet(desk: Desk(computers: [computer]))) }),
 		]
@@ -178,6 +177,28 @@ import SwiftUI
 		settle(window)
 		guard failed.isEmpty else { return fail("drop", failed.joined(separator: "; ")) }
 		print("check drop: ok")
+		return true
+	}
+
+	/// The sidebar shows the computer chosen, or all; the window keeps the choice over a restart.
+	private static func oneComputerShows() -> Bool {
+		let (window, workspace, _) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("computer", "no desk") }
+		let other = Computer(.ssh("buildbox"), remote: Remote(name: "buildbox", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { throw LinkError.disconnected }))
+		let two = Desk(computers: [computer, other])
+		var failed: [String] = []
+		workspace.sidebarComputer = other.id
+		if workspace.computers(in: two).map(\.id) != [other.id] { failed.append("the chosen one is not alone") }
+		if !Lineup(workspace.computers(in: two)).terminals.isEmpty { failed.append("terminals of another computer are listed") }
+		let kept = Workspace()
+		if let data = try? JSONEncoder().encode(workspace.saved), let saved = try? JSONDecoder().decode(Workspace.Saved.self, from: data) { kept.restore(saved) }
+		if kept.sidebarComputer != other.id { failed.append("not kept over a restart") }
+		workspace.sidebarComputer = nil
+		if workspace.computers(in: two).count != 2 { failed.append("All Computers does not show both") }
+		_ = desk
+		guard failed.isEmpty else { return fail("computer", failed.joined(separator: "; ")) }
+		print("check computer: ok")
 		return true
 	}
 
@@ -385,6 +406,41 @@ import SwiftUI
 		return true
 	}
 
+	/// A swipe closes only a row the owner sees: with 40 rows and the list scrolled, no row is taken just under the list's
+	/// foot or above it, a row in sight is taken where it shows, and none while the palette is open. The points are the
+	/// window's, decided as a swipe's are.
+	private static func swipeOnlyWhereSeen() -> Bool {
+		let (window, workspace, link) = make("@1")
+		defer { window.close() }
+		let rows = (1...40).map { #"{"pid":\#(1000 + $0),"sessionId":"s\#($0)","name":"row \#($0)","project":"/home/a/shop","status":"idle","since":\#($0),"runningAgents":0,"controllable":true}"# }
+		link.push(#"{"t":"sessions","sessions":[\#(rows.joined(separator: ","))]}"#)
+		settle(window)
+		guard let host = window.contentView, let list = host.descendants(NSScrollView.self).filter({ $0.convert($0.bounds, to: host).minX < 20 }).max(by: { $0.frame.height < $1.frame.height }) else { return fail("swipe", "no sidebar list") }
+		let clip = list.contentView
+		clip.scroll(to: NSPoint(x: 0, y: 700))
+		list.reflectScrolledClipView(clip)
+		settle(window)
+		var failed: [String] = []
+		// As the window decides, at points of the window: just below the list (its foot) and just above it (its head).
+		let edges = list.convert(list.bounds, to: nil)
+		for point in [NSPoint(x: edges.midX, y: edges.minY - 12), NSPoint(x: edges.midX, y: edges.maxY + 12)] {
+			if let row = swipedRow(at: point, in: window, workspace: workspace) { failed.append("a swipe at \(Int(point.y)), outside the list \(Int(edges.minY))–\(Int(edges.maxY)), takes \(row)") }
+		}
+		// A row in sight, where it shows; none while the palette is open.
+		let inside = { (rect: CGRect) in host.convert(host.isFlipped ? CGPoint(x: rect.midX, y: rect.midY) : CGPoint(x: rect.midX, y: host.bounds.height - rect.midY), to: nil) }
+		if let seen = workspace.rows.first(where: { $0.value.height > 20 && edges.contains(inside($0.value)) }) {
+			if swipedRow(at: inside(seen.value), in: window, workspace: workspace) != seen.key { failed.append("a row in sight is not taken") }
+			workspace.isFinding = true
+			if swipedRow(at: inside(seen.value), in: window, workspace: workspace) != nil { failed.append("a row under the palette is taken") }
+			workspace.isFinding = false
+		} else {
+			failed.append("no row in sight")
+		}
+		guard failed.isEmpty else { return fail("swipe", failed.joined(separator: "; ")) }
+		print("check swipe: ok")
+		return true
+	}
+
 	/// A terminal closed from the sidebar leaves it at once and comes back with Undo, and nothing goes to the computer;
 	/// let run out, the close goes out with the panes it had.
 	private static func closingUndoes() -> Bool {
@@ -542,6 +598,60 @@ import SwiftUI
 	}
 
 	/// A long conversation with more before it, open in a window: its scroll view, and its status without todos.
+	/// What the owner sees, not a flag: after every step of a growing reply its last line is inside the visible rect. The
+	/// reply grows in small steps, two of them now and then within one frame, with a table and code that take their height
+	/// after layout; the status of seven working agents comes twice a second; the to-dos come halfway; the thinking folds
+	/// at step 20. Then one real scroll up leaves the end, and more does not move the reader.
+	private static func theLastLineShows() -> Bool {
+		let (window, remote, scroll, status) = longConversation()
+		defer { window.close() }
+		guard let scroll, let paper = scroll.documentView else { return fail("last line", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
+		var text = ""
+		let agents = (1...7).map { #"{"id":"Agent\#($0)","name":"task","status":"running","task":"Part \#($0)","doing":"bash"}"# }.joined(separator: ",")
+		func grow(_ step: Int) {
+			text += step % 6 == 0
+				? "| file | before | after |\n|---|---|---|\n| resize.test.ts | \(step) s | 0.4 s |\n\n```swift\nlet pool = try await sharedPool()\n```\n\n"
+				: "Line \(step) of a reply that grows while it is read.\n\n"
+			let thinking = String(repeating: "It weighs the pool against a fresh one per test. ", count: 12)
+			remote.demo(11, reply: Session.Reply(demo: step < 20 ? [(.thinking, thinking), (.text, text)] : [(.text, text)]))
+		}
+		func working(todos: Bool) {
+			let list = todos ? #","todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]"# : ""
+			remote.demo(11, status: #"{\#(status),"working":true,"agents":[\#(agents)]\#(list)}"#)
+		}
+		for step in 1...36 {
+			grow(step)
+			if step % 2 == 0 { working(todos: step >= 10) }
+			// Every third step comes in the same frame as the one before.
+			guard step % 3 != 2 else { continue }
+			for _ in 0..<3 {
+				window.displayIfNeeded()
+				RunLoop.main.run(until: .now + 0.05)
+			}
+			guard left < 12 else { return fail("last line", "at step \(step) the last line is \(Int(left)) below the visible rect") }
+		}
+		settle(window)
+		guard left < 12 else { return fail("last line", "after the reply the last line is \(Int(left)) below the visible rect") }
+		let clip = scroll.contentView
+		clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 900)))
+		scroll.reflectScrolledClipView(clip)
+		settle(window)
+		let read = clip.bounds.minY
+		guard left > 300 else { return fail("last line", "a scroll up did not leave the end (\(Int(left)) above it)") }
+		for step in 37...50 {
+			grow(step)
+			if step % 2 == 0 { working(todos: true) }
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.05)
+		}
+		settle(window)
+		guard abs(clip.bounds.minY - read) < 2, left > 300 else { return fail("last line", "more pulled the reader from \(Int(read)) to \(Int(clip.bounds.minY)), \(Int(left)) above the end") }
+		remote.demo(11, reply: nil)
+		print("check last line: ok")
+		return true
+	}
+
 	private static func longConversation() -> (NSWindow, Remote, NSScrollView?, String) {
 		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
 		let said = (1...24).flatMap { number in

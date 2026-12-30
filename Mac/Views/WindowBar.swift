@@ -26,19 +26,30 @@ struct DeskToolbar: ToolbarContent {
 			}
 			.controlGroupStyle(.navigation)
 		}
+		// Text, not a control: no capsule around it.
+		ToolbarItem(placement: .navigation) { TitleLine(title: focus.title, detail: focus.detail) }
+			.sharedBackgroundVisibility(.hidden)
+		// The actions stand at the right edge.
+		ToolbarSpacer(.flexible)
+		if let row = focus.session, row.runningAgents > 0 || row.contextPercent != nil || (row.cost ?? 0) > 0 {
+			ToolbarItem(placement: .primaryAction) { SessionFacts(row: row) }
+				.sharedBackgroundVisibility(.hidden)
+		}
+		if focus.session?.status == .working {
+			ToolbarItem(placement: .primaryAction) {
+				Button { focus.stop() } label: { Label("Stop", systemImage: "stop.circle") }
+					.help("Stop what it does (⌘.)")
+			}
+		}
 		ToolbarItemGroup(placement: .primaryAction) {
-			if let row = focus.session, focus.computer?.terminal(of: row) != nil {
+			if let row = focus.session, focus.item?.agent == nil, focus.computer?.terminal(of: row) != nil {
 				Picker("Show", selection: Binding(get: { workspace.showing?.showsTerminal == true }, set: { if $0 != (workspace.showing?.showsTerminal == true) { workspace.toggleTerminal() } })) {
 					Label("Conversation", systemImage: "text.bubble").tag(false)
 					Label("Terminal", systemImage: "apple.terminal").tag(true)
 				}
 				.pickerStyle(.segmented)
+				.labelStyle(.iconOnly)
 				.help("Conversation or terminal (⌘J)")
-			}
-			if let row = focus.session { SessionFacts(row: row) { workspace.inspects = true } }
-			if focus.session?.status == .working {
-				Button { focus.stop() } label: { Label("Stop", systemImage: "stop.circle") }
-					.help("Stop what it does (⌘.)")
 			}
 			Menu {
 				Button { workspace.split(.across) } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
@@ -79,27 +90,27 @@ struct DeskToolbar: ToolbarContent {
 		switch item {
 		case .session: return drawn.session?.what
 		case .terminal: return drawn.terminal?.what
+		// An agent's page ends nothing: its session is ended from the session.
+		case .agent: return nil
 		}
 	}
 
-	/// The window's title: the session or terminal; the system's own for an empty part.
-	var title: String { session?.label.name ?? terminal?.title ?? "Omoi" }
+	/// The window's title: the session, its agent, or the terminal; the system's own for an empty part.
+	var title: String { item?.agent ?? session?.label.name ?? terminal?.title ?? "Omoi" }
 
-	/// Below it: the project, the computer, and how it stands.
-	var subtitle: String {
-		guard let computer else { return desk.computers.count == 1 ? desk.computers[0].name : "" }
+	/// Quietly beside the title: the project, the computer when there are several, and a computer that is not reached.
+	/// How a session stands shows in the sidebar.
+	var detail: String {
+		guard let computer else { return "" }
 		var parts: [String] = []
 		if let session {
-			parts.append(session.folder)
-			parts.append(computer.name)
-			parts.append(session.status == .asking ? "asks you" : session.problem != nil ? "stopped" : session.status == .working ? "working" : "ready")
+			if item?.agent != nil { parts.append("agent of \(session.label.name)") }
+			// A session named after its folder says it once.
+			if session.folder != title { parts.append(session.folder) }
 		} else if let terminal {
 			parts.append(computer.remote.short(terminal.cwd))
-			parts.append(computer.name)
-			if let command = terminal.command { parts.append(command) }
-		} else {
-			parts.append(computer.name)
 		}
+		if desk.computers.count > 1 { parts.append(computer.name) }
 		if case .away = computer.condition { parts.append("away") } else if computer.condition == .reconnecting { parts.append("connecting") }
 		return parts.joined(separator: " · ")
 	}
@@ -110,30 +121,60 @@ struct DeskToolbar: ToolbarContent {
 	}
 }
 
-/// A session's facts that fit a toolbar: its agents, the context it uses, what it cost. A click shows them all.
-private struct SessionFacts: View {
-	let row: HubSession
-	let open: () -> Void
+/// The title of the toolbar: what the part with the keyboard shows, and its project quietly beside it, on one line that
+/// ends with "…" when the bar is narrow, and is never cut.
+private struct TitleLine: View {
+	let title: String
+	let detail: String
 
 	var body: some View {
-		Button(action: open) {
-			HStack(spacing: 10) {
-				if row.runningAgents > 0 { Label("\(row.runningAgents)", systemImage: "person.2.fill") }
-				if let context = row.contextPercent { Label("\(context)%", systemImage: "gauge.with.dots.needle.50percent") }
-				if let cost = row.cost, cost > 0 { Text(cost, format: .currency(code: "USD").precision(.fractionLength(2))) }
-			}
-			.font(.system(size: 12).monospacedDigit())
-			.labelStyle(.titleAndIcon)
-		}
-		.help(help)
+		(Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+			+ Text(detail.isEmpty ? "" : "   \(detail)").font(.system(size: 12)).foregroundStyle(.secondary))
+			.lineLimit(1)
+			.truncationMode(.tail)
+			.frame(minWidth: 60, maxWidth: 520, alignment: .leading)
+			.help(detail.isEmpty ? title : "\(title) · \(detail)")
+			.accessibilityAddTraits(.isHeader)
+	}
+}
+
+/// A session's facts that fit a toolbar, as one line of text: its agents, the context it uses, what it cost. The
+/// inspector beside it shows them all.
+private struct SessionFacts: View {
+	let row: HubSession
+
+	var body: some View {
+		Text(line).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize().help(help)
+	}
+
+	private var line: String {
+		var parts: [String] = []
+		if row.runningAgents > 0 { parts.append(row.runningAgents == 1 ? "1 agent" : "\(row.runningAgents) agents") }
+		if let context = row.contextPercent { parts.append("\(context)%") }
+		if let cost = row.cost, cost > 0 { parts.append(cost.formatted(.currency(code: "USD").precision(.fractionLength(2)))) }
+		return parts.joined(separator: " · ")
 	}
 
 	private var help: String {
 		var parts: [String] = []
 		if row.runningAgents > 0 { parts.append("\(row.runningAgents) agents working") }
 		if let context = row.contextPercent { parts.append("\(context)% of the context used") }
-		return (parts + ["the session's facts (⌥⌘I)"]).joined(separator: ", ")
+		return (parts + ["all of it in the inspector (⌥⌘I)"]).joined(separator: ", ")
 	}
+}
+
+/// The row of the sidebar that a swipe beginning at this point of the window takes. What the window draws at the point
+/// decides: it must be inside a list (a scroll view), and the row only counts with what shows of it inside that list,
+/// so a row scrolled under the list's head or foot, or anything over it, is never taken.
+@MainActor func swipedRow(at point: NSPoint, in window: NSWindow, workspace: Workspace) -> Item? {
+	guard window.attachedSheet == nil, let content = window.contentView, let frame = content.superview, let hit = frame.hitTest(point),
+		let list = hit as? NSScrollView ?? hit.enclosingScrollView
+	else { return nil }
+	// Top left first, as the rows tell where they are.
+	let flip = { (rect: CGRect) in content.isFlipped ? rect : CGRect(x: rect.minX, y: content.bounds.height - rect.maxY, width: rect.width, height: rect.height) }
+	let room = flip(list.convert(list.bounds, to: content))
+	let spot = flip(CGRect(origin: content.convert(point, from: nil), size: .zero)).origin
+	return workspace.swipeRow(at: spot, within: room)
 }
 
 /// Back and Forward by the mouse's side buttons and the trackpad's two-finger swipe, in this window only.
@@ -170,6 +211,8 @@ struct NavigationInput: NSViewRepresentable {
 			monitor = nil
 		}
 
+
+
 		private func handle(_ event: NSEvent) -> NSEvent? {
 			switch event.type {
 			// Buttons 4 and 5 of a mouse.
@@ -182,6 +225,25 @@ struct NavigationInput: NSViewRepresentable {
 			case .scrollWheel:
 				// A sideways swipe of two fingers that begins, as the system's "swipe between pages" has it.
 				guard event.phase == .began, NSEvent.isSwipeTrackingFromScrollEventsEnabled, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 2 else { return event }
+				// To the left over a row of the sidebar: the row goes with the fingers, and closes when let go far enough.
+				if event.scrollingDeltaX < 0, let workspace, let window = event.window, let row = swipedRow(at: event.locationInWindow, in: window, workspace: workspace) {
+					let start = event.locationInWindow
+					event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount], dampenAmountThresholdMin: -1, max: 0) { [weak workspace] amount, phase, isComplete, stop in
+						MainActor.assumeIsolated {
+							guard let workspace else { return }
+							// The list moved under the fingers, or something came over it: nothing closes.
+							guard swipedRow(at: start, in: window, workspace: workspace) == row else {
+								workspace.swiped = nil
+								stop.pointee = true
+								return
+							}
+							let isOver = phase == .ended || phase == .cancelled
+							workspace.swiped = isOver ? nil : (item: row, amount: Double(-amount))
+							if phase == .ended, isComplete { workspace.closesRow(row) }
+						}
+					}
+					return nil
+				}
 				let goesBack = event.scrollingDeltaX > 0
 				guard goesBack ? workspace?.canGoBack == true : workspace?.canGoForward == true else { return event }
 				event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount], dampenAmountThresholdMin: goesBack ? 0 : -1, max: goesBack ? 1 : 0) { [weak self] _, phase, isComplete, _ in
