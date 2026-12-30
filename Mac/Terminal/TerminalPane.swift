@@ -115,11 +115,11 @@ struct TerminalPane: View {
 			case .pane(let way): host.go(way, from: screen.pane)
 			case .find: workspace.isFinding = true
 			case .sidebar: workspace.askSidebar()
-			case .zoomPane: host.zoom(screen.pane)
+			case .zoom: host.zoom(screen.pane)
 			case .copyMode: host.scrollMode(screen.pane)
 			case .sendPrefix: if let prefix = keys.bindings?.prefix, !screen.send([.key(prefix)]) { host.refused += 1 }
 			// One window only: the sidebar's order.
-			case .nextWindow, .previousWindow: workspace.step(action == .nextWindow ? 1 : -1, in: Lineup(desk.computers).all)
+			case .window(.next), .window(.previous): workspace.step(action == .window(.next) ? 1 : -1, in: Lineup(desk.computers).all)
 			default: break
 			}
 		}

@@ -26,10 +26,10 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 	let terminal = { (id: String) in try #require(remote.terminals.first { $0.id == id }) }
 
 	// Next and previous stay within the session of the same server: b.2 has a session 0 as well.
-	#expect(control.window(.nextWindow, from: try terminal("a.1@0"))?.id == "a.1@1")
-	#expect(control.window(.previousWindow, from: try terminal("a.1@0"))?.id == "a.1@1")
-	#expect(control.window(.window(0), from: try terminal("b.2@0"))?.id == "b.2@0")
-	#expect(control.window(.nextWindow, from: try terminal("b.2@0")) == nil)
+	#expect(control.window(.window(.next), from: try terminal("a.1@0"))?.id == "a.1@1")
+	#expect(control.window(.window(.previous), from: try terminal("a.1@0"))?.id == "a.1@1")
+	#expect(control.window(.window(.number(0)), from: try terminal("b.2@0"))?.id == "b.2@0")
+	#expect(control.window(.window(.next), from: try terminal("b.2@0")) == nil)
 
 	// Closing names what runs, and closes the panes that were shown, each with its process.
 	let build = try terminal("a.1@1")

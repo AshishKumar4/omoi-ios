@@ -23,7 +23,7 @@ public struct PaneKeyboard: Equatable, Sendable {
 
 	/// The pane it goes to from `id` by the user's key: on that side in the layout, the next or the one before in tmux's
 	/// order, or the one that had it before.
-	public func pane(_ way: TmuxKeys.Way, from id: String, in terminal: Terminal) -> String? {
+	public func pane(_ way: KeyPane, from id: String, in terminal: Terminal) -> String? {
 		guard let here = terminal.panes.firstIndex(where: { $0.id == id }) else { return nil }
 		let ids = terminal.panes.map(\.id)
 		return switch way {

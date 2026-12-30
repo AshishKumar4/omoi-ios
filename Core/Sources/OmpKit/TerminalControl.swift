@@ -57,13 +57,14 @@ import Observation
 	///   - own: what only the app around can do, such as another pane, finding, zooming or going back to the list.
 	public func act(_ action: TmuxKeys.Action, on screen: Screen, of terminal: Terminal, open: (Terminal) -> Void, own: (TmuxKeys.Action) -> Void) {
 		switch action {
-		case .nextWindow, .previousWindow, .lastWindow:
-			if let next = window(action, from: terminal) { open(next) } else { own(action) }
-		case .window(let number):
+		case .window(.number(let number)):
 			if let next = window(action, from: terminal) { open(next) } else { keys.say("This session has no window \(number).") }
-		case .allKeys: keys.showAll()
-		case .pane, .find, .sidebar, .zoomPane, .copyMode, .sendPrefix: own(action)
-		case .tmux, .newWindow, .rename, .closeWindow, .closePane, .ending, .unknown: keys.say(keysWait)
+		case .window:
+			if let next = window(action, from: terminal) { open(next) } else { own(action) }
+		case .keys: keys.showAll()
+		case .pane, .find, .sidebar, .zoom, .copyMode, .sendPrefix: own(action)
+		case .needsTmux(let why): keys.say("Only tmux itself can do this. \(why)")
+		case .tmux, .newWindow, .rename, .closeWindow, .closePane, .closeOthers, .ending, .respawn: keys.say(keysWait)
 		}
 	}
 
@@ -100,10 +101,10 @@ import Observation
 		let windows = remote.windows(beside: terminal)
 		let here = windows.firstIndex { $0.id == terminal.id } ?? 0
 		switch action {
-		case .nextWindow: return windows.count > 1 ? windows[(here + 1) % windows.count] : nil
-		case .previousWindow: return windows.count > 1 ? windows[(here - 1 + windows.count) % windows.count] : nil
-		case .lastWindow: return windows.filter { $0.id != terminal.id }.max { $0.activeAt < $1.activeAt }
-		case .window(let number): return windows.first { $0.index == number }
+		case .window(.next): return windows.count > 1 ? windows[(here + 1) % windows.count] : nil
+		case .window(.previous): return windows.count > 1 ? windows[(here - 1 + windows.count) % windows.count] : nil
+		case .window(.last): return windows.filter { $0.id != terminal.id }.max { $0.activeAt < $1.activeAt }
+		case .window(.number(let number)): return windows.first { $0.index == number }
 		default: return nil
 		}
 	}

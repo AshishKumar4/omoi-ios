@@ -4,35 +4,6 @@ import Testing
 
 @testable import OmpKit
 
-/// The user's own tmux keys: what each command does here, and keys typed before they are known going in their order.
-@Test func eachCommandDoesWhatItSays() {
-	#expect(TmuxKeys.action("kill-pane") == .closePane)
-	#expect(TmuxKeys.action("kill-window") == .closeWindow)
-	// A command with its own targets is asked about and runs as written.
-	#expect(TmuxKeys.action("kill-pane -a") == .ending("kill-pane -a", question: "Close the other panes of this window?"))
-	#expect(TmuxKeys.action(#"confirm-before -p "kill-pane #P? (y/n)" kill-pane"#) == .closePane)
-	#expect(TmuxKeys.action(#"confirm-before -p "kill all?" kill-pane -a"#) == .ending("kill-pane -a", question: "Close the other panes of this window?"))
-	if case .ending(let command, _) = TmuxKeys.action("respawn-pane -k") { #expect(command == "respawn-pane -k") } else { Issue.record("respawn-pane -k is asked about") }
-	#expect(TmuxKeys.action("respawn-pane") == .tmux("respawn-pane"))
-	#expect(TmuxKeys.action(##"command-prompt -I "#W" { rename-window "%%" }"##) == .rename)
-	#expect(TmuxKeys.action("select-window -t :=3") == .window(3))
-	#expect(TmuxKeys.action("select-window -t :3") == .window(3) && TmuxKeys.action("select-window -t 12") == .window(12))
-	// A window of another session, or one by its name, is not one of these by its number.
-	#expect(TmuxKeys.action("select-window -t work:3") == .unknown("select-window -t work:3"))
-	#expect(TmuxKeys.action("select-window -t 1:3") == .unknown("select-window -t 1:3"))
-	#expect(TmuxKeys.action("select-window -t :+") == .unknown("select-window -t :+"))
-	#expect(TmuxKeys.action(#"new-window -c "$HOME""#) == .newWindow(#"new-window -c "$HOME""#))
-	#expect(TmuxKeys.action("resize-pane -Z") == .zoomPane)
-	#expect(TmuxKeys.action("set-option -g status off") == .unknown("set-option -g status off"))
-	#expect(TmuxKeys.words(for: "split-window -h") == "split side by side")
-	// Another pane is the app's; any other select-pane runs as written.
-	#expect(TmuxKeys.action("select-pane -L") == .pane(.side(.left)) && TmuxKeys.action("select-pane -D") == .pane(.side(.down)))
-	#expect(TmuxKeys.action("select-pane -t :.+") == .pane(.next) && TmuxKeys.action("select-pane -t :.-") == .pane(.previous))
-	#expect(TmuxKeys.action("last-pane") == .pane(.last) && TmuxKeys.action("select-pane -m") == .tmux("select-pane -m"))
-	#expect(TmuxKeys.words(for: "select-pane -U") == "go to a pane" && TmuxKeys.words(for: "last-pane") == "the pane before")
-	#expect(TmuxKeys.words(for: "kill-pane") == "close the pane")
-}
-
 @Test func ctrlAndAltNameTheKey() {
 	#expect(ScreenInput.text("C").modified(control: true, alt: false) == .key("C-c"))
 	#expect(ScreenInput.text("f").modified(control: false, alt: true) == .key("M-f"))
@@ -42,6 +13,8 @@ import Testing
 	#expect(ScreenInput.text("x").modified(control: false, alt: false) == .text("x"))
 }
 
+/// The user's own tmux keys, read by the shared core, whose tests say what each command does: keys typed before they are
+/// known go in their order.
 @Test @MainActor func keysTypedBeforeTheBindingsGoInTheirOrder() async throws {
 	let bindings = ##"{"prefix":"C-b","repeatTime":500,"keys":[{"key":"%","command":"split-window -h","repeat":false},{"key":"Left","command":"select-pane -L","repeat":true}]}"##
 	let terminal = #"{"id":"s.1@1","server":"s.1","group":"0","index":0,"cwd":"/","activeAt":1,"layout":"a,80x24,0,0,1","panes":[{"id":"s.1@1%1","pid":5,"tty":"/dev/pts/1","active":true}]}"#

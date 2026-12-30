@@ -33,7 +33,7 @@ struct TerminalHost: NSViewRepresentable {
 		func takeSize() { view?.takeSize() }
 		func reopen() { view?.reopen() }
 		/// The keyboard goes to another pane, as the user's tmux key for it says.
-		func go(_ way: TmuxKeys.Way, from pane: Terminal.Pane) { view?.go(way, from: pane.id) }
+		func go(_ way: KeyPane, from pane: Terminal.Pane) { view?.go(way, from: pane.id) }
 	}
 
 	let computer: Computer
@@ -289,7 +289,7 @@ final class TerminalWindowView: NSView {
 	}
 
 	/// The keyboard goes to another pane, by the user's key for it.
-	func go(_ way: TmuxKeys.Way, from id: String) {
+	func go(_ way: KeyPane, from id: String) {
 		guard let terminal, let next = choice.pane(way, from: id, in: terminal) else { return }
 		give(next, takesResponder: true)
 	}
