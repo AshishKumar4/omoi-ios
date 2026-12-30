@@ -129,6 +129,19 @@ public final class Session {
 	/// disk, by number, until the view gave them back to the user, once: this is the one place they come from.
 	public private(set) var editsNotTaken: [EditNotTaken] = []
 
+	/// A change whose message came into the conversation so cut that the entry could not tell whether it took: its answer
+	/// tells, or the whole entry.
+	struct EditUnsettled: Codable, Hashable, Sendable {
+		let submission: String
+		let edit: Pending.Edit
+		/// The message's entry.
+		let entry: String
+	}
+
+	@ObservationIgnored private var editsUnsettled: [EditUnsettled] = []
+	/// Changes whose whole entry is being asked for.
+	@ObservationIgnored private var resolving: Set<UUID> = []
+
 	public struct EditNotTaken: Codable, Hashable, Sendable, Identifiable {
 		public let submission: String
 		public let edit: Pending.Edit
@@ -206,6 +219,7 @@ public final class Session {
 		leaf = kept?.leaf
 		gap = kept?.gap
 		editsNotTaken = kept?.editsNotTaken ?? []
+		editsUnsettled = kept?.editsUnsettled ?? []
 		outbox = kept?.outbox ?? []
 		isKept = kept != nil
 		isCopyClosed = kept == nil && sessionId.map(copy.isClosed) ?? false
@@ -249,7 +263,7 @@ public final class Session {
 		}
 		guard !isCopyClosed, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
 		isKept = true
-		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox, gap: gap, editsNotTaken: editsNotTaken), of: sessionId, settling: isNoted ? pid : nil)
+		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox, gap: gap, editsNotTaken: editsNotTaken, editsUnsettled: editsUnsettled), of: sessionId, settling: isNoted ? pid : nil)
 		isNoted = false
 	}
 
@@ -286,12 +300,22 @@ public final class Session {
 		case .snapshot(let frame): apply(frame.snapshot)
 		case .entry(let frame):
 			guard let entry = try? Entry(json: frame.entry) else { return }
+			// While the PC asks the session, what its file tells is kept unseen with the early page, and read with the
+			// session's own answer (CONTRACT 3d): it can be of another conversation, and nothing is concluded from it.
+			if isAsking, var page = early {
+				if let known = page.entries.lastIndex(where: { $0.id == entry.id }) { page.entries[known] = entry } else { page.entries.append(entry) }
+				early = page
+				return
+			}
 			// It can come before the answer to the message; after a break nothing would tell of it any more.
 			arrived([entry])
 			append([entry])
 			leaf = entry.id.split(separator: "#").first.map(String.init)
 		case .status(let frame):
 			merge(frame.status, isWhole: !tellsAgentsByChange)
+			// While the PC asks the session, a status gives the title and state to show, and nothing else: not another
+			// conversation, not what was taken (CONTRACT 3d). The session's own answer tells those.
+			guard !isAsking else { return }
 			// The conversation is known now: what waited for it is noted under it, and goes.
 			if let now = status.sessionId, now != sessionId {
 				change(to: now)
@@ -358,6 +382,9 @@ public final class Session {
 		if knowsNumbers { listed(afterFollow: true) } else { inLine(); settle() }
 		isCurrent = true
 		save()
+		// Changes whose outcome is still open are asked after every follow the session answered, also one that brought
+		// nothing new: a restart or a lost answer leaves them there.
+		resolveUnsettled()
 		Task {
 			await fillGap()
 			await deliver()
@@ -418,6 +445,7 @@ public final class Session {
 		let kept = copy.conversation(sessionId)
 		gap = kept?.gap
 		editsNotTaken = kept?.editsNotTaken ?? []
+		editsUnsettled = kept?.editsUnsettled ?? []
 		isKept = kept != nil
 		isCopyClosed = kept == nil && copy.isClosed(sessionId)
 		// What went out of it, and what the PC took, is settled by the follow, which tells what came since.
@@ -540,22 +568,31 @@ public final class Session {
 		let change = Pending.Edit(text: text, images: images)
 		outbox[index].editing = change
 		save()
-		// Each way it ends for sure takes the change off again; only a lost answer leaves it, until the entry tells.
-		func settled(_ edited: Bool) {
-			guard let at = outbox.firstIndex(where: { $0.submission == submission }) else { return }
+		// A change is settled once, by whichever tells first: its answer, its message's entry, or the message's withdrawal
+		// at the terminal; only a lost answer leaves it to the other two. One settled already is not settled again, so its
+		// words come back once, and only while this change is still open, in whatever conversation its message is now: a
+		// later change of the same message, after Send Again, is not this one's to settle.
+		func settled(_ edited: Bool, givesBack: Bool) {
+			guard let at = outbox.firstIndex(where: { $0.editing?.id == change.id }) else { return finish(change.id, givesBack: givesBack) }
 			if edited {
 				outbox[at].text = text
 				if let images { outbox[at].images = images }
 			}
 			outbox[at].editing = nil
+			if givesBack { notTaken(submission, change) }
 			save()
 		}
 		do {
 			if let sessionId { try await copy.flush(sessionId) }
 		} catch {
-			// Not written down: it does not go.
-			settled(false)
+			// Not written down: it does not go, and the words are still in the field they were changed in.
+			settled(false, givesBack: false)
 			throw error
+		}
+		// Its entry came meanwhile: it never went, and what the entry could not tell is known now.
+		guard outbox.contains(where: { $0.editing?.id == change.id }) else {
+			finish(change.id, givesBack: true)
+			return false
 		}
 		let pictures = images.map { $0.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") } }
 		let edited: Bool
@@ -563,12 +600,10 @@ public final class Session {
 			edited = try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures)).edited
 		} catch LinkError.refused(let reason) {
 			// The PC said no: nothing changed.
-			settled(false)
-			notTaken(submission, change)
+			settled(false, givesBack: true)
 			throw LinkError.refused(reason)
 		}
-		settled(edited)
-		if !edited { notTaken(submission, change) }
+		settled(edited, givesBack: !edited)
 		return edited
 	}
 
@@ -580,7 +615,13 @@ public final class Session {
 	/// This waiting message can be changed here: the session takes edits, and the message is ours, whose whole text and
 	/// pictures the app has by its number. `status.waiting` tells only a label of the others.
 	public func canEdit(_ submission: String) -> Bool {
-		canEditWaiting && !isAsking && outbox.contains { $0.submission == submission && $0.editing == nil && !$0.isTakingBack }
+		canEditWaiting && !isAsking && waits(submission) && outbox.contains { $0.submission == submission && $0.editing == nil && !$0.isTakingBack }
+	}
+
+	/// It stands in the PC's line, which a session that changes or takes back by number tells whole (`waiting`, absent
+	/// when nothing waits): one the agent has already is out of it, though it may not be written down yet.
+	private func waits(_ submission: String) -> Bool {
+		status.waiting?.contains { $0.submission == submission } == true
 	}
 
 	/// The session's own process takes a waiting message out of its line by its number: its `ready` says
@@ -589,7 +630,7 @@ public final class Session {
 
 	/// This message of ours waits in the PC's line and can be taken out of it here, by its number.
 	public func canTakeBack(_ submission: String) -> Bool {
-		canRemoveWaiting && !isAsking && outbox.contains { $0.submission == submission && $0.isTaken && $0.editing == nil && !$0.isTakingBack }
+		canRemoveWaiting && !isAsking && waits(submission) && outbox.contains { $0.submission == submission && $0.isTaken && $0.editing == nil && !$0.isTakingBack }
 	}
 
 	/// Takes a message of ours out of the PC's line by its number (CONTRACT 3e): text never decides which message goes.
@@ -635,10 +676,10 @@ public final class Session {
 		save()
 	}
 
+	/// The caller writes it down, together with what else settled.
 	private func notTaken(_ submission: String, _ change: Pending.Edit) {
 		guard !editsNotTaken.contains(where: { $0.submission == submission }) else { return }
 		editsNotTaken.append(EditNotTaken(submission: submission, edit: change, why: .late))
-		save()
 	}
 
 	public func discard(_ message: Pending.ID) {
@@ -657,11 +698,21 @@ public final class Session {
 	/// tell, once the PC took it; or, in other words as a template is or as pictures only, a user message that came after
 	/// it was taken and the agent's answer after that.
 	private func arrived(_ received: [Entry]) {
+		var settled = false
+		defer {
+			// What its entry settled is written down at once, together: the message gone, its change's outcome kept.
+			if settled {
+				save()
+				resolveUnsettled()
+			}
+		}
 		for entry in received {
 			if let number = entry.submitted {
-				// A change whose answer never came: the entry tells whether it took. One that did not is offered again.
-				if let change = outbox.first(where: { $0.submission == number })?.editing, entry.text != change.text { notTaken(number, change) }
-				outbox.removeAll { $0.submission == number }
+				if let message = outbox.first(where: { $0.submission == number }) {
+					settle(message, by: entry)
+					outbox.removeAll { $0.submission == number }
+					settled = true
+				}
 				continue
 			}
 			guard !knowsNumbers else { continue }
@@ -758,12 +809,51 @@ public final class Session {
 	/// What went out of a copy just read, against what the PC tells now, as after a follow.
 	private func reconcile() {
 		if knowsNumbers {
-			let there = Set(entries.compactMap(\.submitted))
-			outbox.removeAll { there.contains($0.submission) }
+			let there = Dictionary(entries.compactMap { entry in entry.submitted.map { ($0, entry) } }, uniquingKeysWith: { _, last in last })
+			for message in outbox { if let entry = there[message.submission] { settle(message, by: entry) } }
+			outbox.removeAll { there[$0.submission] != nil }
 			listed(afterFollow: true)
+			save()
+			resolveUnsettled()
 		} else {
 			settle()
 		}
+	}
+
+	/// A message with a change whose answer has not come is in the conversation: its entry tells whether the change took,
+	/// unless it came so cut that the old words would come the same; then the answer tells, or the whole entry.
+	/// The caller takes the message out and writes both down together.
+	private func settle(_ message: Pending, by entry: Entry) {
+		guard let change = message.editing else { return }
+		switch Pending.outcome(of: change.text, was: message.text, by: entry) {
+		case .took: break
+		case .notTaken: notTaken(message.submission, change)
+		case .unknown:
+			guard !editsUnsettled.contains(where: { $0.edit.id == change.id }) else { return }
+			editsUnsettled.append(EditUnsettled(submission: message.submission, edit: change, entry: entry.id))
+		}
+	}
+
+	/// The whole entries of changes the cut ones could not tell of, asked for once each while the session is followed;
+	/// one not had now is asked for after the next follow.
+	private func resolveUnsettled() {
+		guard isCurrent, !isAsking else { return }
+		for unsettled in editsUnsettled where !resolving.contains(unsettled.edit.id) {
+			resolving.insert(unsettled.edit.id)
+			Task {
+				defer { resolving.remove(unsettled.edit.id) }
+				guard let whole = try? await whole(unsettled.entry) else { return }
+				finish(unsettled.edit.id, givesBack: whole.text != unsettled.edit.text)
+			}
+		}
+	}
+
+	/// The outcome of a change its entry could not tell of is known now.
+	private func finish(_ change: UUID, givesBack: Bool) {
+		guard let at = editsUnsettled.firstIndex(where: { $0.edit.id == change }) else { return }
+		let unsettled = editsUnsettled.remove(at: at)
+		if givesBack { notTaken(unsettled.submission, unsettled.edit) }
+		save()
 	}
 
 	/// What went out before a break and was not answered may have arrived, and an older session cannot tell: the owner
