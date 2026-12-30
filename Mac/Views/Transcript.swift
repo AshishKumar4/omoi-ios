@@ -48,7 +48,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var isRefining = false
 	/// The list moves itself: who moves it measures what comes into sight, under their own anchor.
 	private var isMoving = false
-	private typealias Anchor = (id: String, offset: CGFloat)
+	typealias Anchor = (id: String, offset: CGFloat)
 	/// The width the rows are measured for.
 	private var width: CGFloat = 0
 	/// Turns whose work shows although the look folds them, or the other way round.
@@ -371,11 +371,11 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// Near the end: what comes is followed.
 	private var isNearEnd: Bool { contentView.bounds.maxY >= table.bounds.height + contentInsets.bottom - 40 }
 
-	/// The rows in sight, where each begins and how tall it is, measured or guessed: for the checks to tell.
-	var sightRows: String {
-		let rows = table.rows(in: contentView.bounds)
-		return (rows.location..<min(NSMaxRange(rows), items.count)).map { "\(items[$0].id)@\(Int(table.rect(ofRow: $0).minY))+\(Int(table.rect(ofRow: $0).height))\(isMeasured($0) ? "" : "?")" }.joined(separator: " ") + " top \(Int(contentView.bounds.minY)) anchor \(top()?.id ?? "none")"
-	}
+	/// The row the reader sees begin, and how far below the top of the sight: what holds the place.
+	var readerRow: Anchor? { top() }
+
+	/// How far below the top of the sight a row begins.
+	func offset(of id: String) -> CGFloat? { items.firstIndex { $0.id == id }.map { table.rect(ofRow: $0).minY - contentView.bounds.minY } }
 
 	/// The row the reader sees begin: the first measured one that begins in sight, or the one that fills it. A row whose
 	/// top is out of sight grows above the eye as it wraps anew, and a guessed one as it is measured, so neither holds

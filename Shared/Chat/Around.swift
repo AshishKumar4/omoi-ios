@@ -69,8 +69,16 @@ struct Dock: View {
 		let changes = session.turns.last?.steps.flatMap { $0.facts.changes ?? [] } ?? []
 		VStack(spacing: 7) {
 			if let retry = status.retry { RetryBanner(retry: retry) }
-			ForEach(Array((status.steering ?? []).enumerated()), id: \.offset) { _, text in WaitingLine(text: text, queue: .steering, label: "Next", submission: nil, session: session) }
-			ForEach(Array((status.followUp ?? []).enumerated()), id: \.offset) { _, text in WaitingLine(text: text, queue: .followUp, label: "After this", submission: nil, session: session) }
+			// Every message in line once, in order, with its number where it has one; an older PC tells the two lines.
+			if let waiting = status.waiting {
+				ForEach(Array(waiting.enumerated()), id: \.offset) { _, line in
+					let isNext = line.kind == .steering
+					WaitingLine(text: line.text, queue: isNext ? .steering : .followUp, label: isNext ? "Next" : "After this", submission: line.submission, session: session)
+				}
+			} else {
+				ForEach(Array((status.steering ?? []).enumerated()), id: \.offset) { _, text in WaitingLine(text: text, queue: .steering, label: "Next", submission: nil, session: session) }
+				ForEach(Array((status.followUp ?? []).enumerated()), id: \.offset) { _, text in WaitingLine(text: text, queue: .followUp, label: "After this", submission: nil, session: session) }
+			}
 			if !agents.isEmpty || done < tasks.count || !changes.isEmpty {
 				ScrollView(.horizontal) {
 					HStack(spacing: 7) {
@@ -183,7 +191,7 @@ struct WaitingLine: View {
 
 	/// This app's, by its number.
 	private var own: Pending? { submission.flatMap { number in session.outbox.first { $0.submission == number } } }
-	private var canChange: Bool { own != nil && session.isCurrent }
+	private var canChange: Bool { submission.map { session.canEdit($0) } == true }
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
