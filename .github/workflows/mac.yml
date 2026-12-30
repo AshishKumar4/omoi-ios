@@ -47,7 +47,7 @@ jobs:
       - name: The machine, with the newest Xcode 27
         run: |
           ls -d /Applications/Xcode*.app
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | grep -vi candidate | sort -V | tail -1)"
           sw_vers
           xcodebuild -version
           uname -m
