@@ -178,7 +178,8 @@ final class AnySize: NSWindow {
 
 @MainActor private func shootSheet(_ name: String, in folder: URL, size: CGSize, _ make: () -> AnyView) {
 	for dark in [true, false] {
-		let host = NSHostingView(rootView: make().tint(.accent))
+		// Exactly as large as the window makes it, as the app's sheets are.
+		let host = NSHostingView(rootView: make().frame(width: size.width, height: size.height).tint(.accent))
 		let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
 		window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 		window.contentView = host
@@ -210,7 +211,8 @@ final class AnySize: NSWindow {
 	layer.removeFromSuperlayer()
 	let root = CALayer()
 	root.frame = CGRect(x: 0, y: 0, width: width, height: height)
-	layer.position = CGPoint(x: size.width / 2, y: size.height / 2)
+	// Where its anchor is: AppKit's layers have theirs at a corner, others in the middle.
+	layer.position = CGPoint(x: size.width * layer.anchorPoint.x, y: size.height * layer.anchorPoint.y)
 	root.sublayerTransform = CATransform3DMakeScale(scale, scale, 1)
 	root.addSublayer(layer)
 	let renderer = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace as String: space])

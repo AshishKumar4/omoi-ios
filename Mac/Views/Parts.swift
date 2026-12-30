@@ -212,20 +212,22 @@ private struct PartHeader: View {
 		HStack(spacing: 6) {
 			if let name {
 				SessionSign(label: OmpKit.Title(nil, name: name, folder: name), size: 16)
-				Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(workspace.focus == part.id ? Color.ink : .quiet).lineLimit(1)
+				// The name first: the buttons give way to it in a narrow part, and are in its right-click menu all the same.
+				Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(workspace.focus == part.id ? Color.ink : .quiet).lineLimit(1).layoutPriority(1)
 			} else {
 				Text("Empty").font(.system(size: 12)).foregroundStyle(Color.faint)
 			}
 			Spacer(minLength: 8)
-			button("Split Right", "rectangle.split.2x1", "Split to the right (⌘D)") { workspace.split(.across) }
-			button("Split Down", "rectangle.split.1x2", "Split down (⇧⌘D)") { workspace.split(.down) }
-			button(
-				workspace.zoomed == nil ? "Only This Part" : "All Parts", workspace.zoomed == nil ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
-				workspace.zoomed == nil ? "Only this part (⇧⌘↩)" : "All parts again (⇧⌘↩)"
-			) { workspace.toggleZoom() }
-			.disabled(workspace.parts.count < 2)
-			button("Close Part", "xmark", "Close this part (⌘W). What it shows goes on running; close that in the sidebar.") { _ = workspace.closePart() }
-				.disabled(workspace.parts.count < 2)
+			ViewThatFits(in: .horizontal) {
+				HStack(spacing: 0) {
+					button("Split Right", "rectangle.split.2x1", "Split to the right (⌘D)") { workspace.split(.across) }
+					button("Split Down", "rectangle.split.1x2", "Split down (⇧⌘D)") { workspace.split(.down) }
+					zoom
+					close
+				}
+				close
+				Color.clear.frame(width: 0)
+			}
 		}
 		.padding(.horizontal, 10)
 		.frame(height: 28)
@@ -240,6 +242,19 @@ private struct PartHeader: View {
 			return NSItemProvider(object: token as NSString)
 		}
 		.help(name.map { "\($0). Drag to move this part." } ?? "")
+	}
+
+	private var zoom: some View {
+		button(
+			workspace.zoomed == nil ? "Only This Part" : "All Parts", workspace.zoomed == nil ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+			workspace.zoomed == nil ? "Only this part (⇧⌘↩)" : "All parts again (⇧⌘↩)"
+		) { workspace.toggleZoom() }
+		.disabled(workspace.parts.count < 2)
+	}
+
+	private var close: some View {
+		button("Close Part", "xmark", "Close this part (⌘W). What it shows goes on running; close that in the sidebar.") { _ = workspace.closePart() }
+			.disabled(workspace.parts.count < 2)
 	}
 
 	private func button(_ title: String, _ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
