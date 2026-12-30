@@ -1,0 +1,138 @@
+# The Mac app, built on GitHub's own Mac with Xcode 27: the pictures tool and its checks in an offscreen window, the app
+# for arm64 with its Info.plist and signature checked, and both as files to download. It needs no secret and nothing of
+# anyone's own machines: the service's Swift types come from the public omoi at scripts/omoi-revision, TailscaleKit from
+# Tailscale's own library at the revision scripts/tailscale.sh builds.
+name: Mac
+
+on:
+  push:
+    branches: [main, "build/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TAILSCALE: 6e39932dde8ba75d13a79281cb0792d78e74e79f
+  SHOTS: derived/Build/Products/Debug/OmoiShots.app/Contents/MacOS/OmoiShots
+
+jobs:
+  mac:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The machine
+        run: |
+          sw_vers
+          xcodebuild -version
+          uname -m
+          system_profiler SPDisplaysDataType | grep -E "Chipset|Metal|Vendor|Display" || echo "no display information"
+
+      - name: The service's Swift types, from omoi at scripts/omoi-revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub gives a commit by its whole name only.
+          revision=$(gh api "repos/AshishKumar4/omoi/commits/$(cat scripts/omoi-revision)" --jq .sha)
+          git init -q "$RUNNER_TEMP/omoi" && cd "$RUNNER_TEMP/omoi"
+          git remote add origin https://github.com/AshishKumar4/omoi.git
+          git sparse-checkout set --no-cone /sdk/swift/omp-rpc
+          git fetch -q --depth 1 --filter=blob:none origin "$revision"
+          git checkout -q FETCH_HEAD
+          mkdir -p "$GITHUB_WORKSPACE/../omp-sync/sdk/swift"
+          cp -R sdk/swift/omp-rpc "$GITHUB_WORKSPACE/../omp-sync/sdk/swift/"
+
+      - name: TailscaleKit, kept between runs
+        id: tailscale
+        uses: actions/cache@v4
+        with:
+          path: Tailnet/Vendor/TailscaleKit.xcframework
+          key: tailscale-${{ env.TAILSCALE }}-${{ hashFiles('scripts/tailscale.patch') }}-xcode27
+
+      - name: Tailscale's library at its revision, with the patch
+        if: steps.tailscale.outputs.cache-hit != 'true'
+        run: |
+          git clone -q https://github.com/tailscale/libtailscale.git "$RUNNER_TEMP/libtailscale"
+          cd "$RUNNER_TEMP/libtailscale"
+          git checkout -q "$TAILSCALE"
+          git apply "$GITHUB_WORKSPACE/scripts/tailscale.patch"
+
+      - name: Go, as the library asks
+        if: steps.tailscale.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ runner.temp }}/libtailscale/go.mod
+          cache: false
+
+      - name: TailscaleKit, as scripts/tailscale.sh builds it
+        if: steps.tailscale.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP/libtailscale"
+          go test -run TestProxy .
+          cd swift && make ios-fat
+          mkdir -p "$GITHUB_WORKSPACE/Tailnet/Vendor"
+          cp -R build/Build/Products/Release-iphonefat/TailscaleKit.xcframework "$GITHUB_WORKSPACE/Tailnet/Vendor/"
+
+      - name: Derived data, kept between runs
+        uses: actions/cache@v4
+        with:
+          path: derived
+          key: derived-xcode27-${{ hashFiles('OMP.xcodeproj/project.pbxproj', 'scripts/omoi-revision') }}-${{ github.sha }}
+          restore-keys: |
+            derived-xcode27-${{ hashFiles('OMP.xcodeproj/project.pbxproj', 'scripts/omoi-revision') }}-
+            derived-xcode27-
+
+      - name: The pictures tool
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme OmoiShots -configuration Debug -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-shots.log 2>&1 ||
+            { grep -E "error:" build-shots.log | sort -u | head -60; exit 1; }
+
+      - name: Omoi.app for arm64
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme Omoi -configuration Release -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-app.log 2>&1 ||
+            { grep -E "error:" build-app.log | sort -u | head -60; exit 1; }
+
+      - name: Its Info.plist and signature
+        run: |
+          app=derived/Build/Products/Release/Omoi.app
+          # The PC's own certificate is accepted only with this exception: without it, pairing fails with -1200.
+          plutil -p "$app/Contents/Info.plist" | grep -A6 NSAppTransportSecurity | grep -q "100.64.0.0/10"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|CDHash"
+
+      - name: Checks in an offscreen window
+        run: |
+          set -o pipefail
+          mkdir -p home
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" checks checks 2>&1 | tee checks.log
+          grep -q "check keys: ok" checks.log
+
+      - name: Pictures of every state
+        continue-on-error: true
+        run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" shots 2>&1 | tail -60
+
+      - name: How a long conversation scrolls
+        continue-on-error: true
+        run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" measure measure 2>&1 | grep -E "^measure" || echo "this build does not measure"
+
+      - name: Omoi.app as a zip
+        run: ditto -c -k --sequesterRsrc --keepParent derived/Build/Products/Release/Omoi.app Omoi.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omoi-mac-${{ github.sha }}
+          path: |
+            Omoi.zip
+            shots/*.png
+            checks.log
+            build-*.log
+          if-no-files-found: warn
