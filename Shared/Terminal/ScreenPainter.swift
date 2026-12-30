@@ -167,7 +167,8 @@ import SwiftUI
 		shapes[key] = shaped
 		context.setFillColor(color.cgColor)
 		for piece in shaped.pieces {
-			let positions = piece.positions.map { CGPoint(x: x + $0.x, y: baseline) }
+			// Positions are in text space, which the text matrix turns upside down for the flipped view.
+			let positions = piece.positions.map { CGPoint(x: x + $0.x, y: -baseline) }
 			CTFontDrawGlyphs(piece.font, piece.glyphs, positions, piece.glyphs.count, context)
 		}
 	}
