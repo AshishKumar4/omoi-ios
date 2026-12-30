@@ -125,6 +125,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
+	/// The rows made last, and what of.
+	private var made: (of: ObjectIdentifier, version: Int, isWorking: Bool, rows: [Row])?
 	/// The conversation it shows, by which its list is kept.
 	private var kept: String?
 	/// Rows and their numbers as the list was left, until it shows them again.
@@ -188,6 +190,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let isAnotherConversation = environment.selecting !== self.environment.selecting
 		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
 		if isAnotherConversation { showAgain() }
+		// Its button knows nothing yet of a list shown again where the reader left it; told outside of the update.
+		tell()
 		if !isObserving { observe() }
 		// Nothing shows before its width is known: rows measured at another one would move once it is. A column that was
 		// never laid out says 100.
@@ -210,7 +214,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard let session else { return }
 		isObserving = true
 		withObservationTracking {
-			_ = rows(of: session)
+			_ = (session.turns, session.status.working)
 			_ = tail(of: session)
 			_ = (session.hasMore, session.isCurrent)
 		} onChange: { [weak self] in
@@ -223,7 +227,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
-	private func rows(of session: Session) -> [Row] { Row.rows(of: session.turns, isWorking: session.status.working == true) }
+	/// Made anew only when the turns changed: with every word of a reply this is asked, and the words are not in them.
+	private func rows(of session: Session) -> [Row] {
+		let isWorking = session.status.working == true
+		if let made, made.of == ObjectIdentifier(session), made.version == session.version, made.isWorking == isWorking { return made.rows }
+		let rows = Row.rows(of: session.turns, isWorking: isWorking)
+		made = (ObjectIdentifier(session), session.version, isWorking, rows)
+		return rows
+	}
 
 	/// What the end of the list shows now, as a number that changes with it.
 	/// All that LiveTail reads: "Thinking" once a tool's result came, the newest notice, and where each waiting message
@@ -301,6 +312,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if !changed.isEmpty { still { table.noteHeightOfRows(withIndexesChanged: changed) } }
 		settle(anchor)
 		measureSight(anchor)
+		followAtEnd()
 		if let opening, !items.isEmpty {
 			signposts.endInterval("open", opening, "\(self.items.count) rows")
 			self.opening = nil
@@ -631,13 +643,17 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	/// The row the reader sees begin: the first measured one that begins in sight, or the one that fills it. A row whose
 	/// top is out of sight grows above the eye as it wraps anew, and a guessed one as it is measured, so neither holds
-	/// the place.
+	/// the place. Nor does the spinner above the first row: the page it stands for comes in below it, and a reader held
+	/// at the spinner was at the top again, which asked for the next page, and so on to the beginning.
 	private func top() -> Anchor? {
 		let sight = contentView.bounds
 		let rows = table.rows(in: sight)
 		guard rows.length > 0, rows.location < items.count else { return nil }
-		let begins = (rows.location..<min(NSMaxRange(rows), items.count)).filter { table.rect(ofRow: $0).minY >= sight.minY }
-		let row = begins.first(where: isMeasured) ?? begins.first ?? rows.location
+		var first = rows.location
+		if case .older = items[first] { first += 1 }
+		guard first < items.count else { return nil }
+		let begins = (first..<max(first, min(NSMaxRange(rows), items.count))).filter { table.rect(ofRow: $0).minY >= sight.minY }
+		let row = begins.first(where: isMeasured) ?? begins.first ?? first
 		return (items[row].id, table.rect(ofRow: row).minY - sight.minY)
 	}
 
@@ -686,8 +702,18 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		witness("heights noted")
 		NSAnimationContext.beginGrouping()
 		NSAnimationContext.current.duration = 0
-		change()
+		byItself(change)
 		NSAnimationContext.endGrouping()
+	}
+
+	/// Changes of the list or its room, which can move the sight, as where it gets shorter than the reader was far down:
+	/// no move of the reader's, also with their hand on it.
+	private func byItself(_ change: () -> Void) {
+		let was = isMoving
+		isMoving = true
+		change()
+		isMoving = was
+		seen = contentView.bounds.minY
 	}
 
 	private func move(to y: CGFloat) {
@@ -721,29 +747,39 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if table.busy > 0 { return needsLayout = true }
 		guard !isMoving else { return }
 		// First whose move it was: the end, still followed, would take the reader back to it.
-		if isHeld { readerMoved() }
+		if isHeld { readerMoved() } else { seen = contentView.bounds.minY }
 		measureSight(holds)
+		followAtEnd()
+	}
+
+	/// Who is at the end reads what comes, however they came there: a conversation that got shorter, or more room for it,
+	/// brings the end to a reader who had left it. A hand on the list says itself where it goes.
+	private func followAtEnd() {
+		if !isFollowing, !isHeld, glide == nil, !items.isEmpty, isNearEnd { follow(true) }
 	}
 
 	/// The reader takes the list in hand. A wheel and a key do not tell when they are done: a moment without another does.
 	private func take(briefly: Bool) {
 		stopGlide()
 		isHeld = true
-		rests?.invalidate()
-		if briefly { rest() }
+		// The end of a gesture can go to another view: a hand that does nothing for a while is none.
+		rest(after: briefly ? 0.3 : 2)
 	}
 
-	private func rest() {
+	private func rest(after seconds: TimeInterval = 0.3) {
 		rests?.invalidate()
-		let timer = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.letGo() } }
+		let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.letGo() } }
 		RunLoop.main.add(timer, forMode: .common)
 		rests = timer
 	}
 
 	private func letGo() {
+		// The scroller, held still.
+		if NSEvent.pressedMouseButtons != 0 { return rest() }
 		let wasLifted = lifted > 0
 		(isHeld, lifted, rests) = (false, 0, nil)
 		if isFollowing, wasLifted { toEnd(animated: true) }
+		followAtEnd()
 	}
 
 	/// The reader moved it, by wheel, trackpad, keys or scroller: away from the end they read on where they are, at the
@@ -764,17 +800,22 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	private func follow(_ follows: Bool) {
 		(isFollowing, lifted) = (follows, 0)
-		tellsEnd(follows)
+		tell()
 	}
+
+	/// Outside of the layout or update that brought it about: what hears it is drawn anew.
+	private func tell() { DispatchQueue.main.async { [weak self] in self.map { $0.tellsEnd($0.isFollowing) } } }
 
 	/// The scroller, or a gesture, begins to move the sight, moves it, and is done.
 	@objc private func readerTook() {
+		seen = contentView.bounds.minY
 		isHeld = true
-		rests?.invalidate()
+		rest(after: 2)
 	}
 
 	@objc private func readerDragged() {
 		stopGlide()
+		if isHeld { rest(after: 2) }
 		readerMoved()
 	}
 
@@ -813,7 +854,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// Who follows the end goes on following it when the list gets less room, and the row under the eye stays where it is.
 	override func setFrameSize(_ size: NSSize) {
 		let anchor = holds
-		super.setFrameSize(size)
+		byItself { super.setFrameSize(size) }
 		// The list of a conversation just opened learns its width here, before anything is drawn: its first frame shows it.
 		// The table itself would learn it as it lays itself out, a frame later.
 		if waitsForWidth, contentView.bounds.width > 1 {
@@ -824,6 +865,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 		settle(anchor)
 		measureSight(anchor)
+		followAtEnd()
 	}
 
 	private func showNow() {

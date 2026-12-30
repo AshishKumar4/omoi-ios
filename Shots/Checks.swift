@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -555,6 +555,44 @@ import UniformTypeIdentifiers
 		return true
 	}
 
+	/// At the very top, where an earlier page comes in, the reader stays at the message they read: the page is above them,
+	/// to be scrolled to, and the conversation does not run on to its beginning by itself. So again and again, until none
+	/// is left.
+	private static func earlierPagesComeInAbove() -> Bool {
+		let entries = (1...150).flatMap { number in
+			["user", "assistant"].map { role in
+				#"{"type":"message","id":"\#(role)\#(number)","timestamp":"2026-12-29T10:00:00Z","message":{"role":"\#(role)","content":[{"type":"text","text":"\#(String(repeating: "Message \(number) of the \(role) says something. ", count: 14))"}]}}"#
+			}
+		}
+		let (window, session, _) = NumberedHub(changes: true, entries: entries, isWorking: false, shown: 20).opened(width: 1000, height: 700)
+		defer { window.close() }
+		settle(window)
+		guard let list = window.contentView?.descendants(TranscriptView.self).first else { return fail("earlier", "no conversation shows") }
+		var failed: [String] = []
+		list.scrollPageUp(nil)
+		var rounds = 0
+		while session.hasMore, rounds < 40 {
+			rounds += 1
+			// To the top in one pull, before the next page can come.
+			pull(list, by: -100_000)
+			window.displayIfNeeded()
+			guard let (row, offset) = list.readerRow else { return fail("earlier", "nothing shows at the top") }
+			let had = session.entries.count
+			for _ in 0..<40 {
+				RunLoop.main.run(until: .now + 0.02)
+				window.displayIfNeeded()
+			}
+			let now = list.offset(of: row)
+			if now.map({ abs($0 - offset) > 1.5 }) ?? true { failed.append("round \(rounds): what was read moved from \(Int(offset)) to \(now.map { String(Int($0)) } ?? "nowhere")") }
+			if session.hasMore, list.contentView.bounds.minY < 3 * list.contentView.bounds.height { failed.append("round \(rounds): only \(Int(list.contentView.bounds.minY)) points are above") }
+			if session.entries.count - had > 160 { failed.append("round \(rounds): it ran on by \(session.entries.count - had) messages by itself") }
+		}
+		if session.hasMore { failed.append("its beginning never came") }
+		guard failed.isEmpty else { return fail("earlier", failed.prefix(3).joined(separator: "; ")) }
+		print("check earlier: ok, \(rounds) times at the top")
+		return true
+	}
+
 	/// Who reads the end follows it while a reply grows in many small steps, two of them in one frame now and then, while
 	/// its tail goes away and while the message field grows; only the reader's own scroll up leaves it, and their scroll
 	/// down to the end follows it again.
@@ -708,6 +746,53 @@ import UniformTypeIdentifiers
 		#else
 			""
 		#endif
+	}
+
+	/// Who is at the end has no "Live" to press, however they came there and whatever their hand does: it rests on the
+	/// trackpad and its end is never told while replies grow and go and the room for the list changes; or they had left
+	/// the end, and what was below them went, so that the end is in sight again without a move of theirs.
+	private static func whoIsAtTheEndIsLive() -> Bool {
+		let (window, remote, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let list = scroll as? TranscriptView, let paper = list.documentView else { return fail("at the end", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - list.contentView.bounds.maxY }
+		var failed: [String] = []
+		func says(_ paragraphs: Int) { remote.demo(11, reply: [(.text, (0..<paragraphs).map { "Paragraph \($0) of a reply that takes some room." }.joined(separator: "\n\n"))]) }
+		func look(_ at: String) {
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.02)
+			if !list.followsEnd { failed.append("\(at): \"Live\" showed \(Int(left)) points above the end") }
+		}
+		settle(window)
+		let key = Drafts.key(computer: Place.here.id, session: remote.session(11))
+		for round in 1...6 {
+			NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+			for paragraphs in 1...8 {
+				says(paragraphs)
+				look("round \(round), a hand rests, the reply grows")
+			}
+			remote.demo(11, reply: nil)
+			look("round \(round), a hand rests, the reply went")
+			Drafts.shared[key].text = round % 2 == 1 ? "One\ntwo\nthree\nfour" : ""
+			look("round \(round), a hand rests, the field changed its height")
+		}
+		NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+		settle(window)
+
+		says(14)
+		settle(window)
+		NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+		for _ in 0..<6 { pull(list, by: -25) }
+		NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+		settle(window)
+		if list.followsEnd { failed.append("150 points up by hand, it still followed the end") }
+		remote.demo(11, reply: nil)
+		settle(window)
+		if left > 12 { failed.append("what was below the reader went, and the end is \(Int(left)) points away") }
+		look("what was below the reader went")
+		guard failed.isEmpty else { return fail("at the end", "\(failed.count) faults; \(failed.prefix(3).joined(separator: "; "))") }
+		print("check at the end: ok")
+		return true
 	}
 
 	/// "Live" never shows, and the newest line is always in sight, while the reader stays at the end of a long stretch of
@@ -950,6 +1035,9 @@ import UniformTypeIdentifiers
 				failed.append("\(what): \((found as NSString).length) letters from “\(found.prefix(24))”, not \(range.length) from “\(wanted.prefix(24))”, pressed on \(took.joined(separator: " < "))")
 			}
 			selecting.letGo()
+			// Its bubble goes with the next frame, as before any hand is back.
+			RunLoop.main.run(until: .now + 0.05)
+			window.displayIfNeeded()
 		}
 
 		// To the right of the text, at the height of its second line.

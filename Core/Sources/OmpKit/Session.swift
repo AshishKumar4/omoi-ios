@@ -64,6 +64,12 @@ public final class Session {
 		(built, shown) = (next, (conversation.turnsRevision, turns))
 		return turns
 	}
+	/// Another one with each change of the turns, to know them the same without comparing them.
+	public var version: Int { conversation.turnsRevision }
+
+	/// The numbers of the messages the conversation shows, those that wait in it and those it has: a line of what waits
+	/// need not show them again. Which it has is the core's to say.
+	public var shownNumbers: Set<String> { Set(conversation.outbox.map(\.id)).union(conversation.numbersHad) }
 
 	/// Opened again after it was let go, in the process that has its conversation now: what the last one refused is over.
 	func goesOn(in pid: Int) { conversation.goesOn(in: Int64(pid)) }
