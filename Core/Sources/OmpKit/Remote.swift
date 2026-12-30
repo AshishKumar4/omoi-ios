@@ -348,6 +348,25 @@ public final class Remote {
 		return "~" + path.dropFirst(home.count)
 	}
 
+	/// A path as the PC knows it: `~/work` is the folder in the home folder.
+	public func expanded(_ path: String) -> String {
+		guard let home, path == "~" || path.hasPrefix("~/") else { return path }
+		return home + path.dropFirst()
+	}
+
+	/// Folders a new terminal may start in: the home folder, then those the terminals and sessions are in, at most 8.
+	public var recentFolders: [String] {
+		var seen: Set<String> = []
+		let all = [home].compactMap(\.self) + terminals.map(\.cwd) + sessions.map(\.project)
+		return Array(all.filter { seen.insert($0).inserted }.prefix(8))
+	}
+
+	/// Starts a terminal in a folder, or in the home folder.
+	public func startTerminal(in folder: String?) async throws -> Terminal {
+		guard let folder = folder ?? home else { throw LinkError.refused("\(name) has not told its home folder yet.") }
+		return try await ask(.startTerminal(in: folder), for: StartedTerminal.self).terminal
+	}
+
 	/// The whole list comes as the answer, and what differs after that by itself; the answer takes its place among them.
 	private func askTerminals() {
 		guard followsTerminals, features.contains("terminals"), state == .online else { return }

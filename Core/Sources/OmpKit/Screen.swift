@@ -328,6 +328,26 @@ extension Screen {
 		return history[number]
 	}
 
+	/// The web address at a place, as a program writes it: from `http://` or `https://` to the next space, without the
+	/// marks that end a sentence or close what opened before it.
+	public func link(at spot: Spot) -> URL? {
+		let cells = cells(spot.line)
+		guard cells.indices.contains(spot.column) else { return nil }
+		let text = cells.joined()
+		// The column as a place in the joined text: a cell can hold several characters, or none.
+		let offset = cells.prefix(spot.column).reduce(0) { $0 + $1.count }
+		for match in text.matches(of: /https?:\/\/[^\s<>"'`]+/) {
+			var address = text[match.range]
+			while let last = address.last, ".,;:!?".contains(last) || (last == ")" && address.count(where: { $0 == "(" }) < address.count(where: { $0 == ")" })) {
+				address = address.dropLast()
+			}
+			let from = text.distance(from: text.startIndex, to: address.startIndex)
+			guard (from..<(from + address.count)).contains(offset) else { continue }
+			return URL(string: String(address))
+		}
+		return nil
+	}
+
 	/// What each column of a line shows; a wide cell takes two columns, the second empty.
 	public func cells(_ number: Int) -> [String] {
 		guard let line = line(number) else { return [] }

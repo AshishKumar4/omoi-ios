@@ -267,18 +267,3 @@ import SwiftUI
 		context.strokePath()
 	}
 }
-
-/// Addresses in what a program wrote.
-enum ScreenLinks {
-	private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-	/// The web address at a place of a screen, as a program writes it.
-	@MainActor static func link(at spot: Screen.Spot, in screen: Screen) -> URL? {
-		let cells = screen.cells(spot.line)
-		let text = cells.joined()
-		guard let matches = detector?.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else { return nil }
-		// The column as a place in the UTF-16 of the joined text.
-		let offset = cells.prefix(min(spot.column, cells.count)).reduce(0) { $0 + ($1 as NSString).length }
-		return matches.first { NSLocationInRange(offset, $0.range) && ($0.url?.scheme?.hasPrefix("http") ?? false) }?.url
-	}
-}

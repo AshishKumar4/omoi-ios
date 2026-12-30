@@ -358,7 +358,7 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 		guard let screen else { return }
 		if selection != nil { return clearSelection() }
 		let spot = spot(at: tap.location(in: self))
-		if let link = ScreenLinks.link(at: spot, in: screen) { return model.link = link }
+		if let link = screen.link(at: spot) { return model.link = link }
 		_ = becomeFirstResponder()
 		// A program that asked for the mouse gets the tap as a click where it was.
 		if screen.modes.mouse != nil, isFollowing {
