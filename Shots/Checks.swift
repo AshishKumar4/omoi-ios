@@ -732,7 +732,11 @@ import SwiftUI
 		let words = "Run the payment tests again"
 		guard waits(window, until: { session.canEditWaiting && session.canRemoveWaiting }) else { return fail("same words", "the session never said it changes and takes back by number") }
 		let key = Drafts.key(computer: computer, session: session)
-		for _ in 0..<3 { session.send(words) }
+		// The third goes with a picture: taken back, it brings it back too.
+		let photo = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .jpeg, properties: [:]) ?? Data()
+		session.send(words)
+		session.send(words)
+		session.send(words, images: [photo])
 		guard waits(window, until: { session.outbox.count == 3 && session.outbox.allSatisfy(\.isTaken) }) else {
 			return fail("same words", "\(session.outbox.count) messages wait, \(session.outbox.count { $0.isTaken }) of them on the PC")
 		}
@@ -747,8 +751,8 @@ import SwiftUI
 		guard session.outbox.map(\.id) == [first.id, second.id], field == words else {
 			return fail("same words", "the others wait on and the second is open: \(session.outbox.map(\.id) == [first.id, second.id]), its field holds \(field.map { "\"\($0)\"" } ?? "nothing")")
 		}
-		guard Drafts.shared[key].text.components(separatedBy: words).count == 2, hub.prompts.count == 3 else {
-			return fail("same words", "the message field holds \"\(Drafts.shared[key].text)\", and \(hub.prompts.count) messages went out")
+		guard Drafts.shared[key].text.components(separatedBy: words).count == 2, Drafts.shared[key].pictures.count == 1, Drafts.shared[key].note == nil, hub.prompts.count == 3 else {
+			return fail("same words", "the message field holds \"\(Drafts.shared[key].text)\" and \(Drafts.shared[key].pictures.count) pictures with the note \(Drafts.shared[key].note.map { "\"\($0)\"" } ?? "none"), and \(hub.prompts.count) messages went out")
 		}
 		picture(window, "same-words")
 		print("check same words: ok")
@@ -774,10 +778,10 @@ import SwiftUI
 		field.insertNewline(nil)
 		guard waits(window, until: { Drafts.shared[key].text.contains(changed) }) else { return fail("late change", "the new words never came back to the message field") }
 		settle(window)
-		settle(window)
-		guard Drafts.shared[key].text.components(separatedBy: changed).count == 2, hub.prompts == [words], session.outbox.map(\.text) == [words] else {
-			return fail("late change", "the message field holds \"\(Drafts.shared[key].text)\", went out: \(hub.prompts), waiting: \(session.outbox.map(\.text))")
+		guard Drafts.shared[key].text.components(separatedBy: changed).count == 2, Drafts.shared[key].note == Origin.late, hub.prompts == [words], session.outbox.map(\.text) == [words] else {
+			return fail("late change", "the message field holds \"\(Drafts.shared[key].text)\" with the note \(Drafts.shared[key].note.map { "\"\($0)\"" } ?? "none"), went out: \(hub.prompts), waiting: \(session.outbox.map(\.text))")
 		}
+		// The agent has it, not written down yet (its entry settles it, as Core's tests prove): the picture shows that.
 		picture(window, "late-change")
 		print("check late change: ok")
 		return true

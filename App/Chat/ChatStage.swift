@@ -15,8 +15,9 @@ struct ChatStage: View {
 	@Environment(\.dismiss) private var dismiss
 	@State private var showing: ChatPlace?
 	@State private var isAtEnd = true
-	/// What goes back into the message field: a change that came too late for a waiting message.
+	/// What goes back into the message field: a change that came too late for a waiting message, or one taken back.
 	@State private var kept = ""
+	@State private var keptPictures: [Data] = []
 
 	/// Binds a text that comes back later to the conversation shown now: into the field while it shows, else into that
 	/// conversation's draft.
@@ -69,6 +70,8 @@ struct ChatStage: View {
 			.onChange(of: session.editsNotTaken, initial: true) { _, changes in
 				for change in changes {
 					keepsHere()(change.edit.text)
+					// A message taken back brings its pictures too; a change of words alone has none to bring.
+					keptPictures += change.edit.images ?? []
 					session.forgetEditNotTaken(change.submission)
 				}
 			}
@@ -164,7 +167,7 @@ struct ChatStage: View {
 			} else {
 				Dock(session: session) { showing = $0 }
 				if row?.question != nil { Button("Answer the question") { showing = .question }.buttonStyle(ProminentButton()) }
-				Composer(session: session, names: names.sorted(), isWriting: $isWriting, stop: stop, kept: $kept)
+				Composer(session: session, names: names.sorted(), isWriting: $isWriting, stop: stop, kept: $kept, keptPictures: $keptPictures)
 			}
 		}
 		.padding(.horizontal, isWriting ? 10 : 14)

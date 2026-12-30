@@ -52,7 +52,8 @@ struct ConversationPane: View {
 		// the field.
 		.onChange(of: session.editsNotTaken, initial: true) { _, changes in
 			for change in changes {
-				Origin(computer: computer.id, session: session).keep(change.edit.text)
+				// A message taken back brings its pictures too; a change of words alone has none to bring.
+				Origin(computer: computer.id, session: session).keep(change.edit.text, pictures: change.edit.images ?? [], why: change.why)
 				session.forgetEditNotTaken(change.submission)
 			}
 		}
