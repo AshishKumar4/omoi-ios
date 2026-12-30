@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The PC shows its own certificate, which the app pins (Socket.swift); iOS would insist on a public one. -->
+	<!-- The PC shows its own certificate, which the app pins (Socket.swift); the system would insist on a public one. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSExceptionDomains</key>
