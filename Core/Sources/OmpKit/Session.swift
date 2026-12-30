@@ -485,6 +485,10 @@ public final class Session {
 	/// session): there editing is not offered.
 	public private(set) var canEditWaiting = false
 
+	/// This waiting message can be changed here: the session takes edits, and the message is ours, whose whole text and
+	/// pictures the app has by its number. `status.waiting` tells only a label of the others.
+	public func canEdit(_ submission: String) -> Bool { canEditWaiting && outbox.contains { $0.submission == submission } }
+
 	public func discard(_ message: Pending.ID) {
 		outbox.removeAll { $0.id == message }
 		save()

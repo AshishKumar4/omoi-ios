@@ -22,6 +22,10 @@ private struct Key: DeviceKey {
 	#expect(!terminal.canEditWaiting)
 	try tell(terminal, #"{"type":"ready","protocolVersion":1,"supportsBashExcludeFromContext":true,"supportsEditQueuedMessage":true}"#)
 	#expect(terminal.canEditWaiting)
+	// Only our own messages: the others' are known by a label.
+	terminal.send("ours")
+	let ours = try #require(terminal.outbox.first).submission
+	#expect(terminal.canEdit(ours) && !terminal.canEdit(UUID().uuidString))
 	let rpc = Session(pid: 2, sessionId: "b", connection: Connection(to: pc, key: Key()), copy: copy)
 	try tell(rpc, #"{"type":"ready","protocolVersion":1,"supportsBashExcludeFromContext":true}"#)
 	#expect(!rpc.canEditWaiting)
