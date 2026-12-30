@@ -285,15 +285,17 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	try await until("the session") { session.isCurrent }
 	#expect(session.draft?.text == "kept words" && session.outbox.isEmpty)
 	#expect(remote.draftsForNewSessions.map(\.text) == ["for a new one"])
-	#expect(session.takeDraft()?.text == "kept words" && session.draft == nil)
-	// Until it is sent or let go, a quit does not lose it.
+	let draft = try #require(session.takeDraft())
+	#expect(draft.text == "kept words" && session.draft == nil)
+	// Until it is sent or let go, a quit does not lose it, and it counts as not sent.
 	await copy.flush()
 	#expect(copy.startingNotes().map(\.pid).sorted() == [5, 6])
-	session.settleDraft()
+	#expect(await remote.unsent() == 2)
+	// Sent, its note goes once the message is noted in its conversation in its place.
+	session.send(draft.text)
 	await copy.flush()
 	#expect(copy.startingNotes().map(\.pid) == [6])
-	try await Task.sleep(for: .milliseconds(300))
-	#expect(link.prompts.isEmpty)
+	#expect(copy.conversation("x")?.outbox.map(\.text) == ["kept words"] || link.prompts == ["kept words"])
 	await remote.forget()
 }
 
@@ -308,9 +310,12 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	await remote.start()
 	try await until("the list") { remote.isCurrent }
 	let session = remote.session(7)
-	try await Task.sleep(for: .seconds(3.5))
-	// At once, after 2 s, and none more before 2 + 4 s.
-	#expect(link.sent(op: "open").count <= 2)
+	// Warming may have asked once already, before the session was opened.
+	try await Task.sleep(for: .seconds(0.5))
+	let first = link.sent(op: "open").count
+	try await Task.sleep(for: .seconds(3))
+	// After a refusal, once after 2 s, and none more before 2 + 4 s.
+	#expect(first <= 2 && link.sent(op: "open").count <= first + 1)
 	#expect(!session.isCurrent)
 	await remote.forget()
 }

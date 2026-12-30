@@ -366,9 +366,6 @@ public actor Connection {
 		for id in waiting.filter({ $0.value.pid == pid }).keys { answer(id, .failure(reason)) }
 	}
 
-	/// The computer closed the session, or would not open it: it ended, or this client has as many open as it may. That
-	/// is no lost connection, and is not tried again at once.
-	public static let closedByComputer = LinkError.refused("The computer closed this session, or has too many open for this app.")
 
 	private func door(_ op: String, _ pid: Int) async throws {
 		try await send(HubRequest(op: op, pid: pid))
@@ -427,7 +424,7 @@ public actor Connection {
 		case "result": if let id = head.id { answer(id, .success(data)) }
 		case "closed":
 			guard let pid = head.pid else { break }
-			settle(pid, because: Self.closedByComputer)
+			settle(pid, because: .closed)
 			emit.yield(.closed(pid: pid))
 		case "error": throw LinkError.refused(head.message ?? "The PC refused the connection.")
 		default: break

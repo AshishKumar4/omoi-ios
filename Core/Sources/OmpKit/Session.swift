@@ -122,8 +122,9 @@ public final class Session {
 	@ObservationIgnored private(set) var draft: StartingNote?
 	/// A starting note holds messages of this session that its conversation's copy does not yet.
 	@ObservationIgnored private var isNoted = false
-	/// The process whose note of before a restart is in a composer now.
+	/// The process whose note of before a restart is in a composer now, and how many messages it holds.
 	@ObservationIgnored private var heldNote: Int?
+	@ObservationIgnored private var heldCount = 0
 	/// The copy could not be read, so it must not be replaced by what is known without it.
 	private var isCopyClosed = false
 	/// Something waits to be sent that the PC has not refused.
@@ -189,14 +190,17 @@ public final class Session {
 	public func takeDraft() -> (text: String, images: [Data])? {
 		guard let draft else { return nil }
 		self.draft = nil
-		heldNote = draft.pid
+		(heldNote, heldCount) = (draft.pid, draft.messages.count)
 		return (draft.text, draft.messages.flatMap(\.images))
 	}
 
-	/// The draft of before a restart was sent, or let go.
+	/// Messages of before a restart that are a draft here now, or still to be one: not sent.
+	var heldMessages: Int { heldCount + (draft?.messages.count ?? 0) }
+
+	/// The draft of before a restart was let go: the user emptied it.
 	public func settleDraft() {
 		guard let pid = heldNote else { return }
-		heldNote = nil
+		(heldNote, heldCount) = (nil, 0)
 		copy.removeNote(of: pid)
 	}
 
@@ -345,6 +349,9 @@ public final class Session {
 	/// Sends a message, now or as soon as the PC can be reached. While the session works, it steers it.
 	public func send(_ text: String, images: [Data] = []) {
 		outbox.append(Pending(text: text, images: images))
+		// A draft of before a restart goes out in this message: its note goes once the message is noted in its place, and
+		// stays when that cannot be written. Without a conversation yet, the new note takes the old one's place.
+		if heldNote != nil { (isNoted, heldNote, heldCount) = (true, nil, 0) }
 		save()
 		Task { await deliver() }
 	}

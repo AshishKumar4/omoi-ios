@@ -8,6 +8,9 @@ public enum LinkError: Error, Equatable {
 	/// The answer was not one this app understands.
 	case protocolMismatch
 	case disconnected
+	/// The computer closed the session, or would not open it: it ended, or this client has as many open as it may.
+	/// Unlike a refusal of a request, what was on its way may have arrived.
+	case closed
 	/// No connection came about, with the reason the system gives.
 	case unreachable(String)
 }
@@ -18,6 +21,7 @@ extension LinkError: LocalizedError {
 		case .refused(let message): message
 		case .protocolMismatch: "This app and the PC do not understand each other. Update both."
 		case .disconnected: "The connection to your PC was lost."
+		case .closed: "The computer closed this session, or has too many open for this app."
 		case .unreachable(let reason): "Your PC did not answer. Is it on, and does omp remote run there? (\(reason))"
 		}
 	}

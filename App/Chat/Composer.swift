@@ -147,7 +147,6 @@ struct Composer: View {
 	private func send() {
 		session.send(text.trimmingCharacters(in: .whitespacesAndNewlines), images: photos.map(\.data))
 		text = ""
-		session.settleDraft()
 		photos = []
 		sent += 1
 		// The reply needs the room more than the keyboard does.
