@@ -180,7 +180,8 @@ private let listed = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","pro
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
 	let submission = try #require(pc.prompts.first?.submission)
 	#expect(submission == session.outbox[0].id && pc.taken == [submission])
-	#expect(Kept(name, "a")?.outbox.map(\.isTaken) == [true])
+	// The core asks for it to be kept as it changes; the platform writes it a moment later.
+	try await until("the copy with it taken") { Kept(name, "a")?.outbox.map(\.isTaken) == [true] }
 
 	// Closed and opened at once: it is still there, and waits for the agent.
 	await remote.close(session)
@@ -303,13 +304,12 @@ private final class Links: Sendable {
 	let change = Task { try await session.edit(number, to: "new words") }
 	try await until("the change on its way") { session.outbox.first?.editing?.text == "new words" }
 	#expect(!session.canEdit(number))
-	await LocalCopy(id: name).flush()
-	#expect(Kept(name, "a")?.outbox.first?.editing?.text == "new words")
+	try await until("the change on disk") { Kept(name, "a")?.outbox.first?.editing?.text == "new words" }
 
 	link.give(pc.writes(number, as: "old words", entry: "u1"))
 	try await until("its entry") { session.outbox.isEmpty }
 	#expect(session.editsNotTaken.map(\.edit.text) == ["new words"] && session.editsNotTaken.first?.submission == number)
-	#expect(Kept(name, "a")?.editsNotTaken?.map(\.submission) == [number])
+	try await until("the words on disk") { Kept(name, "a")?.editsNotTaken?.map(\.submission) == [number] }
 	await remote.forget()
 }
 
@@ -346,8 +346,7 @@ private final class Links: Sendable {
 	#expect(session.outbox.isEmpty)
 	#expect(session.editsNotTaken.map(\.edit.text) == ["take me back"] && session.editsNotTaken.first?.submission == number)
 	#expect(session.editsNotTaken.first?.why == .takenBack)
-	let copy = Kept(name, "a")
-	#expect(copy?.editsNotTaken?.map(\.submission) == [number] && copy?.outbox.isEmpty == true)
+	try await until("on disk, the words and not the message") { Kept(name, "a").map { $0.editsNotTaken?.map(\.submission) == [number] && $0.outbox.isEmpty } == true }
 	session.forgetEditNotTaken(number)
 	try await until("given back") { session.editsNotTaken.isEmpty }
 
@@ -401,7 +400,7 @@ private final class Links: Sendable {
 	// Given back once: gone, also on disk; nothing went out again.
 	session.forgetEditNotTaken(numbers[1])
 	try await until("given back") { session.editsNotTaken.isEmpty }
-	#expect(Kept(name, "a")?.editsNotTaken == nil)
+	try await until("given back on disk too") { Kept(name, "a").map { $0.editsNotTaken == nil } == true }
 	#expect(pc.prompts.count == 3 && Set(pc.prompts.map(\.submission)) == Set(numbers))
 	await remote.forget()
 }
@@ -510,8 +509,7 @@ private final class Links: Sendable {
 	try await Task.sleep(for: .milliseconds(200))
 	#expect(session.editsNotTaken.isEmpty)
 	// Written down together: the message gone, its change open.
-	let kept = Kept(name, "a")
-	#expect(kept?.outbox.isEmpty == true && kept?.editsUnsettled?.map(\.edit.text) == [new])
+	try await until("on disk, the open change and not the message") { Kept(name, "a").map { $0.outbox.isEmpty && $0.editsUnsettled?.map(\.edit.text) == [new] } == true }
 	link.give(pc.editAnswer())
 	#expect(try await change.value == false)
 	#expect(session.editsNotTaken.map(\.edit.text) == [new])

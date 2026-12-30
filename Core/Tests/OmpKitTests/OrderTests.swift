@@ -11,19 +11,30 @@ final class HandLink: Link, Sendable {
 		var frames: [Data] = []
 		var waiting: CheckedContinuation<Data?, Never>?
 		var isClosed = false
+		var isOpen = false
 		var sent: [Data] = []
 	}
 
 	private let state = Mutex(State())
 	private let first: [String]
 	private let respond: @Sendable (Data) -> [String]
+	/// Whether it answers when asked: one that does not is closed, as a socket is.
+	private let isAlive: Bool
 
-	init(first: [String], respond: @escaping @Sendable (Data) -> [String] = { _ in [] }) {
+	init(first: [String], alive: Bool = true, respond: @escaping @Sendable (Data) -> [String] = { _ in [] }) {
 		self.first = first
+		self.isAlive = alive
 		self.respond = respond
 	}
 
-	func open() async throws { give(first) }
+	func open() async throws {
+		state.withLock { $0.isOpen = true }
+		give(first)
+	}
+
+	/// It proved itself: what a paired PC's link does in `open`.
+	var wasOpened: Bool { state.withLock { $0.isOpen } }
+	var isClosed: Bool { state.withLock { $0.isClosed } }
 
 	func give(_ frames: [String]) {
 		for frame in frames {
@@ -55,7 +66,10 @@ final class HandLink: Link, Sendable {
 		return next
 	}
 
-	func answers(within _: Double) async -> Bool { true }
+	func answers(within _: Double) async -> Bool {
+		if !isAlive { close() }
+		return isAlive
+	}
 
 	func close() {
 		let waiting = state.withLock { state in
@@ -376,7 +390,7 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	// The PC has it, and the conversation does not: it stays, also on disk, and does not keep the session open.
 	try await sends("one")
 	#expect(session.conversation.outbox.map(\.text) == ["one"] && session.conversation.outbox[0].isTaken && session.conversation.state.isSettled)
-	#expect(Kept(copy, "a")?.outbox.map(\.isTaken) == [true])
+	try await until("on disk, taken") { Kept(copy, "a")?.outbox.map(\.isTaken) == [true] }
 	// Nothing told of it when the PC tells all anew, and it does not go out twice.
 	link.give([#"{"s":7,"f":{"type":"snapshot","snapshot":{"entries":[],"reset":false,"hasMore":false,"status":{"sessionId":"a"}}}}"#])
 	try await Task.sleep(for: .milliseconds(50))

@@ -369,8 +369,10 @@ extension Data {
 		take(reading.items, on: host)
 		guard !reading.promises.isEmpty else { return }
 		draft.reading += 1
+		let files = Pasted.receive(reading.promises)
 		Task {
-			let promised = await Pasted.received(reading.promises)
+			var promised: [Pasted.Item] = []
+			for await file in files { promised.append(Pasted.read(file)) }
 			draft.reading -= 1
 			take(promised, on: host)
 		}

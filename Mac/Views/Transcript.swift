@@ -264,6 +264,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 		next.append(.tail(tail(of: session)))
 		apply(next)
+		fitTailSoon()
 		loadOlderInSight()
 	}
 
@@ -372,20 +373,36 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		return guess(item, width: rowWidth)
 	}
 
-	/// The end's row as it is laid out shows something of another height than the row has: the row takes it, on the next
-	/// turn, outside any layout of the table or its rows.
+	/// What the end's row shows was laid out at another height than before.
 	private func tailMeasured(_ height: CGFloat) {
 		tailLaidOut = ceil(height)
-		DispatchQueue.main.async { [weak self] in self?.fitTail(ceil(height)) }
+		noteTail("laid out \(tailLaidOut)")
+		fitTailSoon()
 	}
 
-	private func fitTail(_ height: CGFloat) {
-		guard let last = items.indices.last, case .tail = items[last], height >= 1, abs(table.rect(ofRow: last).height - height) > 0.5 else { return }
+	/// The end is measured once more when what it shows is laid out: on the next turn, outside any layout of the table or
+	/// its rows. Measured as it changes, a view can still tell the height of before, and what it is laid out at then is
+	/// told only where that differs from the last time.
+	private func fitTailSoon() { DispatchQueue.main.async { [weak self] in self?.fitTail() } }
+
+	private func fitTail() {
+		guard let last = items.indices.last, case .tail(let version) = items[last], rowWidth > 1 else { return }
+		let height = max(1, ceil(tailCell.size(for: rowWidth).height))
+		guard abs(table.rect(ofRow: last).height - height) > 0.5 else { return }
+		noteTail("fitted \(height)")
 		let anchor = holds
-		heights[items[last].id] = (items[last].version, rowWidth, height)
+		heights[items[last].id] = (version, rowWidth, height)
 		still { table.noteHeightOfRows(withIndexesChanged: [last]) }
 		settle(anchor)
 	}
+
+	#if DEBUG
+		/// What was measured and laid out of the end's row last, for the check that finds it cut off.
+		private(set) var tailNotes: [String] = []
+		private func noteTail(_ note: String) { tailNotes = tailNotes.suffix(11) + [note] }
+	#else
+		private func noteTail(_: @autoclosure () -> String) {}
+	#endif
 
 	private func measure(_ row: Int) -> CGFloat {
 		let item = items[row]
@@ -399,6 +416,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			fits = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
 		}
 		let height = max(1, ceil(fits.height))
+		if case .tail = item { noteTail("measured \(height)") }
 		heights[item.id] = (item.version, width, height)
 		return height
 	}
@@ -444,31 +462,36 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private func refineSoon() {
 		guard !isRefining else { return }
 		isRefining = true
-		DispatchQueue.main.async { [weak self] in self?.refine() }
+		// While the reader scrolls, a frame comes between two passes.
+		DispatchQueue.main.asyncAfter(deadline: .now() + (isHeld ? 1.0 / 60 : 0)) { [weak self] in MainActor.assumeIsolated { self?.refine() } }
 	}
 
-	/// Guessed rows, nearest to the sight first, for 4 ms of each pass, so that a frame is never late; measured under the
-	/// anchor: the reader sees nothing move.
+	/// Guessed rows, nearest to the sight first and above it before below, for 4 ms of each pass, so that a frame is never
+	/// late; measured under the anchor: the reader sees nothing move.
 	private func refine() {
 		isRefining = false
 		measureSight(holds)
 		let sight = table.rows(in: contentView.bounds)
-		let middle = sight.location + sight.length / 2
-		let guessed = items.indices.filter { !isMeasured($0) }.sorted { abs($0 - middle) < abs($1 - middle) }
-		guard !guessed.isEmpty else { return }
-		let anchor = holds
-		let measuring = signposts.beginInterval("measure", "beyond sight, \(guessed.count) guessed")
+		guard sight.length > 0 else { return }
+		let measuring = signposts.beginInterval("measure", "beyond sight")
 		let start = ContinuousClock.now
-		var batch: [Int] = []
-		for row in guessed {
+		var (above, below) = (sight.location - 1, NSMaxRange(sight))
+		var batch = IndexSet()
+		while above >= 0 || below < items.count, ContinuousClock.now - start < .milliseconds(4) {
+			let isAbove = above >= 0 && (below >= items.count || sight.location - above <= below - NSMaxRange(sight) + 1)
+			let row = isAbove ? above : below
+			if isAbove { above -= 1 } else { below += 1 }
+			guard !isMeasured(row) else { continue }
 			_ = measure(row)
-			batch.append(row)
-			if ContinuousClock.now - start >= .milliseconds(4) { break }
+			batch.insert(row)
 		}
 		signposts.endInterval("measure", measuring, "\(batch.count) rows")
-		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(batch)) }
-		settle(anchor)
-		if guessed.count > batch.count { refineSoon() }
+		if !batch.isEmpty {
+			let anchor = holds
+			still { table.noteHeightOfRows(withIndexesChanged: batch) }
+			settle(anchor)
+		}
+		if above >= 0 || below < items.count { refineSoon() }
 	}
 
 	func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
@@ -827,10 +850,11 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	// MARK: Earlier pages
 
-	/// The page above loads while its spinner is in sight and the session is current; a call that failed is tried again
-	/// a moment later, as long as the spinner is still there.
+	/// The page above loads before the reader comes to its spinner, three screens away: its rows are measured by the time
+	/// they come into sight. Only while the session is current; a call that failed is tried again a moment later, as long
+	/// as the reader is still there.
 	private func loadOlderInSight() {
-		guard let session, session.isCurrent, loadingOlder == nil, case .older? = items.first, table.rows(in: contentView.bounds).location == 0 else { return }
+		guard let session, session.isCurrent, loadingOlder == nil, case .older? = items.first, contentView.bounds.minY < 3 * contentView.bounds.height else { return }
 		loadingOlder = Task { [weak self] in
 			do {
 				try await session.loadOlder()

@@ -93,6 +93,9 @@ struct Theme: Decodable, Identifiable {
 		colors = Tint.allCases.map { Platform.color(night: Platform.color(dark[$0.rawValue]), day: Platform.color(light[$0.rawValue])) }
 	}
 
+	/// Another word with each change of the colors, for what is kept painted.
+	var themes: String { [dark, light, pc.dark, pc.light].map { $0 ?? "" }.joined(separator: "/") }
+
 	subscript(_ tint: Tint) -> Color { colors[tint.rawValue] }
 }
 

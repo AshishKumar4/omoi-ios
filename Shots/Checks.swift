@@ -761,7 +761,7 @@ import UniformTypeIdentifiers
 			// What the end's row shows, as it was laid out in the row itself: more than the row is cut off. Beside it, what a
 			// sizer of the check's own makes of it, told only, as its surroundings are not the window's.
 			let has = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).height : 0
-			if list.tailLaidOut > has + 1 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(list.tailLaidOut)) laid out in it (a sizer of its own: \(Int(tailFits().needs))) \(at)") }
+			if list.tailLaidOut > has + 1 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(list.tailLaidOut)) laid out in it (a sizer of its own: \(Int(tailFits().needs))) \(at): \(list.tailNotes.joined(separator: ", "))") }
 		}
 		/// The trackpad touched and let go where the reader is, as a resting hand does.
 		func touch() {
@@ -920,12 +920,15 @@ import UniformTypeIdentifiers
 		let lines = piece.rects(of: NSRange(location: 0, length: whole.length))
 		guard lines.count > 3 else { return fail("select", "the paragraph has \(lines.count) lines, too few to tell") }
 		func at(_ x: CGFloat, line: Int) -> CGPoint { piece.convert(CGPoint(x: x, y: lines[line].midY), to: nil) }
+		/// Who got the last press, and who would after them.
+		var took: [String] = []
 		func drag(_ points: [CGPoint]) {
 			// The window hands a press to the view under it only when it is key, which none is here: the view gets it itself.
 			let pressed = window.contentView?.superview?.hitTest(points[0])
 			for point in points.dropFirst() { mouse(.leftMouseDragged, at: point, in: window).map { NSApp.postEvent($0, atStart: false) } }
 			mouse(.leftMouseUp, at: points[points.count - 1], in: window).map { NSApp.postEvent($0, atStart: false) }
 			mouse(.leftMouseDown, at: points[0], in: window).map { pressed?.mouseDown(with: $0) }
+			took = sequence(first: pressed as NSResponder?, next: { $0?.nextResponder }).prefix(9).map { $0.map { "\(type(of: $0))" } ?? "nothing" }
 			while let next = NSApp.nextEvent(matching: .any, until: .now + 0.2, inMode: .default, dequeue: true) { NSApp.sendEvent(next) }
 		}
 		let ends = lines.map { line in piece.index(at: CGPoint(x: line.maxX - 1, y: line.midY)) }
@@ -934,7 +937,7 @@ import UniformTypeIdentifiers
 		func expect(_ what: String, _ range: NSRange) {
 			let (found, wanted) = (selecting.selected, whole.substring(with: range))
 			if abs((found as NSString).length - range.length) > 1 || !wanted.hasPrefix(found.prefix(20)) {
-				failed.append("\(what): \((found as NSString).length) letters from “\(found.prefix(24))”, not \(range.length) from “\(wanted.prefix(24))”")
+				failed.append("\(what): \((found as NSString).length) letters from “\(found.prefix(24))”, not \(range.length) from “\(wanted.prefix(24))”, pressed on \(took.joined(separator: " < "))")
 			}
 			selecting.letGo()
 		}
@@ -946,9 +949,9 @@ import UniformTypeIdentifiers
 		drag([at(60, line: 2), at(-30, line: 1)])
 		let (begin, stop) = (piece.index(at: CGPoint(x: 0, y: lines[1].midY)), piece.index(at: CGPoint(x: 60, y: lines[2].midY)))
 		expect("before the start of a line", NSRange(location: begin, length: stop - begin))
-		// Begun beside the text.
-		drag([at(piece.bounds.width + 30, line: 0), at(piece.bounds.width + 20, line: 0), at(60, line: 2)])
-		expect("begun beside the text", NSRange(location: ends[0], length: stop - ends[0]))
+		// Begun beside the text, to the left of it: to the right the scroller is near.
+		drag([at(-15, line: 0), at(-10, line: 0), at(60, line: 2)])
+		expect("begun beside the text", NSRange(location: 0, length: stop))
 
 		// What the drag began in scrolls away, and stays selected.
 		guard let first = shown().first else { return fail("select", "nothing shows to scroll from") }
@@ -979,8 +982,8 @@ import UniformTypeIdentifiers
 	}
 
 	/// A picture dropped on the message field itself is a picture of the message, not its path in the text: as a file
-	/// from Finder, and as a file promised, as the screenshot thumbnail and Photos give one. The field with the keyboard
-	/// takes no files; the drop goes to the view AppKit would give it, found as AppKit does, up from the field.
+	/// from Finder, and as picture data, as a browser gives one. The drop goes to the view AppKit would give it, found as
+	/// AppKit does. A promised file, as the screenshot thumbnail gives one, needs a real drag: AppKit refuses it here.
 	private static func aDropOnTheFieldIsAPicture() -> Bool {
 		let (window, remote, _, _) = longConversation()
 		defer { window.close() }
@@ -1018,10 +1021,9 @@ import UniformTypeIdentifiers
 		guard waits(window, until: { Drafts.shared[key].pictures.count == 1 }) else {
 			return fail("drop", "a dropped picture file left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
 		}
-		let writer = PromiseWriter(png)
-		guard drop([NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: writer)]) else { return fail("drop", "\(type(of: target)) did not take a promised file") }
+		guard let picture = NSImage(data: png), drop([picture]) else { return fail("drop", "\(type(of: target)) did not take a picture") }
 		guard waits(window, until: { Drafts.shared[key].pictures.count == 2 }) else {
-			return fail("drop", "a promised picture left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
+			return fail("drop", "picture data left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
 		}
 		guard Drafts.shared[key].text.isEmpty, field.string.isEmpty else { return fail("drop", "the text holds \"\(Drafts.shared[key].text)\", the field \"\(field.string)\"") }
 		print("check drop on the field: ok")
@@ -1053,19 +1055,6 @@ import UniformTypeIdentifiers
 			options _: NSDraggingItemEnumerationOptions, for _: NSView?, classes _: [AnyClass], searchOptions _: [NSPasteboard.ReadingOptionKey: Any],
 			using _: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
 		) {}
-	}
-
-	/// Writes the promised picture where the drop asks for it.
-	private nonisolated final class PromiseWriter: NSObject, NSFilePromiseProviderDelegate, Sendable {
-		private let picture: Data
-		init(_ picture: Data) { self.picture = picture }
-		func filePromiseProvider(_: NSFilePromiseProvider, fileNameForType _: String) -> String { "promised.png" }
-		func filePromiseProvider(_: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping ((any Error)?) -> Void) {
-			do {
-				try picture.write(to: url)
-				completionHandler(nil)
-			} catch { completionHandler(error) }
-		}
 	}
 
 	private static func longConversation() -> (NSWindow, Remote, NSScrollView?, String) {

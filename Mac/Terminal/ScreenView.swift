@@ -303,7 +303,7 @@ final class ScreenView: NSView, NSTextInputClient {
 		guard takesInput else { return }
 		window?.makeFirstResponder(self)
 		clicked?()
-		if event.modifierFlags.contains(.command), let screen, let link = ScreenLinks.link(at: spot(at: event.locationInWindow), in: screen) {
+		if event.modifierFlags.contains(.command), let screen, let link = screen.link(at: spot(at: event.locationInWindow)) {
 			NSWorkspace.shared.open(link)
 			return
 		}

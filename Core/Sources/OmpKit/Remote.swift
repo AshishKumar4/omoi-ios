@@ -30,6 +30,10 @@ public final class Remote {
 	public private(set) var theme: SessionListChange.Theme?
 	/// What is left of each account, as last asked.
 	public internal(set) var usage: Usage?
+	/// The providers an account can be added of, once asked.
+	public internal(set) var providers: [Provider]?
+	/// The steps of each account being added, by its sign-in, in their order.
+	public internal(set) var signIns: [String: [SignInStep]] = [:]
 	/// Its tmux windows, the most recently active first; only while they are followed.
 	public private(set) var terminals: [Terminal] = []
 	/// Asks for the terminals, now and after each new connection, once the computer can tell them.
@@ -53,6 +57,8 @@ public final class Remote {
 	/// How long the app took to come back, in seconds, the last times.
 	public private(set) var returns: [Double]
 	@ObservationIgnored private var startedAt: ContinuousClock.Instant?
+	/// Since when this connection is live: what a return waits for is measured from here (`LinkLog`).
+	@ObservationIgnored private var onlineAt = ContinuousClock.now
 	@ObservationIgnored private var listening: Task<Void, Never>?
 	@ObservationIgnored private var delay: Task<Void, Never>?
 	@ObservationIgnored private var warming: Task<Void, Never>?
@@ -86,7 +92,7 @@ public final class Remote {
 		findWaiting()
 	}
 
-	public convenience init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
+	public convenience init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { _ in .ephemeral }) {
 		self.init(name: pc.name, copy: pc.device, connection: Connection(to: pc, key: key, network: network), pc: pc)
 	}
 
@@ -260,9 +266,13 @@ public final class Remote {
 			return self.warmed === session || self.mayFollow(session)
 		}
 		session.platform.followEnded = { [weak self, weak session] answered in
-			// Broken while this connection still counts as live: the next follow waits.
-			guard let self, let session, !answered, self.isCurrent else { return }
-			session.conversation.refused()
+			guard let self, let session else { return }
+			if answered {
+				LinkLog.note("link follow pid=\(session.pid) ms=\(LinkLog.ms(since: self.onlineAt))\(self.isCurrent ? "" : " before=list")")
+			} else if self.isCurrent {
+				// Broken while this connection still counts as live: the next follow waits.
+				session.conversation.refused()
+			}
 		}
 		letGoOnceSettled(session)
 		return session
@@ -373,10 +383,41 @@ public final class Remote {
 		if let fresh = try? await ask(.usage, for: Usage.self) { usage = fresh }
 	}
 
+	/// The providers an account can be added of; a computer whose omp predates adding accounts has none to tell.
+	public func refreshProviders() async throws {
+		guard features.contains("accounts") else { return }
+		providers = try await ask(.providers, for: [Provider].self)
+	}
+
+	/// Starts adding an account; its steps gather in `signIns` under the answer.
+	public func add(_ request: HubRequest) async throws -> String { try await ask(request, for: Adding.self).signIn }
+
+	/// Forgets the steps of a sign-in once nothing shows them.
+	public func forget(signIn: String) { signIns[signIn] = nil }
+
 	/// A path as the user knows it: under their home folder as `~/…`.
 	public func short(_ path: String) -> String {
 		guard let home, path == home || path.hasPrefix(home + "/") else { return path }
 		return "~" + path.dropFirst(home.count)
+	}
+
+	/// A path as the PC knows it: `~/work` is the folder in the home folder.
+	public func expanded(_ path: String) -> String {
+		guard let home, path == "~" || path.hasPrefix("~/") else { return path }
+		return home + path.dropFirst()
+	}
+
+	/// Folders a new terminal may start in: the home folder, then those the terminals and sessions are in, at most 8.
+	public var recentFolders: [String] {
+		var seen: Set<String> = []
+		let all = [home].compactMap(\.self) + terminals.map(\.cwd) + sessions.map(\.project)
+		return Array(all.filter { seen.insert($0).inserted }.prefix(8))
+	}
+
+	/// Starts a terminal in a folder, or in the home folder.
+	public func startTerminal(in folder: String?) async throws -> Terminal {
+		guard let folder = folder ?? home else { throw LinkError.refused("\(name) has not told its home folder yet.") }
+		return try await ask(.startTerminal(in: folder), for: StartedTerminal.self).terminal
 	}
 
 	/// The whole list comes as the answer, and what differs after that by itself; the answer takes its place among them.
@@ -443,14 +484,19 @@ public final class Remote {
 	/// closed by the computer (one that has as many sessions open for this app as it allows), broken while this
 	/// connection still counts as live, or answered and closed before the session told anything. The wait is the shared
 	/// core's: a follow counts as taken once the session tells something after its answer, and only then does it start
-	/// over. One this rule does not let go now sets no wait, and goes once the list lets it.
+	/// over. One this rule does not let go now sets no wait, and goes once the list or the proof lets it.
+	///
+	/// The session on screen does not wait for the list of a new connection: it is followed as soon as the PC has the
+	/// proof, under the number the list had before, one round trip earlier. One that ended meanwhile is refused, and the
+	/// list then tells where it went or that it ended. What the answer means is the session's to conclude, once its own
+	/// snapshot came (CONTRACT 3d), as for any follow.
 	private func follow(_ session: Session) {
 		guard mayFollow(session) else { return }
 		session.conversation.follow()
 	}
 
 	private func mayFollow(_ session: Session) -> Bool {
-		open[session.pid] === session && isCurrent && list[session.pid] != nil && !session.isCurrent
+		open[session.pid] === session && list[session.pid] != nil && !session.isCurrent && (isCurrent || state == .online && session.isOnScreen)
 	}
 
 	private func receive(_ event: Connection.Event) {
@@ -460,9 +506,11 @@ public final class Remote {
 			if next == .online {
 				connections += 1
 				problem = nil
-				// Sessions are followed again once the list of this connection has them.
+				onlineAt = .now
 				// The computer knows no view of the connection before.
 				for screen in Array(screens.values) { screen.connected() }
+				// The session on screen is followed at once; the others once the list of this connection has them.
+				for session in Array(open.values) where session.isOnScreen { follow(session) }
 			} else {
 				isCurrent = false
 				for session in open.values { session.conversation.lostConnection() }
@@ -478,6 +526,8 @@ public final class Remote {
 			change.apply(to: &terminalList)
 			sortTerminals()
 		case .screen(let step): screens[step.v]?.apply(step)
+		// One connection keeps their order: step `n` is the `n`th. One that came before the answer to `add` waits there.
+		case .signIn(let frame): signIns[frame.signIn, default: []].append(frame.step)
 		case .sessions(let change):
 			if let theme = change.theme { self.theme = theme }
 			change.apply(to: &list)
@@ -486,6 +536,7 @@ public final class Remote {
 			for (pid, next) in successors where list[pid].map({ $0.sessionId != next.conversation }) == true { successors[pid] = nil }
 			if !isCurrent {
 				isCurrent = true
+				LinkLog.note("link list ms=\(LinkLog.ms(since: onlineAt))")
 				warm()
 				if let startedAt {
 					let took = startedAt.duration(to: .now) / .seconds(1)

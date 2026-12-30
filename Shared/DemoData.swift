@@ -11,10 +11,10 @@
 			let ago = { (minutes: Double) in now - minutes * 60_000 }
 			let list = """
 				[{"pid":1,"name":"checkout","title":"💳 checkout: Fix the retry bug","project":"/home/a/storefront","status":"asking","since":\(ago(2)),"runningAgents":0,"controllable":true,"dialog":{"type":"extension_ui_request","method":"form_fields","id":"q","form":{"cards":[],"sections":[{"title":[{"text":"Retry failed payments automatically, or let the customer confirm first?"}],"fieldset":true,"blocks":[{"kind":"field","field":{"kind":"choice","name":"q","multi":false,"select":false,"other":true,"label":[],"required":false,"options":[{"value":"Customer confirms first","label":[{"text":"Customer confirms first: sends an email with a payment link"}],"checked":false,"disabled":false},{"value":"Retry automatically","label":[{"text":"Retry automatically: up to 3 times in 24 hours"}],"checked":false,"disabled":false}]}}]}]}}},
-				{"pid":2,"name":"media","title":"🏎️ media: Speed up image pipeline","doing":"bash","output":"✓ resize keeps the aspect ratio\\n212 of 340 passed","model":"Opus 5.6","contextPercent":41,"cost":3.42,"todos":[2,5],"todo":"Move the suite to one shared pool","agents":[{"id":"PoolFinder","name":"scout"},{"id":"CiTimings","name":"scout"},{"id":"FixtureShrinker","name":"task"}],"project":"/home/a/media","status":"working","since":\(ago(4.2)),"runningAgents":3,"controllable":true,"line":"Run the media tests with the shared pool"},
+				{"pid":2,"sessionId":"demo-2","name":"media","title":"🏎️ media: Speed up image pipeline","doing":"bash","output":"✓ resize keeps the aspect ratio\\n212 of 340 passed","model":"Opus 5.6","contextPercent":41,"cost":3.42,"todos":[2,5],"todo":"Move the suite to one shared pool","agents":[{"id":"PoolFinder","name":"scout"},{"id":"CiTimings","name":"scout"},{"id":"FixtureShrinker","name":"task"}],"project":"/home/a/media","status":"working","since":\(ago(4.2)),"runningAgents":3,"controllable":true,"line":"Run the media tests with the shared pool"},
 				{"pid":3,"name":"mist","title":"🌫️ mist: Noise schedule sweep","doing":"thinking","model":"GPT 6.2 Astra","contextPercent":78,"cost":21.07,"project":"/home/a/mist","status":"working","since":\(ago(68)),"runningAgents":0,"controllable":true,"line":"Epoch 14 of 40, validation loss 0.0412"},
 				{"pid":4,"title":"🚄 TOKYO: Compare the rail passes","doing":"web_search","model":"Gemini 4 Neon","contextPercent":12,"project":"/home/a/trips","status":"working","since":\(ago(0.7)),"runningAgents":1,"controllable":true,"line":"Looking up JR East regional passes"},
-				{"pid":5,"name":"storefront","title":"🧾 storefront: Rename the billing module","model":"Opus 5.6","contextPercent":63,"cost":5.8,"project":"/home/a/storefront","status":"idle","since":\(ago(18)),"runningAgents":0,"controllable":true,"line":"Done. 14 files changed and every test passes."},
+				{"pid":5,"sessionId":"demo-5","supervisedBy":"demo-2","name":"storefront","title":"🧾 storefront: Rename the billing module","model":"Opus 5.6","contextPercent":63,"cost":5.8,"project":"/home/a/storefront","status":"idle","since":\(ago(18)),"runningAgents":0,"controllable":true,"line":"Done. 14 files changed and every test passes."},
 				{"pid":6,"title":"💶 BUDGET: Move the trip sheet to euros","model":"Sonnet 5.6","contextPercent":22,"project":"/home/a/trips","status":"idle","since":\(ago(130)),"runningAgents":0,"controllable":true,"line":"Totals now use euros."},
 				{"pid":7,"name":"linux","title":"🐧 linux: Clean up the dotfiles","model":"Opus 5.6","contextPercent":9,"project":"/home/a/dotfiles","status":"idle","problem":"Antigravity CLI is not signed in. Run `agy` in a desktop terminal and sign in with Google.","since":\(ago(300)),"runningAgents":0,"controllable":true,"line":"Removed three unused aliases."},
 				{"pid":8,"name":"headset","title":"🥽 headset: Find the lens distortion","project":"/home/a/headset","status":"idle","since":\(ago(1500)),"runningAgents":0,"controllable":false}]
@@ -24,8 +24,8 @@
 				{"at":0,"accounts":[
 				{"provider":"anthropic","label":"ana@example.com","credentialId":1,"limits":[{"label":"5 hours","left":84,"resetsAt":\(ahead(3.2))},{"label":"Week","left":71,"resetsAt":\(ahead(90))},{"label":"7 Day (Fable)","family":"fable","left":12,"resetsAt":\(ahead(90))}],"familyHolds":[{"family":"fable"}]},
 				{"provider":"anthropic","label":"studio@example.com","credentialId":2,"hold":{"until":\(ahead(13))},"limits":[{"label":"5 hours","left":100},{"label":"Week","left":38,"resetsAt":\(ahead(31))}]},
-				{"provider":"anthropic","label":"old@example.com","credentialId":3,"problem":"The sign-in expired. Run /login on your PC.","limits":[]},
-				{"provider":"anthropic","label":"key ending in 4f2a","credentialId":4,"isKey":true,"limits":[]},
+				{"provider":"anthropic","label":"old@example.com","credentialId":3,"hold":{},"problem":"The sign-in expired.","limits":[]},
+				{"provider":"anthropic","label":"key ending in 4f2a","credentialId":4,"isKey":true,"hold":{},"limits":[]},
 				{"provider":"openai-codex","label":"ana@example.com","credentialId":5,"blocks":[{"scope":"","until":\(ahead(1.4))}],"limits":[{"label":"5 hours","left":0,"resetsAt":\(ahead(1.4))},{"label":"Week","left":46,"resetsAt":\(ahead(60))}]},
 				{"provider":"antigravity-cli","label":"ana@example.com","credentialId":6,"limits":[{"label":"Gemini 5 hours","left":93,"resetsAt":\(ahead(4))},{"label":"Gemini week","left":88,"resetsAt":\(ahead(120))},{"label":"Claude and GPT 5 hours","left":100,"family":"Claude and GPT"},{"label":"Claude and GPT week","left":99,"family":"Claude and GPT","resetsAt":\(ahead(140))}]},
 				{"provider":"antigravity-cli","label":"studio@example.com","credentialId":7,"problem":"Signed out of Google","limits":[]}]}
@@ -33,11 +33,11 @@
 			let turns = ProcessInfo.processInfo.environment["OMP_TURNS"].flatMap(Double.init)
 			let remote = Remote(
 				demo: try! JSONDecoder().decode([HubSession].self, from: Data(list.utf8)).filter { !name.hasPrefix("/") && turns == nil || $0.pid == 2 }, usage: try! JSONDecoder().decode(Usage.self, from: Data(usage.utf8)))
-			remote.demo(features: ["folders"], home: "/home/a")
+			remote.demo(features: ["folders", "supervise"], home: "/home/a")
 			// What the computer has under its home, for the panel of what is new.
 			let folders = ["/home/a/media", "/home/a/mist", "/home/a/storefront", "/home/a/trips", "/home/a/headset", "/home/a/dotfiles", "/home/a/src", "/home/a/src/omoi", "/home/a/src/omoi-ios", "/home/a/src/omp-sync", "/home/a/src/office"]
 			let recent = #"{"projects":[{"cwd":"/home/a/media","at":\#(ago(4))},{"cwd":"/home/a/storefront","at":\#(ago(18))},{"cwd":"/home/a/src/omoi","at":\#(ago(40))},{"cwd":"/home/a/mist","at":\#(ago(68))},{"cwd":"/home/a/trips","at":\#(ago(130))}],"sessions":[{"sessionId":"s1","title":"Rename the billing module","cwd":"/home/a/storefront","at":\#(ago(18))},{"sessionId":"s2","title":"Move the trip sheet to euros","cwd":"/home/a/trips","at":\#(ago(130))}]}"#
-			remote.demoAnswer = { request in
+			remote.demoAnswer = { [unowned remote] request in
 				switch request.op {
 				case "recent": Data(recent.utf8)
 				case "folders":
@@ -49,12 +49,14 @@
 					}
 				case "usage": Data(usage.utf8)
 				case "settings": ProcessInfo.processInfo.environment["OMP_SETTINGS"].flatMap { try? Data(contentsOf: URL(filePath: $0)) }
-				case "signIn" where request.accepted != true: Data(#"{"warning":"Google does not support this use of its subscription. It may limit or close an account that is used this way."}"#.utf8)
-				case "signIn": Data(#"{"id":"1","url":"https://example.com"}"#.utf8)
-				case "signInCode": Data("{}".utf8)
+				case "providers": Data(Scripted.providers.utf8)
+				case "add": Scripted.started(on: remote)
+				case "signInReply": Scripted.answered(on: remote)
+				case "use", "hold", "unblock", "signOut", "signInCancel": Data("{}".utf8)
 				default: nil
 				}
 			}
+			remote.demo(providers: try! JSONDecoder().decode([Provider].self, from: Data(Scripted.providers.utf8)))
 			if let turns { remote.demoTurns(2, every: turns) }
 			let time = { (seconds: Double) in Date.now.addingTimeInterval(seconds).ISO8601Format(.iso8601.year().month().day().time(includingFractionalSeconds: true)) }
 			let past = """

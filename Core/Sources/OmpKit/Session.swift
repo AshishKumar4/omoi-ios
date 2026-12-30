@@ -156,7 +156,7 @@ extension Outcome {
 	let connection: Connection
 	let copy: LocalCopy
 	/// Whether it may be followed now: the one rule of following is `Remote`'s. A follow that may not go now goes when the
-	/// list lets it, and sets no wait.
+	/// list or the proof lets it, and sets no wait.
 	var mayFollow: () -> Bool = { false }
 	/// The calls on their way to the connection, one after another in the order the core made them.
 	private var sending: Task<Void, Never>?

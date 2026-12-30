@@ -127,6 +127,10 @@ import SwiftUI
 		shootSheet("sheet-changes", wanted: SheetSize.changes) { AnyView(ChangesSheet(session: media)) }
 		shootSheet("sheet-todos", wanted: SheetSize.todos) { AnyView(TodosSheet(session: media)) }
 		shootSheet("sheet-usage", wanted: SheetSize.usage) { AnyView(UsageSheet(computer: sheets)) }
+		shootSheet("sheet-usage-adding", wanted: SheetSize.usage) {
+			sheets.remote.demo(signIn: "demo", steps: Scripted.signInSteps)
+			return AnyView(UsageSheet(computer: sheets, adding: "anthropic", signIn: "demo"))
+		}
 		shootSheet("sheet-add-computer", wanted: SheetSize.addComputer) { AnyView(FirstStart(desk: Desk(computers: [sheets])) {}) }
 		shootSheet("sheet-pair", size: CGSize(width: 520, height: 520)) { AnyView(PairSheet(desk: Desk(computers: [sheets]))) }
 		shootSheet("shortcuts", size: CGSize(width: 480, height: 620)) { AnyView(ShortcutsView()) }
