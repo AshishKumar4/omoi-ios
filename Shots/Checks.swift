@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -784,6 +784,79 @@ import SwiftUI
 		guard told.isEmpty else { return fail("live", told.joined(separator: "; ")) }
 		print("check live: ok, \(steps) steps over \(live.count) messages")
 		return true
+	}
+
+	/// A drag selects from the letter it begins at to the one it is at: past the end of a line to the end of that line, not
+	/// of its paragraph; from beside the text as well; and over rows that scroll away under it.
+	private static func aDragSelectsWhatItCovers() -> Bool {
+		let (window, _, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let scroll else { return fail("select", "no conversation shows") }
+		func shown() -> [PieceView] {
+			(window.contentView?.descendants(PieceView.self) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.height == $0.bounds.height && $0.text.length > 300 }
+				.sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
+		}
+		guard let piece = shown().last, let selecting = piece.selecting else { return fail("select", "no whole paragraph shows") }
+		let whole = piece.text.string as NSString
+		let lines = piece.rects(of: NSRange(location: 0, length: whole.length))
+		guard lines.count > 3 else { return fail("select", "the paragraph has \(lines.count) lines, too few to tell") }
+		func at(_ x: CGFloat, line: Int) -> CGPoint { piece.convert(CGPoint(x: x, y: lines[line].midY), to: nil) }
+		func drag(_ points: [CGPoint]) {
+			for (index, point) in points.enumerated() {
+				let type: NSEvent.EventType = index == 0 ? .leftMouseDown : .leftMouseDragged
+				post(type, at: point, in: window)
+			}
+			post(.leftMouseUp, at: points[points.count - 1], in: window)
+			while let next = NSApp.nextEvent(matching: .any, until: .now + 0.2, inMode: .default, dequeue: true) { NSApp.sendEvent(next) }
+		}
+		let ends = lines.map { line in piece.index(at: CGPoint(x: line.maxX - 1, y: line.midY)) }
+		let from = piece.index(at: CGPoint(x: 60, y: lines[0].midY))
+		var failed: [String] = []
+		func expect(_ what: String, _ range: NSRange) {
+			let (found, wanted) = (selecting.selected, whole.substring(with: range))
+			if abs((found as NSString).length - range.length) > 1 || !wanted.hasPrefix(found.prefix(20)) {
+				failed.append("\(what): \((found as NSString).length) letters from “\(found.prefix(24))”, not \(range.length) from “\(wanted.prefix(24))”")
+			}
+			selecting.letGo()
+		}
+
+		// To the right of the text, at the height of its second line.
+		drag([at(60, line: 0), at(piece.bounds.width + 30, line: 1)])
+		expect("past the end of a line", NSRange(location: from, length: ends[1] - from))
+		// Back up, to the left of it.
+		drag([at(60, line: 2), at(-30, line: 1)])
+		let (begin, stop) = (piece.index(at: CGPoint(x: 0, y: lines[1].midY)), piece.index(at: CGPoint(x: 60, y: lines[2].midY)))
+		expect("before the start of a line", NSRange(location: begin, length: stop - begin))
+		// Begun beside the text.
+		drag([at(piece.bounds.width + 60, line: 0), at(piece.bounds.width + 50, line: 0), at(60, line: 2)])
+		expect("begun beside the text", NSRange(location: ends[0], length: stop - ends[0]))
+
+		// What the drag began in scrolls away, and stays selected.
+		guard let first = shown().first else { return fail("select", "nothing shows to scroll from") }
+		let start = first.convert(CGPoint(x: 60, y: 8), to: nil)
+		let begun = (first.text.string as NSString).substring(from: first.index(at: CGPoint(x: 60, y: 8)))
+		selecting.begin(at: start, in: scroll)
+		let clip = scroll.contentView
+		for _ in 0..<12 {
+			clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 200)))
+			scroll.reflectScrolledClipView(clip)
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.03)
+			selecting.drag(to: clip.convert(CGPoint(x: clip.bounds.midX, y: clip.bounds.minY + 40), to: nil), in: scroll)
+		}
+		let all = selecting.selected
+		if !all.contains("Message") || all.count < 4000 { failed.append("over rows that scrolled away: \(all.count) letters") }
+		let before = (first.text.string as NSString).length - (begun as NSString).length
+		if before == 0 { failed.append("the drag did not begin inside a paragraph") }
+		selecting.letGo()
+		guard failed.isEmpty else { return fail("select", failed.joined(separator: "; ")) }
+		print("check select: ok")
+		return true
+	}
+
+	private static func post(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) {
+		guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
+		NSApp.postEvent(event, atStart: false)
 	}
 
 	private static func longConversation() -> (NSWindow, Remote, NSScrollView?, String) {
