@@ -40,8 +40,9 @@ public struct Endpoint: Codable, Hashable, Sendable {
 	}
 }
 
-/// How to reach the PC. Asked before every connection, since a network can need work first.
-public typealias NetworkPath = @Sendable () async throws -> URLSessionConfiguration
+/// How to reach the PC. Asked before every try, since a network can need work first: `misses` is the number of tries in
+/// a row that got no greeting, after which the app's own tailnet mends its way (1) or starts anew (2 and more).
+public typealias NetworkPath = @Sendable (_ misses: Int) async throws -> URLSessionConfiguration
 
 /// One compressed TLS WebSocket to the PC.
 struct Socket: Sendable {
@@ -99,16 +100,29 @@ struct Socket: Sendable {
 	}
 }
 
-/// A paired PC: its socket, and the proof that this is the phone it knows.
+/// A paired PC: its socket, which the PC greeted, and the proof that this is the phone it knows.
 struct PairedLink: Link {
 	let pc: PairedPC
 	let key: any DeviceKey
 	let socket: Socket
+	/// What the PC gave this connection to sign.
+	let nonce: String
 
-	func open() async throws {
-		guard let nonce = try await Greeting.first(from: socket).nonce else { throw LinkError.protocolMismatch }
-		try await socket.send(Proof(pc, key: key, nonce: nonce))
+	/// A socket to the PC, as far as its greeting: before anything proves itself, since the PC lets a newer connection of
+	/// this phone replace the older one.
+	static func reach(_ pc: PairedPC, key: any DeviceKey, configuration: URLSessionConfiguration) async throws -> PairedLink {
+		let socket = try Socket(pc.endpoint, configuration: configuration)
+		do {
+			let greeting = try await withTaskCancellationHandler { try await Greeting.first(from: socket) } onCancel: { socket.close() }
+			guard let nonce = greeting.nonce else { throw LinkError.protocolMismatch }
+			return PairedLink(pc: pc, key: key, socket: socket, nonce: nonce)
+		} catch {
+			socket.close()
+			throw error
+		}
 	}
+
+	func open() async throws { try await socket.send(Proof(pc, key: key, nonce: nonce)) }
 
 	func send(_ json: Data) async throws { try await socket.send(json) }
 	func receive() async throws -> Data { try await socket.receive() }

@@ -47,6 +47,8 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	public var asks: String?
 	/// False for a session of an older omp, which can be read but not written to.
 	public var controllable: Bool
+	/// The conversation that supervises it.
+	public var supervisedBy: String?
 
 	public var id: Int { pid }
 	public var label: Title { Title(title, name: name, folder: folder) }
@@ -130,6 +132,10 @@ public struct HubRequest: Encodable, Sendable {
 	public var v: String?
 	public var from: Int?
 	public var to: Int?
+	/// Who gets a supervisor, whom, and the one the user saw it under: conversations, nil for none.
+	public var conversation: String?
+	public var supervisor: String?
+	public var prior: String?
 
 	public static let usage = HubRequest(op: "usage")
 	/// The computer's folders for what is typed: those that begin so, or, after a `/`, that folder and those in it.
@@ -159,6 +165,10 @@ public struct HubRequest: Encodable, Sendable {
 	public static func report(_ name: String, _ text: String) -> Self { .init(op: "report", name: name, value: .string(text)) }
 	/// Ends it only while it still shows that conversation.
 	public static func end(_ pid: Int, showing sessionId: String?) -> Self { .init(op: "end", pid: pid, sessionId: sessionId) }
+	/// Another conversation supervises this one from now on, or none does.
+	public static func supervise(_ conversation: String, by supervisor: String?, prior: String?) -> Self {
+		.init(op: "supervise", conversation: conversation, supervisor: supervisor, prior: prior)
+	}
 	public static func set(_ setting: String, to value: JSONValue) -> Self { .init(op: "set", setting: setting, value: value) }
 	/// Sets an account aside, for good or until then; for all models or one family.
 	public static func hold(_ provider: String, _ credentialId: Int, until: Date? = nil, family: String? = nil) -> Self {

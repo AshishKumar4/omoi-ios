@@ -16,22 +16,21 @@ struct TerminalStage: View {
 	@Environment(\.dismiss) private var dismiss
 	@Environment(\.scenePhase) private var phase
 	@Environment(\.openURL) private var openURL
-	@State private var control: TerminalControl
+	/// All that is not drawing: the pane that shows, its screen and size, the key row's Ctrl and Alt, what is typed.
+	@State private var phone: PhoneTerminal
 	@State private var model = TerminalScreenModel()
-	@State private var latch = KeyLatch()
-	/// The pane on the screen, once the user went to another one.
-	@State private var shown: String?
-	@State private var screen: Screen?
 	@AppStorage("terminal.fontSize") private var fontSize = 12.0
 
 	init(remote: Remote, terminalID: String, paneID: String?, startedHere: Bool, go: @escaping (Terminal) -> Void = { _ in }) {
 		(self.remote, self.terminalID, self.paneID, self.startedHere, self.go) = (remote, terminalID, paneID, startedHere, go)
-		_control = State(initialValue: TerminalControl(remote: remote))
+		_phone = State(initialValue: PhoneTerminal(remote: remote, terminalID: terminalID, pane: paneID, startedHere: startedHere))
 	}
 
-	private var terminal: Terminal? { remote.terminals.first { $0.id == terminalID } }
-	private var pane: Terminal.Pane? { terminal.flatMap { terminal in terminal.panes.first { $0.id == (shown ?? paneID) } ?? terminal.activePane } }
-	private var keys: TmuxKeys { control.keys }
+	private var terminal: Terminal? { phone.terminal }
+	private var pane: Terminal.Pane? { phone.pane }
+	private var screen: Screen? { phone.screen }
+	private var control: TerminalControl { phone.control }
+	private var keys: TmuxKeys { phone.keys }
 
 	var body: some View {
 		VStack(spacing: 0) {
@@ -43,7 +42,7 @@ struct TerminalStage: View {
 			.overlay(alignment: .bottomTrailing) { if model.isBack { toTheEnd } }
 			.overlay(alignment: .bottom) { if let notice = keys.notice { Notice(text: notice) { keys.say(nil) }.padding(.bottom, 12) } }
 			.padding(.top, Stage.top - 4)
-			KeyRow(latch: latch, bindings: keys.bindings, hasKeyboard: model.hasKeyboard, send: type, tmux: act, paste: paste) {
+			KeyRow(latch: phone.latch, bindings: keys.bindings, hasKeyboard: model.hasKeyboard, send: type, tmux: act, paste: paste) {
 				if model.hasKeyboard { model.hideKeyboard() } else { model.showKeyboard() }
 			}
 		}
@@ -60,18 +59,21 @@ struct TerminalStage: View {
 		} message: { link in
 			Text(link.absoluteString)
 		}
-		.task(id: pane?.id) { await show(pane) }
-		.task(id: [remote.isCurrent ? "on" : "off", terminal?.server ?? ""]) { if let terminal { await keys.load(for: terminal, from: remote) } }
-		.onAppear { model.isOnScreen = true }
+		.task(id: [pane?.id ?? "", screen?.pane.id ?? ""]) { await show() }
+		.task(id: [remote.isCurrent ? "on" : "off", terminal?.server ?? ""]) { await phone.loadKeys() }
+		.onAppear {
+			model.isOnScreen = true
+			phone.appear()
+		}
 		// Leaving gives the size back, and nothing of it runs in the background.
 		.onDisappear {
 			model.isOnScreen = false
-			screen?.close()
+			phone.leave()
 		}
 		.onChange(of: phase) { _, phase in
 			switch phase {
-			case .background: screen?.close()
-			case .active: if let screen, screen.view == nil, screen.ended == nil { screen.reopen() }
+			case .background: phone.background()
+			case .active: phone.active()
 			default: break
 			}
 		}
@@ -107,7 +109,7 @@ struct TerminalStage: View {
 	}
 
 	@ViewBuilder private var menu: some View {
-		if let screen, !screen.sizes, screen.view != nil { Button("Fit to This iPhone", systemImage: "iphone") { screen.takeSize() } }
+		if let screen, !screen.sizes, screen.view != nil { Button("Fit to This iPhone", systemImage: "iphone") { phone.fit() } }
 		Button("Larger Text", systemImage: "textformat.size.larger") { fontSize = min(fontSize + 1, 26) }
 		Button("Smaller Text", systemImage: "textformat.size.smaller") { fontSize = max(fontSize - 1, 7) }
 		if let terminal {
@@ -118,21 +120,14 @@ struct TerminalStage: View {
 
 	/// What the screen waits for, or why it shows no program: one line at its top, or in its middle when nothing is left.
 	@ViewBuilder private var condition: some View {
-		if terminal == nil, remote.isCurrent {
-			Gone(text: "This terminal is closed.", action: ("Back", { dismiss() }))
-		} else if let ended = screen?.ended {
-			// Swift 6.4.4 breaks on this as one expression: a closed pane has nothing to show again.
-			if ended == "closed" {
-				Gone(text: "This pane is closed.", action: nil)
-			} else {
-				Gone(text: ended == "changed" ? "It runs something else now." : ended, action: ("Show It Again", { if let screen { screen.reopen(pane) } }))
-			}
-		} else if !remote.isCurrent {
-			WaitLine(text: "\(remote.name) is not reached. Nothing typed is sent until it is back.", busy: false)
-		} else if let screen, !screen.hasShown {
-			WaitLine(text: "Opening the terminal", busy: true)
-		} else if let screen, let fits = model.fits, !screen.sizes, screen.columns > fits.columns {
-			Button { screen.takeSize() } label: {
+		switch phone.condition(fitting: model.fits?.columns) {
+		case .closed: Gone(text: "This terminal is closed.", action: ("Back", { dismiss() }))
+		case .ended(let text, canShowAgain: true): Gone(text: text, action: ("Show It Again", { phone.showAgain() }))
+		case .ended(let text, canShowAgain: false): Gone(text: text, action: nil)
+		case .unreached(let text): WaitLine(text: text, busy: false)
+		case .opening: WaitLine(text: "Opening the terminal", busy: true)
+		case .atOtherSize:
+			Button { phone.fit() } label: {
 				HStack(spacing: 6) {
 					Text("At the size of your PC").foregroundStyle(Color.quiet)
 					Text("Fit to this iPhone").foregroundStyle(Color.accent).bold()
@@ -144,6 +139,7 @@ struct TerminalStage: View {
 			}
 			.buttonStyle(.plain)
 			.padding(.top, 8)
+		case nil: EmptyView()
 		}
 	}
 
@@ -163,62 +159,32 @@ struct TerminalStage: View {
 
 	// MARK: What it does
 
-	/// The pane's screen, made anew for another pane: started here, it has the phone's size.
-	private func show(_ pane: Terminal.Pane?) async {
-		guard let pane else { return }
-		if screen?.pane.id == pane.id { return }
-		screen?.close()
-		screen = Screen(pane, in: remote, sizes: startedHere)
-		guard startedHere else { return }
-		// Ready to type at once, once the screen is in its window.
+	/// The screen of the pane that shows: started here, the keyboard comes up, once the screen is in its window.
+	private func show() async {
+		guard phone.show(), startedHere else { return }
 		try? await Task.sleep(for: .milliseconds(350))
 		model.showKeyboard()
 	}
 
-	/// What was typed, with Ctrl and Alt of the row, through the user's tmux keys to the program.
-	private func type(_ input: ScreenInput) {
-		let input = latch.apply(to: input)
-		guard let screen else { return }
-		if !control.type(input, in: screen, act: { action, _ in act(action) }) { refused() }
-	}
+	private func type(_ input: ScreenInput) { phone.type(input, open: open, own: own) }
 
-	private func send(_ input: ScreenInput) {
-		if screen?.send([input]) != true { refused() }
-	}
+	private func paste(_ text: String) { phone.paste(text, open: open, own: own) }
 
-	private func refused() {
-		keys.say(remote.isCurrent ? "Not sent: the terminal is not open yet." : "Not sent: \(remote.name) is not reached.")
-	}
+	private func act(_ action: TmuxKeys.Action) { phone.act(action, open: open, own: own) }
 
-	private func paste(_ text: String) {
-		guard !text.isEmpty else { return }
-		type(.paste(text))
-	}
+	/// Another window of the PC, in the place of this one.
+	private func open(_ other: Terminal) { go(other) }
 
-	private func act(_ action: TmuxKeys.Action) {
-		guard let terminal, let screen else { return }
-		control.act(action, on: screen, of: terminal) { [model, go] other in
-			// Only while this screen is still the one shown.
-			if model.isOnScreen { go(other) }
-		} own: { action in
-			switch action {
-			case .sendPrefix: if let prefix = keys.bindings?.prefix { send(.key(prefix)) }
-			case .sidebar: dismiss()
-			case .copyMode: model.hideKeyboard()
-			// One pane shows at a time: the next and the one before, as the map goes.
-			case .pane(.next), .pane(.side(.right)), .pane(.side(.down)): step(1)
-			case .pane(.previous), .pane(.side(.left)), .pane(.side(.up)): step(-1)
-			default: break
-			}
+	/// What only the screen around can do.
+	private func own(_ action: TmuxKeys.Action) {
+		switch action {
+		case .sidebar: dismiss()
+		case .copyMode: model.hideKeyboard()
+		default: break
 		}
 	}
 
-	/// The next pane of the window, or the one before.
-	private func step(_ by: Int) {
-		guard let terminal, terminal.panes.count > 1 else { return }
-		let here = terminal.panes.firstIndex { $0.id == pane?.id } ?? 0
-		shown = terminal.panes[(here + by + terminal.panes.count) % terminal.panes.count].id
-	}
+	private func step(_ by: Int) { phone.step(by) }
 }
 
 /// The panes of a window as tmux lays them out, small, the one on the screen filled.

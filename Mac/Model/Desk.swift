@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import OmpKit
@@ -142,7 +143,18 @@ enum Place: Codable, Hashable {
 
 	func start() async {
 		for computer in computers { await computer.remote.start() }
+		guard waking == nil else { return }
+		// After a sleep, a connection can be dead without a word, and the watches would take seconds to find out: each
+		// computer is asked at once, with another connection reached beside it.
+		waking = Task { [weak self] in
+			for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
+				guard let self else { return }
+				for computer in computers { await computer.remote.check() }
+			}
+		}
 	}
+
+	@ObservationIgnored private var waking: Task<Void, Never>?
 
 	func computer(_ id: String) -> Computer? { computers.first { $0.id == id } }
 

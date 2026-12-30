@@ -1,32 +1,6 @@
 import OmpKit
 import SwiftUI
 
-/// Ctrl and Alt of the key row: they stay for the next key, and a second tap holds them until a third.
-@MainActor @Observable final class KeyLatch {
-	enum State {
-		case off, once, held
-
-		var next: Self {
-			switch self {
-			case .off: .once
-			case .once: .held
-			case .held: .off
-			}
-		}
-	}
-
-	var control = State.off
-	var alt = State.off
-
-	/// What a key is with Ctrl and Alt as they stand; one that stays for one key is let go after it.
-	func apply(to input: ScreenInput) -> ScreenInput {
-		let applied = input.modified(control: control != .off, alt: alt != .off)
-		if control == .once { control = .off }
-		if alt == .once { alt = .off }
-		return applied
-	}
-}
-
 /// The keys a phone's keyboard lacks, in a row above it: Esc, Tab, Ctrl and Alt, the arrows, the signs a shell needs,
 /// paste, and the user's tmux keys in words.
 struct KeyRow: View {

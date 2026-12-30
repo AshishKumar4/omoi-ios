@@ -8,6 +8,11 @@ struct OmoiApp: App {
 	private let desk = Desk.shared
 	private let look = Look.shared
 
+	init() {
+		// What the connections do, for a measure of how fast the Mac gets back to its computers.
+		LinkLog.write(to: URL.libraryDirectory.appending(path: "Logs/Omoi/link.log"))
+	}
+
 	var body: some Scene {
 		WindowGroup("Omoi", id: "desk") {
 			DeskWindow(desk: desk)

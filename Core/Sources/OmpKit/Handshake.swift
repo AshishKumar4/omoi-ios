@@ -78,13 +78,13 @@ private struct PairRequest: Encodable {
 
 /// Pairs this phone.
 public func pair(
-	_ code: PairingCode, as name: String, key: some DeviceKey, network: NetworkPath = { .ephemeral },
+	_ code: PairingCode, as name: String, key: some DeviceKey, network: NetworkPath = { _ in .ephemeral },
 	progress: @Sendable (PairingStep) async -> Void
 ) async throws -> PairedPC {
 	guard let secret = Data(base64URL: code.secret) else { throw LinkError.protocolMismatch }
 	let endpoint = Endpoint(host: code.host, port: code.port, fingerprint: code.fingerprint)
 	await progress(.joining)
-	let configuration = try await network()
+	let configuration = try await network(0)
 	await progress(.connecting)
 	let socket = try Socket(endpoint, configuration: configuration)
 	defer { socket.close() }

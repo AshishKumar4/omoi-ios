@@ -84,11 +84,22 @@ public actor Connection {
 
 	public nonisolated let events: AsyncStream<Event>
 	private let emit: AsyncStream<Event>.Continuation
-	private let opening: Opening
+	/// Makes a try, given the tries in a row that got no greeting before it.
+	private let opening: @Sendable (_ misses: Int) async throws -> any Link
+	/// After each of these without a greeting, one more try starts beside the ones before.
+	private let racing: [Duration]
 	private let watches: Watch
 	private var link: (any Link)?
-	/// The connection that is being made.
-	private var attempt: (link: any Link, since: ContinuousClock.Instant)?
+	/// Since when the link is live.
+	private var live = ContinuousClock.now
+	/// The connection being made: its tries, and since when.
+	private var attempt: (reaching: Task<any Link, any Error>, since: ContinuousClock.Instant)?
+	/// A connection reached beside a check of the live one: taken at once if that one does not answer.
+	private var spare: Task<any Link, any Error>?
+	/// Tries in a row that got no greeting (`NetworkPath`).
+	private var misses = 0
+	/// Connections in a row that did not become live: the wait before the next one doubles with each.
+	private var failures = 0
 	/// The way out of the phone: the interface it uses first, and the routers behind it.
 	private struct Route: Equatable {
 		let leadsOut: Bool
@@ -117,15 +128,25 @@ public actor Connection {
 	private var heard = ContinuousClock.now
 	private var watching: Task<Void, Never>?
 
+	/// One try at a time: a process, or a link of a test.
 	public init(watching watches: Watch, opening: @escaping Opening) {
+		self.init(watching: watches, racing: []) { _ in try await opening() }
+	}
+
+	init(watching watches: Watch, racing: [Duration], opening: @escaping @Sendable (_ misses: Int) async throws -> any Link) {
 		self.watches = watches
+		self.racing = racing
 		self.opening = opening
 		(events, emit) = AsyncStream.makeStream()
 	}
 
-	/// A paired PC over its TLS WebSocket.
-	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
-		self.init(watching: [.route, .silence]) { PairedLink(pc: pc, key: key, socket: try Socket(pc.endpoint, configuration: try await network())) }
+	/// A paired PC over its TLS WebSocket. A try whose greeting has not come after 1.2 s (about seven in ten that come
+	/// at all come by then, over the relay) gets a second beside it, and one whose has not after 3.5 s a third: measured
+	/// returns waited 1 s, 5 s and 10 s and more on a path that a new try finds working.
+	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { _ in .ephemeral }) {
+		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500)]) { misses in
+			try await PairedLink.reach(pc, key: key, configuration: try await network(misses))
+		}
 	}
 
 	public func start() {
@@ -160,7 +181,7 @@ public actor Connection {
 					while !Task.isCancelled {
 						try? await Task.sleep(for: .seconds(2))
 						// Over a relay, a packet after a pause was seen to take up to 5 seconds.
-						if await self.isInDoubt { await self.check(within: 6) }
+						if await self.isInDoubt { await self.check(within: 6, beside: await self.isSilent) }
 					}
 				}
 			}
@@ -170,8 +191,10 @@ public actor Connection {
 	/// Nothing comes from the PC, or something was asked and no answer comes: what the PC tells by itself does not show
 	/// that it still hears the phone.
 	private var isInDoubt: Bool {
-		link != nil && (heard.duration(to: .now) > .seconds(8) || waiting.values.contains { $0.since.duration(to: .now) > .seconds(3) })
+		isSilent || link != nil && waiting.values.contains { $0.since.duration(to: .now) > .seconds(3) }
 	}
+
+	private var isSilent: Bool { link != nil && heard.duration(to: .now) > .seconds(8) }
 
 	/// Ends the connection, as when the app goes to the background.
 	public func stop() {
@@ -180,35 +203,60 @@ public actor Connection {
 		watching?.cancel()
 		watching = nil
 		pause?.cancel()
+		letGoOfSpare()
 		drop()
 		set(.offline)
 	}
 
-	/// The phone woke up or changed networks: find out now whether the connection still works.
-	public func check(within seconds: Double = 1.5) async {
+	/// The phone woke up or changed networks: find out now whether the connection still works. What failed before does
+	/// not make the next try wait.
+	/// - Parameter beside: another connection is reached while the live one is asked. Not for a request that is only
+	///   slow while the PC still tells things: that would make a connection every two seconds of it.
+	public func check(within seconds: Double = 1.5, beside: Bool = true) async {
 		pause?.cancel()
+		failures = 0
 		guard let link else {
 			// One that began before the phone slept or on another network may never get further.
-			if let attempt, attempt.since.duration(to: .now) > .seconds(3) { attempt.link.close() }
+			if let attempt, attempt.since.duration(to: .now) > .seconds(3) { attempt.reaching.cancel() }
 			return
 		}
 		// While the app runs, a silence ends long before this: it slept, and iOS took the connection away meanwhile.
 		// Asking it first would only cost the time until no answer comes.
-		if watches.contains(.silence), heard.duration(to: .now) > .seconds(60) { return link.close() }
-		if await link.answers(within: seconds) { heard = .now }
+		if watches.contains(.silence), heard.duration(to: .now) > .seconds(60) {
+			LinkLog.note("link check silent=\(LinkLog.ms(since: heard) / 1000)s")
+			return link.close()
+		}
+		// Another connection is reached while the live one is asked (make before break): if that does not answer, the
+		// next goes on over this one at once. One not needed is closed before it proves anything.
+		let start = ContinuousClock.now
+		if beside, spare == nil { spare = Task { try await reach(counting: false) } }
+		let reaching = spare
+		let answers = await link.answers(within: seconds)
+		LinkLog.note("link check ping=\(answers ? "ok" : "dead") ms=\(LinkLog.ms(since: start))\(reaching == nil ? "" : answers ? " spare=closed" : " spare=kept")")
+		if answers {
+			heard = .now
+			if let reaching, spare == reaching { letGoOfSpare() }
+		}
+	}
+
+	private func letGoOfSpare() {
+		guard let spare else { return }
+		self.spare = nil
+		spare.cancel()
+		Task { try? await spare.value.close() }
 	}
 
 	private func run() async {
-		var failures = 0
 		while !Task.isCancelled {
 			set(.connecting)
 			do {
 				try await connect()
 				try await receive()
-				// Only now has the PC let us in: one that hangs up at once is not asked again right away.
+				// Only now has the PC let us in.
 				failures = 0
 				while !Task.isCancelled { try await receive() }
 			} catch {
+				if link != nil { LinkLog.note("link lost after=\(LinkLog.ms(since: live))ms") }
 				// Stopped: the link may already be that of the next start.
 				if Task.isCancelled { return }
 				drop()
@@ -224,30 +272,35 @@ public actor Connection {
 			if Task.isCancelled { return }
 			set(.offline)
 			failures += 1
-			let delay = min(0.25 * pow(2, Double(failures - 1)), 15)
+			// The first try again goes at once: a link that was live, or a check that found it dead, wants it back now.
+			let delay = failures < 2 ? 0 : min(0.25 * pow(2, Double(failures - 2)), 15)
 			pause = Task { try? await Task.sleep(for: .seconds(delay)) }
 			await pause?.value
 		}
 	}
 
 	private func connect() async throws {
-		let link = try await opening()
+		let since = ContinuousClock.now
+		// One reached beside a check of the link before is taken first.
+		let reaching = spare ?? Task { try await reach(counting: true) }
+		spare = nil
+		attempt = (reaching, since)
+		defer {
+			// After a stop, it may be that of the next start.
+			if attempt?.since == since { attempt = nil }
+		}
+		let link = try await withTaskCancellationHandler { try await reaching.value } onCancel: { reaching.cancel() }
+		misses = 0
 		if Task.isCancelled {
 			link.close()
 			throw CancellationError()
 		}
-		let since = ContinuousClock.now
-		attempt = (link, since)
 		// The system waits a minute for a network that takes nothing any more.
 		let limit = Task {
 			try await Task.sleep(for: .seconds(10))
 			link.close()
 		}
-		defer {
-			limit.cancel()
-			// After a stop, it may be that of the next start.
-			if attempt?.since == since { attempt = nil }
-		}
+		defer { limit.cancel() }
 		do {
 			try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() }
 			try Task.checkCancellation()
@@ -257,9 +310,71 @@ public actor Connection {
 		}
 		// Only now can others send: the PC refuses a phone whose first message is not the proof. What follows the proof is
 		// handled once it is accepted, so there is no need to wait for that.
+		LinkLog.note("link proved ms=\(LinkLog.ms(since: since))")
 		self.link = link
-		heard = .now
+		(heard, live) = (.now, .now)
 		set(.online)
+	}
+
+	/// The first try that reaches the computer. One with no greeting after each time of `racing` gets another beside it,
+	/// over a way the app's network mends first (`NetworkPath`); the first greeted is kept, and the others are closed
+	/// before they prove anything, since the PC lets a newer connection of this phone replace the older one.
+	/// - Parameter counting: its tries count as misses when none is greeted. Those of a spare do not: one let go because
+	///   the live link answered tells nothing of the way.
+	private func reach(counting: Bool) async throws -> any Link {
+		let (opening, before, start) = (opening, misses, ContinuousClock.now)
+		enum Try: Sendable {
+			case greeted(any Link, number: Int)
+			/// Nothing yet after a time of `racing`.
+			case due
+			case over
+		}
+		return try await withThrowingTaskGroup(of: Try.self) { group in
+			func begin(_ number: Int) {
+				LinkLog.note("link try n=\(number) misses=\(before + number)")
+				group.addTask { .greeted(try await opening(before + number), number: number) }
+			}
+			begin(0)
+			for after in racing {
+				group.addTask {
+					do { try await Task.sleep(until: start + after) } catch { return .over }
+					return .due
+				}
+			}
+			var (started, trying) = (1, 1)
+			var greeted: (any Link)?
+			var failure: (any Error)?
+			while let next = await group.nextResult() {
+				switch next {
+				case .success(.greeted(let link, let number)):
+					trying -= 1
+					guard greeted == nil else {
+						link.close()
+						continue
+					}
+					LinkLog.note("link hello try=\(number) ms=\(LinkLog.ms(since: start))")
+					greeted = link
+					group.cancelAll()
+				case .success(.due) where greeted == nil && trying > 0:
+					begin(started)
+					(started, trying) = (started + 1, trying + 1)
+				case .success: break
+				case .failure(let error):
+					trying -= 1
+					// The PC's own word ends them all; otherwise the first reason is the one to tell.
+					if case LinkError.refused = error {
+						failure = error
+						group.cancelAll()
+					} else if failure == nil {
+						failure = error
+					}
+					if trying == 0, greeted == nil { group.cancelAll() }
+				}
+			}
+			if counting { misses = greeted == nil ? before + started : 0 }
+			guard let greeted else { throw failure ?? CancellationError() }
+			return greeted
+		}
 	}
 
 	private func set(_ next: State) {
