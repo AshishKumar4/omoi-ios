@@ -8,7 +8,7 @@ import Synchronization
 /// message or takes one back by its number; and its session says so in its own `ready`, after each follow. Its session
 /// at rest takes a message at once, as an agent that starts a turn: taken, answered, written down. It gives its last
 /// entries with the follow and the earlier ones a page at a time, as the PC does.
-nonisolated final class NumberedHub: Link, Sendable {
+nonisolated final class NumberedHub: OmpKit.Link, Sendable {
 	static let pid = 7
 
 	private struct Waiting {
