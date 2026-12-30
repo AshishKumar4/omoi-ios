@@ -386,27 +386,35 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
-	/// The list's table. In a Debug build it says once, with the stack, what lays it out or changes it while it asks its
-	/// delegate: the list's own changes are not it (its witness stayed silent while AppKit warned).
+	/// The list's table. It tells while it tiles or lays itself out, so that the list's answer to what that moves waits
+	/// until it is done. In a Debug build it also says once, with the stack, what lays it out or changes it while it asks
+	/// its delegate or lays itself out.
 	private final class Table: NSTableView {
 		var isAsking: () -> Bool = { false }
+		/// It tiles or lays itself out now.
+		private(set) var busy = 0
+
+		override func tile() {
+			witness("tile")
+			busy += 1
+			defer { busy -= 1 }
+			super.tile()
+		}
+
+		override func layout() {
+			witness("layout")
+			busy += 1
+			defer { busy -= 1 }
+			super.layout()
+		}
 
 		#if DEBUG
 			private static var isWitnessed = false
-			/// It tiles or lays itself out now.
-			private var busy = 0
 
 			private func witness(_ what: String, whileBusy: Bool = false) {
 				guard isAsking() || (whileBusy && busy > 0), !Self.isWitnessed else { return }
 				Self.isWitnessed = true
 				print("transcript table: \(what) while it \(isAsking() ? "asks its delegate" : "lays itself out")\n" + Thread.callStackSymbols.prefix(48).joined(separator: "\n"))
-			}
-
-			override func tile() {
-				witness("tile")
-				busy += 1
-				super.tile()
-				busy -= 1
 			}
 
 			override func setFrameSize(_ size: NSSize) {
@@ -423,13 +431,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 				witness("reload", whileBusy: true)
 				super.reloadData()
 			}
-
-			override func layout() {
-				witness("layout")
-				busy += 1
-				super.layout()
-				busy -= 1
-			}
+		#else
+			private func witness(_ what: String) {}
 		#endif
 	}
 
@@ -515,6 +518,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	@objc private func scrolled() {
 		witness("the sight moved")
 		loadOlderInSight()
+		// Moved by the table as it tiles: the rows that came into sight are measured once it is done, in the list's layout.
+		if table.busy > 0 { return needsLayout = true }
 		if !isMoving { measureSight(isFollowing ? nil : top()) }
 	}
 
@@ -567,6 +572,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	override func layout() {
 		super.layout()
 		resized()
+		measureSight(isFollowing ? nil : top())
 	}
 
 	private func resized() {

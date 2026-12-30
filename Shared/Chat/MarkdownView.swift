@@ -124,15 +124,41 @@ private struct CodeBlock: View {
 
 	private static let few = 18
 
-	/// Commands and plain text break into the next line. Code does not, nor what is drawn with characters.
-	private var breaks: Bool {
-		guard ["", "text", "txt", "sh", "bash", "shell", "zsh", "console", "markdown", "md"].contains(language.lowercased()) else { return false }
-		return !code.contains(/[│├└┌┐┘┤─━═║╔╗]|\S {3,}\S/)
+	/// What a block shows, worked out once for its code and language: its body is asked again and again, and working
+	/// this out and painting the code were most of what a row of long code cost (measure's sample of it).
+	private struct Shape {
+		let lines: Int
+		/// Commands and plain text break into the next line. Code does not, nor what is drawn with characters.
+		let breaks: Bool
+		/// Lines of a drawing have to touch.
+		let spacing: CGFloat
+		/// Its first lines, where it is long.
+		let start: String
 	}
 
-	var body: some View {
+	@MainActor private static var shapes: [String: Shape] = [:]
+
+	@MainActor private static func shape(of code: String, language: String) -> Shape {
+		let key = language + "\u{0}" + code
+		if let shape = shapes[key] { return shape }
 		let lines = code.count { $0 == "\n" } + 1
-		let shown = isOpen || lines <= Self.few + 4 ? code : code.split(separator: "\n", omittingEmptySubsequences: false).prefix(Self.few).joined(separator: "\n")
+		let isText = ["", "text", "txt", "sh", "bash", "shell", "zsh", "console", "markdown", "md"].contains(language.lowercased())
+		let shape = Shape(
+			lines: lines,
+			breaks: isText && !code.contains(/[│├└┌┐┘┤─━═║╔╗]|\S {3,}\S/),
+			spacing: code.contains(/[│║]/) ? 0 : 2.5,
+			start: lines <= few + 4 ? code : code.split(separator: "\n", omittingEmptySubsequences: false).prefix(few).joined(separator: "\n"))
+		if shapes.count >= 256 { shapes.removeAll() }
+		shapes[key] = shape
+		return shape
+	}
+
+	private var breaks: Bool { Self.shape(of: code, language: language).breaks }
+
+	var body: some View {
+		let shape = Self.shape(of: code, language: language)
+		let lines = shape.lines
+		let shown = isOpen ? code : shape.start
 		VStack(alignment: .leading, spacing: 0) {
 			HStack {
 				Text(language.isEmpty ? "text" : language).font(.mono(11.5, .semibold)).foregroundStyle(Color.faint)
@@ -146,12 +172,11 @@ private struct CodeBlock: View {
 			.padding(.horizontal, 12)
 			.frame(height: 32)
 			.background(Color.raised.opacity(0.6))
-			// Lines of a drawing have to touch.
-			let spacing: CGFloat = code.contains(/[│║]/) ? 0 : 2.5
+			let spacing = shape.spacing
 			#if os(macOS)
 				let text = TextPiece(key: key ?? PieceKey(row: "", path: []), text: Self.letters(shown, language: language, spacing: spacing), source: "the code", wraps: breaks).padding(12)
 			#else
-				let text = Text(shown.painted(as: Language(language))).font(.code).lineSpacing(spacing).padding(12)
+				let text = Text(Self.paint(shown, language: language)).font(.code).lineSpacing(spacing).padding(12)
 			#endif
 			if breaks { text.frame(maxWidth: .infinity, alignment: .leading) } else { ScrollView(.horizontal) { text.fixedSize() }.scrollIndicators(.hidden).fadesAtSide() }
 			if shown.count < code.count {
@@ -162,10 +187,29 @@ private struct CodeBlock: View {
 	}
 
 	#if os(macOS)
+		@MainActor private static var lettered: [String: NSAttributedString] = [:]
+
+		/// The code painted and set, once for its words, language and spacing.
 		@MainActor static func letters(_ code: String, language: String, spacing: CGFloat) -> NSAttributedString {
+			let key = "\(language)\u{0}\(spacing)\u{0}\(code)"
+			if let text = lettered[key] { return text }
 			let text = Lettering.letters(code.painted(as: Language(language)), font: Lettering.mono(12.5), color: .ink, codeSize: 12.5)
 			text.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: spacing, breaks: .byCharWrapping), range: NSRange(location: 0, length: text.length))
+			if lettered.count >= 256 { lettered.removeAll() }
+			lettered[key] = text
 			return text
+		}
+	#else
+		@MainActor private static var paints: [String: AttributedString] = [:]
+
+		/// The code painted, once for its words and language.
+		@MainActor static func paint(_ code: String, language: String) -> AttributedString {
+			let key = language + "\u{0}" + code
+			if let painted = paints[key] { return painted }
+			let painted = code.painted(as: Language(language))
+			if paints.count >= 256 { paints.removeAll() }
+			paints[key] = painted
+			return painted
 		}
 	#endif
 }
