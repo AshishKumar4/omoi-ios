@@ -13,6 +13,8 @@ import Observation
 		case newWindow(String)
 		case nextWindow, previousWindow, lastWindow
 		case window(Int)
+		/// Another pane of the window, as the app shows it.
+		case pane(Way)
 		case find
 		case rename
 		/// The window, with the panes it shows now.
@@ -28,6 +30,13 @@ import Observation
 		case allKeys
 		/// tmux itself is needed for it.
 		case unknown(String)
+	}
+
+	/// Where a key for another pane goes: to its side, the next or the one before in tmux's order, or back to the one
+	/// that had the keys before.
+	public enum Way: Equatable, Sendable {
+		case side(TmuxLayout.Side)
+		case next, previous, last
 	}
 
 	private enum Mode: Equatable {
@@ -58,9 +67,12 @@ import Observation
 	public init() {}
 
 	/// Reads the user's keys of the tmux server of that terminal, again at each connection, since the user can change
-	/// them; what was typed before they were first known follows in its order.
+	/// them. What was typed before they were first known follows in its order, as far as the first key the app acts on:
+	/// what came after that was typed for what showed before it, and is not sent.
 	public func load(for terminal: Terminal, from remote: Remote) async {
-		if server != terminal.server { (server, bindings, isWithout, mode) = (terminal.server, nil, false, .idle) }
+		// A prefix typed before the connection changed is not one for what shows after it.
+		cancel()
+		if server != terminal.server { (server, bindings, isWithout) = (terminal.server, nil, false) }
 		guard remote.isCurrent else { return }
 		let read = try? await remote.ask(.bindings(of: terminal.id), for: Bindings.self)
 		// Another server's terminal came meanwhile: these keys are not its keys.
@@ -70,7 +82,13 @@ import Observation
 		isWithout = bindings == nil
 		let waiting = early
 		early = []
-		for (input, run, otherwise) in waiting where !take(input, run: run, otherwise: otherwise) { otherwise(input) }
+		for (index, (input, run, otherwise)) in waiting.enumerated() {
+			var acted = false
+			if !take(input, run: { acted = true; run($0) }, otherwise: otherwise) { otherwise(input) }
+			guard acted, index + 1 < waiting.count else { continue }
+			cancel()
+			return say("Not sent: what you typed after that key, before your tmux keys were read.")
+		}
 	}
 
 	/// Takes a key that is for the keys, or leaves it to the program. Until the keys are known, a key could be the
@@ -157,6 +175,18 @@ import Observation
 		case "next-window": return .nextWindow
 		case "previous-window": return .previousWindow
 		case "last-window": return .lastWindow
+		case "last-pane": return .pane(.last)
+		case "select-pane":
+			// Another pane of the window, as the app shows them; any other runs as written.
+			switch words.dropFirst().joined(separator: " ") {
+			case "-L": return .pane(.side(.left))
+			case "-R": return .pane(.side(.right))
+			case "-U": return .pane(.side(.up))
+			case "-D": return .pane(.side(.down))
+			case "-t :.+": return .pane(.next)
+			case "-t :.-": return .pane(.previous)
+			default: return .tmux(command)
+			}
 		case "select-window":
 			// `-t :=3`, `-t :3`, `-t 3`: a window of this session by its number. One of another session, or one by its name,
 			// needs tmux itself.
@@ -177,7 +207,7 @@ import Observation
 		case "copy-mode": return .copyMode
 		case "list-keys": return .allKeys
 		case "resize-pane" where flags.contains("-Z"): return .zoomPane
-		case "split-window", "select-pane", "resize-pane", "swap-pane", "break-pane", "join-pane", "move-pane", "next-layout", "previous-layout", "select-layout",
+		case "split-window", "resize-pane", "swap-pane", "break-pane", "join-pane", "move-pane", "next-layout", "previous-layout", "select-layout",
 			"rotate-window", "paste-buffer", "run-shell", "last-pane", "clear-history", "respawn-pane", "pipe-pane", "display-panes":
 			return .tmux(command)
 		default: return .unknown(command)
@@ -212,13 +242,11 @@ import Observation
 		switch action(command) {
 		case .newWindow: "new window"
 		case .tmux(let command) where command.hasPrefix("split-window"): command.contains("-h") ? "split side by side" : "split below"
-		case .tmux(let command) where command.hasPrefix("select-pane"): "go to a pane"
 		case .tmux(let command) where command.hasPrefix("resize-pane"): "resize the pane"
 		case .tmux(let command) where command.hasPrefix("swap-pane"): "swap panes"
 		case .tmux(let command) where command.hasPrefix("next-layout") || command.hasPrefix("select-layout"): "another layout"
 		case .tmux(let command) where command.hasPrefix("paste-buffer"): "paste"
 		case .tmux(let command) where command.hasPrefix("break-pane"): "pane to its own window"
-		case .tmux(let command) where command.hasPrefix("last-pane"): "the pane before"
 		case .tmux(let command): command
 		case .zoomPane: "only this pane"
 		case .closeWindow: "close the window"
@@ -229,6 +257,8 @@ import Observation
 		case .previousWindow: "previous window"
 		case .lastWindow: "the window before"
 		case .window: "window by number"
+		case .pane(.last): "the pane before"
+		case .pane: "go to a pane"
 		case .find: "find and go to anything"
 		case .copyMode: "scroll and copy"
 		case .sidebar: "back to the list"

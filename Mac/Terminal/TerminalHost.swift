@@ -20,20 +20,14 @@ struct TerminalHost: NSViewRepresentable {
 		var refused = 0
 		/// A pane took the keyboard.
 		@ObservationIgnored var tookKeyboard: @MainActor () -> Void = {}
-		/// The user chose another pane.
-		@ObservationIgnored var chose: @MainActor () -> Void = {}
-		/// A pane showed a step.
-		@ObservationIgnored var stepped: @MainActor (Screen) -> Void = { _ in }
 
 		func find(_ text: String) { found = view?.find(text) ?? 0 }
 		func zoom(_ pane: Terminal.Pane) { view?.zoom(pane.id) }
 		func scrollMode(_ pane: Terminal.Pane) { view?.scrollMode(pane.id) }
 		func takeSize() { view?.takeSize() }
 		func reopen() { view?.reopen() }
-		/// The keyboard goes to the pane of that screen.
-		func focus(_ screen: Screen) { view?.give(screen.pane.id) }
-		/// The screen of a pane shown here.
-		func screen(_ pane: Terminal.Pane.Named) -> Screen? { view?.screen(pane.id) }
+		/// The keyboard goes to another pane, as the user's tmux key for it says.
+		func go(_ way: TmuxKeys.Way, from pane: Terminal.Pane) { view?.go(way, from: pane.id) }
 	}
 
 	let computer: Computer
@@ -76,8 +70,9 @@ final class TerminalWindowView: NSView {
 	private var panes: [String: (screen: Screen, view: ScreenView)] = [:]
 	/// The pane whose view gives the window its size.
 	private var sizing: String?
-	/// The pane that has the keyboard.
-	private var keyboard: String?
+	/// The pane that has the keyboard, and the one that had it before.
+	private var keyboard: String? { didSet { if keyboard != oldValue { previous = oldValue } } }
+	private var previous: String?
 	private var zoomed: String?
 	/// Where each pane showed at the last layout, in cells of the window.
 	private var places: [String: TmuxLayout.Cell] = [:]
@@ -249,7 +244,6 @@ final class TerminalWindowView: NSView {
 	/// A pane showed a step: the room follows the cursor of the one with the keyboard, and the size of one alone.
 	private func stepped(_ screen: Screen) {
 		report()
-		state?.stepped(screen)
 		guard screen.pane.id == keyboard || screen.pane.id == alone, let cell = panes.values.first?.view.cell else { return }
 		let fit = ScreenView.fitting(room.bounds.size, cell: cell)
 		let now = place(fit)
@@ -264,6 +258,11 @@ final class TerminalWindowView: NSView {
 		}
 		let around = CGFloat(3)
 		let frame = room.convert(view.frame, to: self).insetBy(dx: -around, dy: -around).intersection(room.frame.insetBy(dx: -around, dy: -around))
+		// A pane that the room does not show has no edge.
+		guard !frame.isEmpty else {
+			edge.isHidden = true
+			return
+		}
 		edge.frame = convertToLayer(frame)
 		edge.isHidden = false
 	}
@@ -279,7 +278,6 @@ final class TerminalWindowView: NSView {
 		state?.tookKeyboard()
 		guard id != keyboard, let terminal, let pane = terminal.panes.first(where: { $0.id == id }) else { return }
 		keyboard = id
-		state?.chose()
 		for (other, entry) in panes { entry.view.isActive = isActive && other == id }
 		unzoomAway()
 		needsLayout = true
@@ -288,8 +286,22 @@ final class TerminalWindowView: NSView {
 		report()
 	}
 
-	/// The keyboard goes to that pane, as tmux's keys went there after a command.
-	func give(_ id: String) {
+	/// The keyboard goes to another pane: on that side in the layout, the next or the one before in tmux's order, or the
+	/// one that had it before.
+	func go(_ way: TmuxKeys.Way, from id: String) {
+		guard let terminal, let here = terminal.panes.firstIndex(where: { $0.id == id }) else { return }
+		let ids = terminal.panes.map(\.id)
+		let next: String? = switch way {
+		case .side(let side): TmuxLayout(terminal.layout)?.beside(id, among: ids, towards: side)
+		case .next: ids[(here + 1) % ids.count]
+		case .previous: ids[(here - 1 + ids.count) % ids.count]
+		case .last: previous
+		}
+		if let next { give(next) }
+	}
+
+	/// The keyboard goes to that pane, here alone: tmux's active pane stays where it is.
+	private func give(_ id: String) {
 		guard id != keyboard, let view = panes[id]?.view else { return }
 		keyboard = id
 		for (other, entry) in panes { entry.view.isActive = isActive && other == id }
@@ -339,8 +351,6 @@ final class TerminalWindowView: NSView {
 		guard let keyboard, let entry = panes[keyboard] else { return }
 		entry.screen.reopen(terminal?.panes.first { $0.id == keyboard })
 	}
-
-	func screen(_ id: String) -> Screen? { panes[id]?.screen }
 
 	func closeAll() {
 		for entry in panes.values { entry.screen.close() }
