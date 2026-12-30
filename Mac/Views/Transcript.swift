@@ -207,6 +207,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			// Their hosting views take what they show now when they are measured, those in sight just below.
 			still { table.noteHeightOfRows(withIndexesChanged: changed) }
 		} else {
+			witness("reloaded")
 			table.reloadData()
 		}
 		settle(anchor)
@@ -231,7 +232,12 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let controller = NSHostingController(rootView: AnyView(EmptyView()))
 		var shows: (version: Int, side: CGFloat)?
 
-		init() { controller.sizingOptions = [] }
+		init() {
+			controller.sizingOptions = []
+			// A row needs no safe area; asking for it went up through the table and made it lay itself out while it
+			// asked for heights (AppKit's "reentrant operation in its NSTableView delegate").
+			controller.safeAreaRegions = []
+		}
 	}
 
 	private func host(of item: Item) -> Host {
@@ -245,13 +251,16 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		return host
 	}
 
-	/// The hosting views of rows far from the sight go; they are made again when their rows come near.
-	private func letFarGo() {
-		guard hosts.count > 150 else { return }
+	/// A few hosting views of rows far from the sight go in each idle pass, as many at once would hold a frame; they are
+	/// made again when their rows come near. Whether more are left to go.
+	private func letFarGo() -> Bool {
 		let sight = table.rows(in: contentView.bounds)
-		let near = Set(items[max(0, sight.location - 50)..<min(items.count, NSMaxRange(sight) + 50)].map(\.id))
-		hosts = hosts.filter { near.contains($0.key) || $0.value.controller.view.superview != nil }
+		let keep = Set(items[max(0, sight.location - 60)..<min(items.count, NSMaxRange(sight) + 60)].map(\.id))
+		let far = hosts.filter { !keep.contains($0.key) && $0.value.controller.view.superview == nil }.map(\.key)
+		for id in far.prefix(8) { hosts[id] = nil }
+		return far.count > 8
 	}
+
 
 	private func content(of item: Item) -> AnyView {
 		let shown: AnyView
@@ -368,23 +377,32 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		measureSight(isFollowing ? nil : top())
 		let sight = table.rows(in: contentView.bounds)
 		let middle = sight.location + sight.length / 2
-		let guessed = items.indices.filter { !isMeasured($0) }.sorted { abs($0 - middle) < abs($1 - middle) }
-		guard !guessed.isEmpty else { return }
+		// Rows near the sight are made ready before the reader gets there: their own hosting views built and measured.
+		let near = max(0, sight.location - 30)..<min(items.count, NSMaxRange(sight) + 30)
+		let todo = items.indices.filter { !isMeasured($0) || (near.contains($0) && !isReady($0)) }.sorted { abs($0 - middle) < abs($1 - middle) }
+		let isMoreFar = letFarGo()
+		guard !todo.isEmpty else { return isMoreFar ? refineSoon() : () }
 		let anchor = isFollowing ? nil : top()
-		let measuring = signposts.beginInterval("measure", "beyond sight, \(guessed.count) guessed")
+		let measuring = signposts.beginInterval("measure", "beyond sight, \(todo.count) to do")
 		let start = ContinuousClock.now
-		var batch: [Int] = []
-		for row in guessed {
-			_ = measure(row)
-			batch.append(row)
+		var (done, changed) = (0, [Int]())
+		for row in todo {
+			let before = heights[items[row].id]?.height
+			if measure(row) != before { changed.append(row) }
+			done += 1
 			if ContinuousClock.now - start >= .milliseconds(4) { break }
 		}
-		signposts.endInterval("measure", measuring, "\(batch.count) rows")
-		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(batch)) }
-		settle(anchor)
-		letFarGo()
-		if guessed.count > batch.count { refineSoon() }
+		signposts.endInterval("measure", measuring, "\(done) rows")
+		if !changed.isEmpty {
+			still { table.noteHeightOfRows(withIndexesChanged: IndexSet(changed)) }
+			settle(anchor)
+		}
+		if todo.count > done || isMoreFar { refineSoon() }
 	}
+
+	/// Its hosting view shows what the row shows now.
+	private func isReady(_ row: Int) -> Bool { hosts[items[row].id]?.shows?.version == items[row].version }
+
 
 	func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
@@ -461,7 +479,22 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	/// A table moves its rows to their new heights; here they are there at once.
+	#if DEBUG
+		/// Once, where the table or its sight changes while the table asks its delegate: AppKit only warns that it
+		/// happened ("reentrant operation in its NSTableView delegate"), not where.
+		private static var isWitnessed = false
+
+		private func witness(_ what: String) {
+			guard asked > 0, !Self.isWitnessed else { return }
+			Self.isWitnessed = true
+			print("transcript: \(what) while the table asks its delegate\n" + Thread.callStackSymbols.prefix(40).joined(separator: "\n"))
+		}
+	#else
+		private func witness(_ what: String) {}
+	#endif
+
 	private func still(_ change: () -> Void) {
+		witness("heights noted")
 		NSAnimationContext.beginGrouping()
 		NSAnimationContext.current.duration = 0
 		change()
@@ -469,6 +502,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	private func move(to y: CGFloat) {
+		witness("the list moved itself")
 		isMoving = true
 		defer { isMoving = false }
 		contentView.scroll(to: NSPoint(x: 0, y: y))
@@ -477,6 +511,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	/// The sight moved, by the reader or by the list: an earlier page may be in sight now.
 	@objc private func scrolled() {
+		witness("the sight moved")
 		guard asked == 0 else {
 			// The table moved while it asked its delegate: it is told of new heights once it is done.
 			guard !isScrollLate else { return }
@@ -488,7 +523,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 		loadOlderInSight()
 		if !isMoving { measureSight(isFollowing ? nil : top()) }
-		letFarGo()
+		// The rows ahead are made ready in the idle time between steps.
+		refineSoon()
 	}
 
 	/// The reader moved it, by wheel, trackpad, keys or scroller: away from the end they read on where they are, at the
@@ -536,6 +572,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The table got a new width: every row's height is a guess now, those in sight are measured at once, and the row under
 	/// the eye stays where it is, as its rows still stand at their old heights here.
 	@objc private func resized() {
+		witness("the table changed its frame")
 		guard asked == 0 else {
 			guard !isResizeLate else { return }
 			isResizeLate = true
