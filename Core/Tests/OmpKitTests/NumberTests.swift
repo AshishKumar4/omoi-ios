@@ -14,6 +14,10 @@ private final class NumberedPC: Sendable {
 		var prompts: [(text: String, submission: String)] = []
 		var lost = Lost.nothing
 		var entries: [String] = []
+		/// What the agent has begun to read, and is not written down yet.
+		var reading: Set<String> = []
+		/// The answer to the last removal, the test's to give.
+		var removal: String?
 	}
 
 	/// What the break before the answer takes away.
@@ -51,9 +55,26 @@ private final class NumberedPC: Sendable {
 			if lost != .nothing { return [] }
 			let answer = #"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"prompt","success":true\#(text.hasPrefix("/compact") ? #","data":{"agentInvoked":false}"# : "")}}"#
 			return (isNew && !text.hasPrefix("/") ? [status(taken)] : []) + [answer]
+		case "remove_waiting_message":
+			let submission = command["submission"] as? String ?? ""
+			let (removed, taken) = state.withLock { state in
+				guard !state.reading.contains(submission), state.taken.contains(where: { $0.submission == submission }) else { return (false, state.taken) }
+				state.taken.removeAll { $0.submission == submission }
+				return (true, state.taken)
+			}
+			let answer = #"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"remove_waiting_message","success":true,"data":{"removed":\#(removed)}}}"#
+			state.withLock { $0.removal = answer }
+			// The status that drops it comes before the answer.
+			return removed ? [status(taken)] : []
 		default: return []
 		}
 	}
+
+	/// The agent has begun on it: it cannot be taken out any more.
+	func reads(_ submission: String) { state.withLock { _ = $0.reading.insert(submission) } }
+
+	/// The answer to the last removal.
+	func removalAnswer() -> [String] { state.withLock { $0.removal.map { [$0] } ?? [] } }
 
 	/// The session writes it down: its entry first, then the status without it.
 	func writes(_ submission: String, as text: String, entry id: String) -> [String] {
@@ -302,4 +323,57 @@ private final class Links: Sendable {
 	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.map(\.submission) == [number])
 	await remote.forget()
 	_ = await change.result
+}
+
+/// Take Back goes by the message's number (CONTRACT 3e): our message comes out of the line, and its words go back to the
+/// message field, on disk until the view gave them. The status that drops it before the answer is not "taken back at the
+/// terminal". One the agent has already stays, and its entry comes.
+@Test @MainActor func aMessageTakenBackByItsNumberGoesBackToTheField() async throws {
+	let pc = NumberedPC()
+	let link = HandLink(first: [ready, listed]) { data in
+		let answer = pc.respond(data)
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let command = frame["f"] as? [String: Any],
+			command["type"] as? String == "follow"
+		else { return answer }
+		return answer + [#"{"s":7,"f":{"type":"ready","supportsRemoveWaitingMessage":true}}"#]
+	}
+	let name = "test-\(UUID().uuidString)"
+	let remote = computer(link, copy: name)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let session = remote.session(7)
+	try await until("the follow and its ready") { session.isCurrent && session.canRemoveWaiting }
+	#expect(!session.canEditWaiting)
+	await #expect(throws: LinkError.self) { _ = try await session.takeBack(UUID().uuidString) }
+
+	session.send("take me back")
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].submission
+	#expect(session.canTakeBack(number))
+	let taking = Task { try await session.takeBack(number) }
+	try await until("the status without it") { session.status.taken?.isEmpty == true }
+	#expect(session.outbox.map(\.submission) == [number] && session.outbox.first?.asks == false && !session.canTakeBack(number))
+	link.give(pc.removalAnswer())
+	#expect(try await taking.value)
+	#expect(session.outbox.isEmpty)
+	#expect(session.editsNotTaken.map(\.edit.text) == ["take me back"] && session.editsNotTaken.first?.submission == number)
+	await LocalCopy(id: name).flush()
+	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.map(\.submission) == [number])
+	#expect(LocalCopy(id: name).conversation("a")?.outbox.isEmpty == true)
+	session.forgetEditNotTaken(number)
+	#expect(session.editsNotTaken.isEmpty)
+
+	session.send("too late")
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let late = session.outbox[0].submission
+	pc.reads(late)
+	let lateTaking = Task { try await session.takeBack(late) }
+	try await until("the removal asked") { !pc.removalAnswer().isEmpty && pc.removalAnswer()[0].contains("false") }
+	link.give(pc.removalAnswer())
+	#expect(try await lateTaking.value == false)
+	#expect(session.outbox.map(\.submission) == [late] && session.canTakeBack(late) && session.editsNotTaken.isEmpty)
+	link.give(pc.writes(late, as: "too late", entry: "u1"))
+	try await until("its entry") { session.outbox.isEmpty }
+	#expect(session.editsNotTaken.isEmpty)
+	await remote.forget()
 }
