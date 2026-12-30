@@ -67,10 +67,20 @@ public actor Tailnet {
 	/// tries in a row that got no answer. After a miss the way to the PC is mended, unless the PC answered or is offline;
 	/// when a repair before brought no answer either, the node starts anew, once until a try with no miss before it.
 	public func configuration(misses: Int = 0) async throws -> URLSessionConfiguration {
-		// A start under way is joined, whatever it is for.
-		let start = starting ?? Start(Task { try await join(misses: misses) })
+		while let start = starting {
+			// A start under way is joined, whatever it is for.
+			if start.arrive() { return try await wait(for: start) }
+			// Every try that waited gave it up: it settles before anything starts anew.
+			_ = try? await start.task.value
+			if starting === start { starting = nil }
+			try Task.checkCancellation()
+		}
+		let start = Start(Task { try await join(misses: misses) })
 		starting = start
-		start.arrive()
+		return try await wait(for: start)
+	}
+
+	private func wait(for start: Start) async throws -> URLSessionConfiguration {
 		defer { if starting === start { starting = nil } }
 		// A try is cancelled when another one came through: what it started must not undo that one's way.
 		return try await withTaskCancellationHandler { try await start.task.value } onCancel: { start.depart() }
@@ -171,21 +181,32 @@ public actor Tailnet {
 	}
 }
 
-/// A start under way, and the tries that wait for it: it is given up the moment none waits any more.
+/// A start under way for the try that began it, and the tries that wait for it: it is given up for good the moment none
+/// waits any more.
 private final class Start: Sendable {
 	let task: Task<URLSessionConfiguration, any Error>
-	private let waiters = Mutex(0)
+	/// How many tries wait for it; none once they gave it up.
+	private let waiters = Mutex<Int?>(1)
 
 	init(_ task: Task<URLSessionConfiguration, any Error>) { self.task = task }
 
-	func arrive() { waiters.withLock { $0 += 1 } }
+	/// Another try waits for it; false when it was given up.
+	func arrive() -> Bool {
+		waiters.withLock { waiters in
+			guard let count = waiters else { return false }
+			waiters = count + 1
+			return true
+		}
+	}
 
-	/// A waiter was cancelled.
+	/// A try that waited was cancelled.
 	func depart() {
-		if waiters.withLock({ waiters in
-			waiters -= 1
-			return waiters == 0
-		}) { task.cancel() }
+		let abandoned = waiters.withLock { waiters in
+			guard let count = waiters else { return false }
+			waiters = count > 1 ? count - 1 : nil
+			return waiters == nil
+		}
+		if abandoned { task.cancel() }
 	}
 }
 

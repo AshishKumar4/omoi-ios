@@ -10,7 +10,7 @@ ssh omp-mac "set -e; export PATH=\$HOME/omp-build/go/bin:\$PATH GOPATH=\$HOME/om
 	cd libtailscale; git cat-file -e $revision 2>/dev/null || git fetch -q --unshallow origin; git checkout -qf $revision
 	# Its make does not see that Go sources changed, so nothing may be left of the last build.
 	git clean -fdxq
-	git apply ../tailscale.patch; go test -run 'TestProxy|TestLog' .
+	git apply ../tailscale.patch; go test -run 'TestProxy|TestLog|TestWay' .
 	cd swift; make ios-fat >~/omp-build/tailscale.log 2>&1 || { tail -20 ~/omp-build/tailscale.log; exit 1; }
 	mkdir -p ~/omp-build/omp-ios/Tailnet/Vendor
 	rsync -a --delete build/Build/Products/Release-iphonefat/TailscaleKit.xcframework ~/omp-build/omp-ios/Tailnet/Vendor/"
