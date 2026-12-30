@@ -123,6 +123,13 @@
 			return Data(#"{"signIn":"demo"}"#.utf8)
 		}
 
+		/// The code brought back: the made-up computer added the account.
+		@MainActor static func answered(on remote: Remote) -> Data {
+			let added = try! JSONDecoder().decode(SignInStep.self, from: Data(#"{"kind":"done","account":{"provider":"antigravity-cli","label":"new@example.com"}}"#.utf8))
+			remote.demo(signIn: "demo", steps: signInSteps + [added])
+			return Data("{}".utf8)
+		}
+
 		/// - Parameter phone: with a window started on a phone as well, which takes the phone's size.
 		static func link(phone: Bool = false) -> ScriptedLink {
 			let now = Date.now.timeIntervalSince1970 * 1000

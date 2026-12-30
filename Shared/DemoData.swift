@@ -44,7 +44,8 @@
 				case "settings": ProcessInfo.processInfo.environment["OMP_SETTINGS"].flatMap { try? Data(contentsOf: URL(filePath: $0)) }
 				case "accounts": Data(accounts.utf8)
 				case "add": Scripted.started(on: remote)
-				case "use", "useOnly", "hold", "unblock", "signOut", "signInReply", "signInCancel": Data("{}".utf8)
+				case "signInReply": Scripted.answered(on: remote)
+				case "use", "useOnly", "hold", "unblock", "signOut", "signInCancel": Data("{}".utf8)
 				default: nil
 				}
 			}

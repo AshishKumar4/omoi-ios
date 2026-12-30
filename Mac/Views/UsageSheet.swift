@@ -31,6 +31,7 @@ struct UsageSheet: View {
 				.padding(20)
 			}
 		}
+		.background(Color.page)
 		// A computer whose omp predates adding and switching accounts is asked for its usage.
 		.task(id: computer.remote.isCurrent) {
 			if computer.remote.isCurrent, !computer.remote.features.contains("accounts") { await computer.remote.refreshUsage() }

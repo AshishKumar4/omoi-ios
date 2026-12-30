@@ -92,6 +92,7 @@ struct AccountsView: View {
 			Button("Add account", systemImage: "plus") { adding = Adding(provider: provider.id) }
 				.font(.text(14, .semibold)).foregroundStyle(Color.accent).labelStyle(.titleAndIcon).buttonStyle(.plain)
 				.frame(minHeight: 40)
+				.accessibilityIdentifier("add-\(provider.id)")
 		}
 	}
 
@@ -121,7 +122,7 @@ private struct AccountLine: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 7) {
 			HStack(spacing: 10) {
-				Button { run { .use($0, $1) } } label: {
+				Button(action: use) {
 					HStack(spacing: 10) {
 						Image(systemName: inUse ? "checkmark.circle.fill" : "circle")
 							.font(.system(size: 17, weight: inUse ? .semibold : .regular))
@@ -136,7 +137,8 @@ private struct AccountLine: View {
 					.contentShape(.rect)
 				}
 				.buttonStyle(.plain)
-				.disabled(!canChange || inUse || isBusy || account.credentialId == nil)
+				// The one in use is not dimmed: it is the one to see.
+				.disabled(!canChange || isBusy || account.credentialId == nil)
 				.accessibilityLabel(inUse ? "\(name), in use" : "Use \(name)")
 				if canChange, account.credentialId != nil { menu }
 			}
@@ -202,12 +204,20 @@ private struct AccountLine: View {
 		.accessibilityLabel("More for \(name)")
 	}
 
-	private func run(_ request: (String, Int) -> HubRequest) {
+	/// Use it now: one on hold is released first, or nothing would take it.
+	private func use() {
+		guard !inUse else { return }
+		run(account.held ? [{ .release($0, $1) }, { .use($0, $1) }] : [{ .use($0, $1) }])
+	}
+
+	private func run(_ request: (String, Int) -> HubRequest) { run([request]) }
+
+	private func run(_ requests: [(String, Int) -> HubRequest]) {
 		guard let id = account.credentialId else { return }
-		let request = request(account.provider, id)
+		let requests = requests.map { $0(account.provider, id) }
 		isBusy = true
 		Task {
-			await act(request)
+			for request in requests { await act(request) }
 			isBusy = false
 		}
 	}
@@ -341,6 +351,7 @@ struct AddAccount: View {
 					if step.secret == true { SecureField(step.placeholder ?? "", text: $typed) } else { TextField(step.placeholder ?? "Code or address", text: $typed) }
 				}
 				.font(.mono(15)).field()
+				.accessibilityIdentifier("code")
 				#if os(iOS)
 					PasteButton(payloadType: String.self) { texts in Task { @MainActor in typed = texts.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" } }
 						.labelStyle(.iconOnly).tint(.accent).buttonBorderShape(.capsule)
