@@ -284,7 +284,7 @@ struct HomeStage: View {
 
 	/// A tap opens it; what else can be done is behind a swipe to each side, or a long touch.
 	private func row(_ session: HubSession) -> some View {
-		Button { go(session.pid, agents: false) } label: { SessionRow(session: session, isNew: remote.isNew(session)) }
+		Button { go(session.pid, agents: false) } label: { SessionRow(session: session, isNew: remote.isNew(session), supervisor: remote.supervisor(of: session)) }
 			.buttonStyle(PressDown())
 			.bare()
 			.swipeActions(edge: .trailing, allowsFullSwipe: false) { leave(session) }
@@ -295,6 +295,7 @@ struct HomeStage: View {
 			.contextMenu {
 				Button("Open", systemImage: "bubble.left.and.text.bubble.right") { go(session.pid, agents: false) }
 				if session.runningAgents > 0 { Button("\(session.runningAgents) agents", systemImage: Step.Kind.agent.icon) { go(session.pid, agents: true) } }
+				SupervisorMenu(session: session, remote: remote) { problem = $0 }
 				leave(session)
 			}
 	}
@@ -372,6 +373,8 @@ private struct SessionRow: View {
 	let session: HubSession
 	/// It finished since the owner last looked.
 	let isNew: Bool
+	/// What supervises it, by name.
+	let supervisor: String?
 
 	var body: some View {
 		let label = session.label
@@ -383,6 +386,7 @@ private struct SessionRow: View {
 				HStack(alignment: .firstTextBaseline, spacing: 7) {
 					Text(label.name).font(.text(16.5, .bold)).foregroundStyle(Color.ink)
 					if isNew { Circle().fill(Color.accent).frame(width: 8, height: 8).accessibilityLabel("New") }
+					if let supervisor { SupervisedMark(name: supervisor) }
 					Text(label.topic ?? "").font(.text(13.5)).foregroundStyle(Color.faint)
 					Spacer(minLength: 0)
 					Elapsed(since: session.since).font(.mono(12.5, .semibold)).foregroundStyle(isWorking ? color : .faint).layoutPriority(1)

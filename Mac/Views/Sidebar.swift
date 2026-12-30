@@ -167,6 +167,7 @@ struct Sidebar: View {
 				Button("Stop") { Task { try? await entry.computer.remote.interrupt(session.pid) } }
 			}
 			if entry.computer.remote.isNew(session) { Button("Mark as Seen") { entry.computer.remote.look(at: session.pid) } }
+			SupervisorMenu(session: session, remote: entry.computer.remote) { desk.closing.problem = $0 }
 		}
 		Divider()
 		Button(closeTitle(entry)) { close(entry) }
@@ -437,6 +438,7 @@ struct EntryRow: View {
 						Text(command).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.faint).lineLimit(1)
 					}
 					sign
+					if case .session(let session) = entry.kind, let supervisor = entry.computer.remote.supervisor(of: session) { SupervisedMark(name: supervisor) }
 					Spacer(minLength: 4)
 					if isHovered, let close {
 						Button(action: close) { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 18, height: 16).contentShape(.rect) }
