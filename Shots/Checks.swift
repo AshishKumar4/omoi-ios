@@ -515,10 +515,12 @@ import SwiftUI
 			return fail("still", "a page above moved the text under the eye by \(place(of: key, in: window).map { Int($0 - top) } ?? 9999) points")
 		}
 		guard let (row, rowTop) = underTheEye(in: window, scroll, firstOfRow: true) else { return fail("still", "no row in sight") }
+		let before = (top: scroll.contentView.bounds.minY, height: paper.frame.height)
 		window.setContentSize(NSSize(width: 980, height: 800))
 		settle(window)
 		guard let after = place(of: row, in: window), abs(after - rowTop) < 2 else {
-			return fail("still", "a narrower window moved the row under the eye by \(place(of: row, in: window).map { Int($0 - rowTop) } ?? 9999) points")
+			let moved = place(of: row, in: window).map { Int($0 - rowTop) } ?? 9999
+			return fail("still", "a narrower window moved the row under the eye by \(moved) points (\(row.row); sight from \(Int(before.top)) to \(Int(scroll.contentView.bounds.minY)), list from \(Int(before.height)) to \(Int(paper.frame.height)) high)")
 		}
 		print("check still: ok")
 		return true

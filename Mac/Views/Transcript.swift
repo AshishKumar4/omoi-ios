@@ -46,6 +46,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var heights: [String: (version: Int, width: CGFloat, height: CGFloat)] = [:]
 	/// Rows that are guessed are measured soon, a few at a time.
 	private var isRefining = false
+	/// The list moves itself: who moves it measures what comes into sight, under their own anchor.
+	private var isMoving = false
+	private typealias Anchor = (id: String, offset: CGFloat)
 	/// The width the rows are measured for: the table's, which it gets when the list lays itself out.
 	private var width: CGFloat = 0
 	/// Turns whose work shows although the look folds them, or the other way round.
@@ -196,7 +199,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			table.reloadData()
 		}
 		settle(anchor)
-		measureSight()
+		measureSight(anchor)
 		if let opening, !items.isEmpty {
 			signposts.endInterval("open", opening, "\(self.items.count) rows")
 			self.opening = nil
@@ -286,13 +289,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		return CGFloat(lines) * 25 + 12
 	}
 
-	/// The rows in sight are measured before they are drawn; the sight can move as they get their heights, so twice.
-	private func measureSight() {
+	/// The rows in sight are measured before they are drawn, under the anchor from before the change: one taken from
+	/// guessed heights could be a row above the reader's that grows once it is measured. The sight can move as they get
+	/// their heights, so twice.
+	private func measureSight(_ anchor: Anchor?) {
 		for _ in 0..<2 {
 			let rows = table.rows(in: contentView.bounds)
 			let guessed = (rows.location..<NSMaxRange(rows)).filter { $0 < items.count && !isMeasured($0) }
 			guard !guessed.isEmpty else { return }
-			let anchor = isFollowing ? nil : top()
 			let measuring = signposts.beginInterval("measure", "\(guessed.count) rows in sight")
 			for row in guessed { _ = measure(row) }
 			signposts.endInterval("measure", measuring)
@@ -311,7 +315,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// anchor: the reader sees nothing move.
 	private func refine() {
 		isRefining = false
-		measureSight()
+		measureSight(isFollowing ? nil : top())
 		let sight = table.rows(in: contentView.bounds)
 		let middle = sight.location + sight.length / 2
 		let guessed = items.indices.filter { !isMeasured($0) }.sorted { abs($0 - middle) < abs($1 - middle) }
@@ -361,17 +365,19 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// Near the end: what comes is followed.
 	private var isNearEnd: Bool { contentView.bounds.maxY >= table.bounds.height + contentInsets.bottom - 40 }
 
-	/// The row the reader sees begin: the first that begins in sight, or the one that fills it. A row whose top is out of
-	/// sight grows above the eye as it wraps anew, so it does not hold the place.
-	private func top() -> (id: String, offset: CGFloat)? {
+	/// The row the reader sees begin: the first measured one that begins in sight, or the one that fills it. A row whose
+	/// top is out of sight grows above the eye as it wraps anew, and a guessed one as it is measured, so neither holds
+	/// the place.
+	private func top() -> Anchor? {
 		let sight = contentView.bounds
 		let rows = table.rows(in: sight)
 		guard rows.length > 0, rows.location < items.count else { return nil }
-		let row = (rows.location..<min(NSMaxRange(rows), items.count)).first { table.rect(ofRow: $0).minY >= sight.minY } ?? rows.location
+		let begins = (rows.location..<min(NSMaxRange(rows), items.count)).filter { table.rect(ofRow: $0).minY >= sight.minY }
+		let row = begins.first(where: isMeasured) ?? begins.first ?? rows.location
 		return (items[row].id, table.rect(ofRow: row).minY - sight.minY)
 	}
 
-	private func settle(_ anchor: (id: String, offset: CGFloat)?) {
+	private func settle(_ anchor: Anchor?) {
 		guard let anchor else { return isFollowing ? toEnd(animated: false) : () }
 		guard let row = items.firstIndex(where: { $0.id == anchor.id }) else { return }
 		move(to: table.rect(ofRow: row).minY - anchor.offset)
@@ -404,6 +410,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	private func move(to y: CGFloat) {
+		isMoving = true
+		defer { isMoving = false }
 		contentView.scroll(to: NSPoint(x: 0, y: y))
 		reflectScrolledClipView(contentView)
 	}
@@ -411,7 +419,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The sight moved, by the reader or by the list: an earlier page may be in sight now.
 	@objc private func scrolled() {
 		loadOlderInSight()
-		measureSight()
+		if !isMoving { measureSight(isFollowing ? nil : top()) }
 	}
 
 	/// The reader moved it, by wheel, trackpad, keys or scroller: away from the end they read on where they are, at the
@@ -445,6 +453,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let end = max(top, table.bounds.height + contentInsets.bottom - contentView.bounds.height)
 		move(to: min(end, max(top, contentView.bounds.minY + distance)))
 		readerMoved()
+		measureSight(isFollowing ? nil : self.top())
 	}
 
 	/// Who follows the end goes on following it when the list gets less room, and the row under the eye stays where it is.
@@ -452,6 +461,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let anchor = isFollowing ? nil : top()
 		super.setFrameSize(size)
 		settle(anchor)
+		measureSight(anchor)
 	}
 
 	/// The table got a new width: every row's height is a guess now, those in sight are measured at once, and the row under
@@ -463,7 +473,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let anchor = isFollowing ? nil : top()
 		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices)) }
 		settle(anchor)
-		measureSight()
+		measureSight(anchor)
 	}
 
 	// MARK: Earlier pages
