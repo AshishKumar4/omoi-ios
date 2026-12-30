@@ -20,10 +20,10 @@ index 0fa7286..6c6eb77 100644
  	golang.org/x/term v0.48.0 // indirect
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..7249eef
+index 0000000..f1f7bd6
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,415 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -38,11 +38,13 @@ index 0000000..7249eef
 +	"errors"
 +	"net"
 +	"net/netip"
-+	"slices"
++	"strconv"
++	"strings"
 +	"sync"
 +	"time"
 +	"unsafe"
 +
++	"tailscale.com/client/local"
 +	"tailscale.com/ipn/ipnstate"
 +	"tailscale.com/net/socks5"
 +	"tailscale.com/tailcfg"
@@ -151,17 +153,22 @@ index 0000000..7249eef
 +	mendRepairedAgain
 +)
 +
-+// repair gives the node new ways out: new connections to the relays, and a
-+// new UDP socket, which also forgets the direct paths found before. After a
-+// suspension the old ones can still be there with nothing coming through.
-+// Rebind alone would wait 3 seconds for a relay to answer on the old one.
++// repair gives the node new ways out, after a suspension took its sockets.
 +func (s *server) repair() {
-+	conn := s.s.Sys().MagicSock.Get()
-+	conn.DebugBreakDERPConns()
-+	conn.Rebind()
 +	s.way.mu.Lock()
 +	s.way.repaired = true
 +	s.way.mu.Unlock()
++	s.breakWays()
++}
++
++// breakWays gives the node new connections to the relays, and a new UDP
++// socket, which also forgets the direct paths found before. After a
++// suspension the old ones can still be there with nothing coming through.
++// Rebind alone would wait 3 seconds for a relay to answer on the old one.
++func (s *server) breakWays() {
++	conn := s.s.Sys().MagicSock.Get()
++	conn.DebugBreakDERPConns()
++	conn.Rebind()
 +	s.logf("proxy: repair")
 +}
 +
@@ -169,30 +176,83 @@ index 0000000..7249eef
 +// answer since the dial began, unless the control server says it is offline.
 +func (s *server) mend(ctx context.Context) (mending, error) {
 +	s.way.mu.Lock()
-+	peer, silent, again := s.way.peer, !s.way.answered, s.way.repaired
++	peer := s.way.peer
 +	s.way.mu.Unlock()
-+	if !peer.IsValid() || !silent {
++	if !peer.IsValid() {
 +		return mendUnneeded, nil
 +	}
-+	lc, err := s.s.LocalClient()
++	offline, err := s.offline(ctx, peer)
 +	if err != nil {
 +		return 0, err
 +	}
-+	st, err := lc.Status(ctx)
-+	if err != nil {
-+		return 0, err
-+	}
-+	for _, p := range st.Peer {
-+		if slices.Contains(p.TailscaleIPs, peer) && !p.Online {
++	// An answer, or a dial of another peer, may have come while the control
++	// server's word was asked: decide on what the way knows now.
++	s.way.mu.Lock()
++	if offline || s.way.peer != peer || s.way.answered {
++		s.way.mu.Unlock()
++		if offline {
 +			s.logf("proxy: mend peer=%v offline", peer)
-+			return mendUnneeded, nil
 +		}
++		return mendUnneeded, nil
 +	}
-+	s.repair()
++	again := s.way.repaired
++	s.way.repaired = true
++	s.way.mu.Unlock()
++	s.breakWays()
 +	if again {
 +		return mendRepairedAgain, nil
 +	}
 +	return mendRepaired, nil
++}
++
++// offline reports whether the control server says peer is not connected to
++// it. One it says nothing of, or does not know, is not offline.
++func (s *server) offline(ctx context.Context, peer netip.Addr) (bool, error) {
++	lc, err := s.s.LocalClient()
++	if err != nil {
++		return false, err
++	}
++	who, err := lc.WhoIs(ctx, peer.String())
++	if errors.Is(err, local.ErrPeerNotFound) {
++		return false, nil
++	}
++	if err != nil {
++		return false, err
++	}
++	online := who.Node.Online
++	return online != nil && !*online, nil
++}
++
++// peerAddr is the address on the tailnet that addr names: as given, or with
++// the name of a node resolved, as SOCKS5 passes names on. Invalid for a name
++// of no node.
++func (s *server) peerAddr(ctx context.Context, addr string) (netip.AddrPort, error) {
++	if to, err := netip.ParseAddrPort(addr); err == nil {
++		return to, nil
++	}
++	host, port, err := net.SplitHostPort(addr)
++	if err != nil {
++		return netip.AddrPort{}, err
++	}
++	number, err := strconv.ParseUint(port, 10, 16)
++	if err != nil {
++		return netip.AddrPort{}, err
++	}
++	lc, err := s.s.LocalClient()
++	if err != nil {
++		return netip.AddrPort{}, err
++	}
++	st, err := lc.Status(ctx)
++	if err != nil {
++		return netip.AddrPort{}, err
++	}
++	name := strings.TrimSuffix(host, ".")
++	for _, p := range st.Peer {
++		if strings.EqualFold(strings.TrimSuffix(p.DNSName, "."), name) && len(p.TailscaleIPs) > 0 {
++			return netip.AddrPortFrom(p.TailscaleIPs[0], uint16(number)), nil
++		}
++	}
++	return netip.AddrPort{}, nil
 +}
 +
 +// dial connects to addr on the tailnet. It gets no context of the SOCKS5
@@ -201,7 +261,12 @@ index 0000000..7249eef
 +	began := time.Now()
 +	ctx, cancel := context.WithTimeout(ctx, dialPatience)
 +	defer cancel()
-+	if to, err := netip.ParseAddrPort(addr); err == nil {
++	to, err := s.peerAddr(ctx, addr)
++	if err != nil {
++		return nil, err
++	}
++	if to.IsValid() {
++		addr = to.String()
 +		s.way.mu.Lock()
 +		s.way.peer, s.way.answered = to.Addr(), false
 +		s.way.mu.Unlock()
@@ -376,10 +441,10 @@ index 0000000..7249eef
 +}
 diff --git a/proxy_test.go b/proxy_test.go
 new file mode 100644
-index 0000000..1782c0f
+index 0000000..a2b28d5
 --- /dev/null
 +++ b/proxy_test.go
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,550 @@
 +package main
 +
 +import (
@@ -391,6 +456,7 @@ index 0000000..1782c0f
 +	"net/netip"
 +	"os"
 +	"regexp"
++	"runtime"
 +	"strings"
 +	"sync"
 +	"sync/atomic"
@@ -401,9 +467,11 @@ index 0000000..1782c0f
 +	"tailscale.com/envknob"
 +	"tailscale.com/net/netmon"
 +	"tailscale.com/net/netns"
++	"tailscale.com/tailcfg"
 +	"tailscale.com/tsnet"
 +	"tailscale.com/tstest/integration"
 +	"tailscale.com/tstest/integration/testcontrol"
++	"tailscale.com/types/key"
 +	"tailscale.com/types/logger"
 +	"tailscale.com/util/eventbus"
 +)
@@ -488,10 +556,20 @@ index 0000000..1782c0f
 +	}
 +}
 +
-+// nodes starts two nodes that reach each other through the relay only, and an
-+// echo service on the first, whose address it returns. The control server
-+// tells whether they are online, or nothing of it.
-+func nodes(t *testing.T, online bool) (phone *server, r *relay, echo string) {
++// lab is two nodes that reach each other through a relay only, the control
++// server they share, and an echo service on the PC.
++type lab struct {
++	phone, pc *server
++	relay     *relay
++	control   *testcontrol.Server
++	// echo is the address of the echo service; name the same by the PC's name.
++	echo, name string
++}
++
++// nodes starts a lab. Its control server tells whether the nodes are online,
++// or nothing of it.
++func nodes(t *testing.T, online bool) lab {
++	var r *relay
 +	netns.SetEnabled(false)
 +	envknob.Setenv("TS_DEBUG_NEVER_DIRECT_UDP", "true")
 +	t.Cleanup(func() {
@@ -521,7 +599,7 @@ index 0000000..1782c0f
 +			node.IPv4 = ip
 +		}
 +	}
-+	control := &testcontrol.Server{DERPMap: derps, AllOnline: online}
++	control := &testcontrol.Server{DERPMap: derps, AllOnline: online, MagicDNSDomain: "tail.example.ts.net"}
 +	control.HTTPTestServer = httptest.NewUnstartedServer(control)
 +	control.HTTPTestServer.Start()
 +	t.Cleanup(control.HTTPTestServer.Close)
@@ -546,7 +624,7 @@ index 0000000..1782c0f
 +			t.Fatal("the pc did not connect to the relay")
 +		}
 +	}
-+	phone = start("phone")
++	phone := start("phone")
 +	ln, err := pc.s.Listen("tcp", ":7")
 +	if err != nil {
 +		t.Fatal(err)
@@ -561,7 +639,11 @@ index 0000000..1782c0f
 +		}
 +	}()
 +	pcIP, _ := pc.s.TailscaleIPs()
-+	return phone, r, net.JoinHostPort(pcIP.String(), "7")
++	return lab{
++		phone: phone, pc: pc, relay: r, control: control,
++		echo: net.JoinHostPort(pcIP.String(), "7"),
++		name: net.JoinHostPort("pc.tail.example.ts.net", "7"),
++	}
 +}
 +
 +// through says something to the echo service through the proxy of s, and
@@ -593,7 +675,8 @@ index 0000000..1782c0f
 +// A phone that just woke has no way to its relay yet: the first packet to the
 +// PC is lost.
 +func TestProxyFirstPacketLost(t *testing.T) {
-+	phone, relay, echo := nodes(t, true)
++	n := nodes(t, true)
++	phone, relay, echo := n.phone, n.relay, n.echo
 +	relay.set(true)
 +	time.AfterFunc(500*time.Millisecond, func() { relay.set(false) })
 +	_, took := through(t, phone, echo)
@@ -606,7 +689,8 @@ index 0000000..1782c0f
 +// iOS takes all sockets of a suspended process: the connection to the relay is
 +// still there, but nothing comes through it any more.
 +func TestProxyRelayDeadAfterSleep(t *testing.T) {
-+	phone, relay, echo := nodes(t, true)
++	n := nodes(t, true)
++	phone, relay, echo := n.phone, n.relay, n.echo
 +	through(t, phone, echo)
 +	relay.freeze()
 +	phone.proxy.ln.Close()
@@ -619,7 +703,8 @@ index 0000000..1782c0f
 +
 +// iOS takes the proxy's socket: the same node opens another.
 +func TestProxyTakenAway(t *testing.T) {
-+	phone, _, echo := nodes(t, true)
++	n := nodes(t, true)
++	phone, echo := n.phone, n.echo
 +	first, _ := through(t, phone, echo)
 +	if again, _ := through(t, phone, echo); again != first {
 +		t.Errorf("the proxy moved from %s to %s while it answered", first, again)
@@ -652,7 +737,11 @@ index 0000000..1782c0f
 +			c.Close()
 +		}
 +	}()
-+	peer := netip.MustParseAddrPort(echo).Addr()
++	to, err := s.peerAddr(context.Background(), echo)
++	if err != nil || !to.IsValid() {
++		t.Fatalf("%s is no peer: %v", echo, err)
++	}
++	peer := to.Addr()
 +	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 +		s.way.mu.Lock()
 +		began := s.way.peer == peer && !s.way.answered
@@ -678,7 +767,8 @@ index 0000000..1782c0f
 +// A phone back from a suspension whose proxy iOS left alone, but not its way
 +// to the relay: a connection gets no answer until the way is mended.
 +func TestProxyMendsAWayThatTakesNothing(t *testing.T) {
-+	phone, relay, echo := nodes(t, true)
++	n := nodes(t, true)
++	phone, relay, echo := n.phone, n.relay, n.echo
 +	through(t, phone, echo)
 +	relay.freeze()
 +	dialing(t, phone, echo)
@@ -694,7 +784,8 @@ index 0000000..1782c0f
 +
 +// A PC that answers needs nothing mended: its service may be what is slow.
 +func TestProxyMendsNothingWhileThePeerAnswers(t *testing.T) {
-+	phone, _, echo := nodes(t, true)
++	n := nodes(t, true)
++	phone, echo := n.phone, n.echo
 +	through(t, phone, echo)
 +	if m := mend(t, phone); m != mendUnneeded {
 +		t.Errorf("mend did %v", m)
@@ -703,7 +794,8 @@ index 0000000..1782c0f
 +
 +// A repair that brings no answer is told as such, until the peer answers.
 +func TestProxyMendTellsARepairThatBroughtNothing(t *testing.T) {
-+	phone, relay, echo := nodes(t, true)
++	n := nodes(t, true)
++	phone, relay, echo := n.phone, n.relay, n.echo
 +	through(t, phone, echo)
 +	relay.freeze()
 +	dialing(t, phone, echo)
@@ -719,22 +811,91 @@ index 0000000..1782c0f
 +	}
 +}
 +
-+// A PC the control server does not call online is not reached by mending
-+// this side: a phone does not tear down its ways for a PC that sleeps.
++// A PC the control server says is offline is not reached by mending this
++// side: a phone does not tear down its ways for a PC that sleeps.
 +func TestProxyMendsNothingForAPeerOffline(t *testing.T) {
-+	phone, relay, echo := nodes(t, false)
-+	through(t, phone, echo)
-+	relay.freeze()
-+	dialing(t, phone, echo)
-+	if m := mend(t, phone); m != mendUnneeded {
++	n := nodes(t, true)
++	through(t, n.phone, n.echo)
++	n.relay.freeze()
++	dialing(t, n.phone, n.echo)
++	n.markOffline(t)
++	if m := mend(t, n.phone); m != mendUnneeded {
 +		t.Errorf("mend did %v", m)
++	}
++}
++
++// A control server that says nothing of whether the PC is online does not
++// keep the way from being mended.
++func TestProxyMendsForAPeerOfUnknownState(t *testing.T) {
++	n := nodes(t, false)
++	through(t, n.phone, n.echo)
++	n.relay.freeze()
++	dialing(t, n.phone, n.echo)
++	if m := mend(t, n.phone); m != mendRepaired {
++		t.Errorf("mend did %v", m)
++	}
++}
++
++// A PC dialed by its name is mended as one dialed by its address.
++func TestProxyMendsAWayDialedByName(t *testing.T) {
++	n := nodes(t, true)
++	through(t, n.phone, n.name)
++	n.relay.freeze()
++	dialing(t, n.phone, n.name)
++	if m := mend(t, n.phone); m != mendRepaired {
++		t.Fatalf("mend did %v", m)
++	}
++	_, took := through(t, n.phone, n.name)
++	if took > 1500*time.Millisecond {
++		t.Errorf("took %v", took)
++	}
++}
++
++// markOffline has the control server tell the phone that the PC left it, and
++// returns once the phone knows.
++func (n lab) markOffline(t *testing.T) {
++	t.Helper()
++	ctx := context.Background()
++	self := func(s *server) key.NodePublic {
++		lc, err := s.s.LocalClient()
++		if err != nil {
++			t.Fatal(err)
++		}
++		st, err := lc.StatusWithoutPeers(ctx)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return st.Self.PublicKey
++	}
++	pc := n.control.Node(self(n.pc))
++	patch := &tailcfg.MapResponse{PeersChangedPatch: []*tailcfg.PeerChange{{NodeID: pc.ID, Online: new(false)}}}
++	if !n.control.AddRawMapResponse(self(n.phone), patch) {
++		t.Fatal("the phone took no map response")
++	}
++	lc, err := n.phone.s.LocalClient()
++	if err != nil {
++		t.Fatal(err)
++	}
++	ip := netip.MustParseAddrPort(n.echo).Addr()
++	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
++		who, err := lc.WhoIs(ctx, ip.String())
++		if err != nil {
++			t.Fatal(err)
++		}
++		if online := who.Node.Online; online != nil && !*online {
++			return
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("the phone did not learn that the PC is offline")
++		}
 +	}
 +}
 +
 +// A client that is done writing says so through the proxy, and the PC's end
 +// learns it: the echo service closes, and the client reads the end.
 +func TestProxyPassesAHalfClose(t *testing.T) {
-+	phone, _, echo := nodes(t, true)
++	n := nodes(t, true)
++	phone, echo := n.phone, n.echo
 +	p, err := phone.openProxy()
 +	if err != nil {
 +		t.Fatal(err)
@@ -756,6 +917,47 @@ index 0000000..1782c0f
 +	got, err := io.ReadAll(c)
 +	if err != nil || string(got) != "bye" {
 +		t.Errorf("read %q, %v", got, err)
++	}
++}
++
++// The descriptor given for the log stays the caller's: once the server is gone
++// and the caller closed it, a descriptor that reuses its number is left alone.
++func TestLogDescriptorStaysTheCallers(t *testing.T) {
++	r, w, err := os.Pipe()
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer r.Close()
++	sd := TsnetNewServer()
++	if err := getServer(sd).logTo(int(w.Fd())); err != nil {
++		t.Fatal(err)
++	}
++	TsnetClose(sd)
++	number := w.Fd()
++	w.Close()
++	var reused *os.File
++	for opened := 0; reused == nil; opened++ {
++		r2, w2, err := os.Pipe()
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer r2.Close()
++		defer w2.Close()
++		for _, f := range []*os.File{r2, w2} {
++			if f.Fd() == number {
++				reused = f
++			}
++		}
++		if opened > 64 {
++			t.Skip("the number was not given out again")
++		}
++	}
++	for range 3 {
++		runtime.GC()
++		time.Sleep(50 * time.Millisecond)
++	}
++	if _, err := reused.Stat(); err != nil {
++		t.Errorf("a descriptor of another owner was closed: %v", err)
 +	}
 +}
 +
@@ -794,10 +996,19 @@ index 0000000..1782c0f
 +	}
 +}
 diff --git a/swift/TailscaleKit/TailscaleKit.h b/swift/TailscaleKit/TailscaleKit.h
-index f2c1220..900132e 100644
+index f2c1220..71b4cf3 100644
 --- a/swift/TailscaleKit/TailscaleKit.h
 +++ b/swift/TailscaleKit/TailscaleKit.h
-@@ -182,6 +182,39 @@ extern int tailscale_accept(tailscale_listener listener, tailscale_conn* conn_ou
+@@ -76,6 +76,8 @@ extern int tailscale_set_control_url(tailscale sd, const char* control_url);
+ extern int tailscale_set_ephemeral(tailscale sd, int ephemeral);
+ 
+ // tailscale_set_logfd instructs the tailscale instance to write logs to fd.
++// It writes to a copy of fd, which it closes with tailscale_close: the caller
++// keeps fd, and may close it at any time.
+ //
+ // An fd value of -1 means discard all logging.
+ //
+@@ -182,6 +184,39 @@ extern int tailscale_accept(tailscale_listener listener, tailscale_conn* conn_ou
  // Returns zero on success or -1 on error, call tailscale_errmsg for details.
  extern int tailscale_loopback(tailscale sd, char* addr_out, size_t addrlen, char* proxy_cred_out, char* local_api_cred_out);
  
@@ -940,10 +1151,10 @@ index 420d67e..d9b01ed 100644
  	return TsnetStatusJSON(sd, json_out);
  }
 diff --git a/tailscale.go b/tailscale.go
-index 33e8d0c..78b08dc 100644
+index 33e8d0c..915d140 100644
 --- a/tailscale.go
 +++ b/tailscale.go
-@@ -43,6 +43,10 @@ type server struct {
+@@ -43,6 +43,13 @@ type server struct {
  	s       *tsnet.Server
  	lastErr string
  	started bool
@@ -951,10 +1162,21 @@ index 33e8d0c..78b08dc 100644
 +	proxyMu sync.Mutex
 +	proxy   *proxy
 +	way     way
++	// logFile is a copy of the descriptor given for the log, which the server
++	// owns: the caller closes its own whenever it likes.
++	logFile *os.File
  }
  
  func getServer(sd C.int) *server {
-@@ -158,7 +162,7 @@ func TsnetClose(sd C.int) C.int {
+@@ -151,6 +158,7 @@ func TsnetClose(sd C.int) C.int {
+ 	if s == nil {
+ 		return C.EBADF
+ 	}
++	defer s.closeLog()
+ 
+ 	// TODO: cancel Up
+ 	// TODO: close related listeners / conns.
+@@ -158,7 +166,7 @@ func TsnetClose(sd C.int) C.int {
  		// Server was never started, nothing to close.
  		return 0
  	}
@@ -963,35 +1185,68 @@ index 33e8d0c..78b08dc 100644
  		s.s.Logf("tailscale_close: failed with %v", err)
  		return -1
  	}
-@@ -590,14 +594,18 @@ func TsnetSetLogFD(sd, fd C.int) C.int {
+@@ -586,16 +594,41 @@ func TsnetSetLogFD(sd, fd C.int) C.int {
+ 	if s == nil {
+ 		return C.EBADF
+ 	}
++	if err := s.logTo(int(fd)); err != nil {
++		return s.recErr(err)
++	}
++	return 0
++}
++
++// logTo writes the log to a copy of fd, or nowhere for -1.
++func (s *server) logTo(fd int) error {
++	s.closeLog()
+ 	if fd == -1 {
  		s.s.Logf = logger.Discard
- 		return 0
+-		return 0
++		return nil
  	}
 -	f := os.NewFile(uintptr(fd), "logfd")
 -	s.s.Logf = func(format string, args ...any) {
 -		fmt.Fprintf(f, format, args...)
 -		fmt.Fprintf(f, "\n")
--	}
-+	s.s.Logf = lineLogf(os.NewFile(uintptr(fd), "logfd"))
- 	return 0
- }
- 
++	own, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
++	if err != nil {
++		return err
++	}
++	s.logFile = os.NewFile(uintptr(own), "logfd")
++	s.s.Logf = lineLogf(s.logFile)
++	return nil
++}
++
++func (s *server) closeLog() {
++	if s.logFile != nil {
++		s.logFile.Close()
++		s.logFile = nil
++	}
++}
++
 +// lineLogf writes each line to w in one write: the lines of goroutines that
 +// log at once stay whole.
 +func lineLogf(w io.Writer) logger.Logf {
 +	return func(format string, args ...any) {
 +		fmt.Fprintf(w, format+"\n", args...)
-+	}
-+}
-+
+ 	}
+-	return 0
+ }
+ 
  //export TsnetLoopback
- func TsnetLoopback(sd C.int, addrOut *C.char, addrLen C.size_t, proxyOut *C.char, localOut *C.char) C.int {
- 	// Panic here to ensure we always leave the out values NUL-terminated.
 diff --git a/tailscale.h b/tailscale.h
-index 19bc04d..284a97e 100644
+index 19bc04d..4126b22 100644
 --- a/tailscale.h
 +++ b/tailscale.h
-@@ -175,6 +175,39 @@ extern int tailscale_accept(tailscale_listener listener, tailscale_conn* conn_ou
+@@ -69,6 +69,8 @@ extern int tailscale_set_control_url(tailscale sd, const char* control_url);
+ extern int tailscale_set_ephemeral(tailscale sd, int ephemeral);
+ 
+ // tailscale_set_logfd instructs the tailscale instance to write logs to fd.
++// It writes to a copy of fd, which it closes with tailscale_close: the caller
++// keeps fd, and may close it at any time.
+ //
+ // An fd value of -1 means discard all logging.
+ //
+@@ -175,6 +177,39 @@ extern int tailscale_accept(tailscale_listener listener, tailscale_conn* conn_ou
  // Returns zero on success or -1 on error, call tailscale_errmsg for details.
  extern int tailscale_loopback(tailscale sd, char* addr_out, size_t addrlen, char* proxy_cred_out, char* local_api_cred_out);
  

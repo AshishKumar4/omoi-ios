@@ -28,7 +28,8 @@ public actor Tailnet {
 	/// Where each step on the way to the PC is told, with how long it took.
 	private let note: (@Sendable (String) -> Void)?
 	private var node: TailscaleNode?
-	private var starting: Task<URLSessionConfiguration, any Error>?
+	/// A start under way, and how many tries wait for it: it is given up only once none waits any more.
+	private var starting: (task: Task<URLSessionConfiguration, any Error>, waiters: Int)?
 	/// The page the user was asked to open and has not finished.
 	private var page: URL?
 	/// The node started anew for tries that went unanswered, and no try came through since: another start would not
@@ -68,10 +69,20 @@ public actor Tailnet {
 	/// when a repair before brought no answer either, the node starts anew, once until a try with no miss before it.
 	public func configuration(misses: Int = 0) async throws -> URLSessionConfiguration {
 		// A start under way is joined, whatever it is for.
-		let task = starting ?? Task { try await join(misses: misses) }
-		starting = task
-		defer { if starting == task { starting = nil } }
-		return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+		let task = starting?.task ?? Task { try await join(misses: misses) }
+		starting = (task, (starting?.waiters ?? 0) + 1)
+		defer { if starting?.task == task { starting = nil } }
+		// A try is cancelled when another one came through: what it started must not undo that one's way.
+		return try await withTaskCancellationHandler { try await task.value } onCancel: {
+			Task { await self.giveUp(task) }
+		}
+	}
+
+	/// A try that waited for `task` was cancelled: the start goes on for the others, and stops once none waits.
+	private func giveUp(_ task: Task<URLSessionConfiguration, any Error>) {
+		guard let start = starting, start.task == task else { return }
+		starting = (task, start.waiters - 1)
+		if start.waiters == 1 { task.cancel() }
 	}
 
 	/// The app is in front again: a sign-in that is not through shows its page again.
@@ -81,8 +92,8 @@ public actor Tailnet {
 
 	/// Leaves the network and forgets the key of this phone on it.
 	public func leave() async {
-		starting?.cancel()
-		_ = try? await starting?.value
+		starting?.task.cancel()
+		_ = try? await starting?.task.value
 		await ask(nil)
 		try? await close()
 		try? FileManager.default.removeItem(at: Self.folder)
@@ -113,12 +124,17 @@ public actor Tailnet {
 			// After a miss the way to the PC is mended. A start anew is left when a repair before brought nothing either;
 			// a PC out of reach for another reason is not reached by starting again and again.
 			var exhausted = false
-			if running, misses > 0 { exhausted = try await node.mend() == .repairedAgain && !restarted }
-			if exhausted {
-				restarted = true
-				log("restart misses=\(misses)")
+			if running, misses > 0 {
+				try Task.checkCancellation()
+				exhausted = try await node.mend() == .repairedAgain && !restarted
 			}
 			if !running || exhausted {
+				// The node goes with every connection through it.
+				try Task.checkCancellation()
+				if exhausted {
+					restarted = true
+					log("restart misses=\(misses)")
+				}
 				await ask(nil)
 				try? await close()
 			}
