@@ -44,6 +44,11 @@
 			open[pid]?.status = try! JSONDecoder().decode(Wire.FollowStatus.self, from: Data(status.utf8))
 		}
 
+		/// The reply an open session writes now.
+		public func demo(_ pid: Int, reply: Session.Reply?) {
+			open[pid]?.reply = reply
+		}
+
 		/// Writes a reply line by line, and saves it once it is complete.
 		/// A session that starts and ends its work again and again.
 		public func demoTurns(_ pid: Int, every wait: Double) {

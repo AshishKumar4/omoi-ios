@@ -156,6 +156,7 @@ extension NSView {
 
 let failed = MainActor.assumeIsolated {
 	Shots.all()
+	if Run.wanted.contains("measure") { Measure.all() }
 	return Run.wanted.contains("checks") ? Checks.all() : 0
 }
 exit(failed == 0 ? 0 : 1)
