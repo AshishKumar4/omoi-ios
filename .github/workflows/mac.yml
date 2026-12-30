@@ -67,6 +67,42 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/../omp-sync/sdk/swift"
           cp -R sdk/swift/omp-rpc "$GITHUB_WORKSPACE/../omp-sync/sdk/swift/"
 
+      # The core the apps share, of omoi at the same revision: built once for each revision, as its own workflow builds it.
+      - name: The shared core, kept between runs
+        id: core
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/OmoiCore
+          key: omoicore-${{ hashFiles('scripts/omoi-revision') }}-xcode27
+
+      - name: The shared core, as crates/core-ffi/apple.sh builds it
+        if: steps.core.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          set -o pipefail
+          revision=$(gh api "repos/AshishKumar4/omoi/commits/$(cat scripts/omoi-revision)" --jq .sha)
+          git init -q "$RUNNER_TEMP/omoi-core" && cd "$RUNNER_TEMP/omoi-core"
+          git remote add origin https://github.com/AshishKumar4/omoi.git
+          git fetch -q --depth 1 origin "$revision"
+          git checkout -q FETCH_HEAD
+          command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install --profile minimal
+          crates/core-ffi/apple.sh "$RUNNER_TEMP/OmoiCore"
+
+      - name: The shared core, kept for the next runs
+        if: steps.core.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/OmoiCore
+          key: ${{ steps.core.outputs.cache-primary-key }}
+
+      - name: The shared core, beside the service's Swift types
+        run: cp -R "$RUNNER_TEMP/OmoiCore" "$GITHUB_WORKSPACE/../omp-sync/OmoiCore"
+
       - name: TailscaleKit, kept between runs
         id: tailscale
         uses: actions/cache/restore@v4

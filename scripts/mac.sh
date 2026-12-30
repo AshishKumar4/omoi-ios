@@ -17,9 +17,20 @@ revision=$(cat "$root/scripts/omoi-revision")
 sdk=$root/build/omoi-sdk
 rm -rf "$sdk" && mkdir -p "$sdk"
 git -C "$fork" archive "$revision" sdk/swift/omp-rpc | tar -x -C "$sdk"
-ssh omp-mac "mkdir -p $dir $dir/../omp-sync/sdk/swift/omp-rpc"
+# The core the apps share at the same revision, as omoi's Core workflow built it there: the Mac has no Rust.
+core=$root/build/OmoiCore
+if [ "$(cat "$core/.revision" 2>/dev/null)" != "$revision" ]; then
+	commit=$(git -C "$fork" rev-parse "$revision")
+	run=$(gh run list -R AshishKumar4/omoi -w Core --commit "$commit" --status success --json databaseId --jq '.[0].databaseId')
+	[ -n "$run" ] || { echo "omoi's Core workflow has not built $revision: push it to a build/core-* branch"; exit 1; }
+	rm -rf "$core"
+	gh run download "$run" -R AshishKumar4/omoi -n OmoiCore -D "$core"
+	echo "$revision" >"$core/.revision"
+fi
+ssh omp-mac "mkdir -p $dir $dir/../omp-sync/sdk/swift/omp-rpc $dir/../omp-sync/OmoiCore"
 rsync -az --delete --exclude .git --exclude .build --exclude build --exclude Vendor --exclude xcuserdata "$root/" "omp-mac:$dir/"
 rsync -az --delete --checksum --exclude .build "$sdk/sdk/swift/omp-rpc/" "omp-mac:$dir/../omp-sync/sdk/swift/omp-rpc/"
+rsync -az --delete --checksum --exclude .build --exclude .revision "$core/" "omp-mac:$dir/../omp-sync/OmoiCore/"
 
 build='xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Debug -destination "platform=iOS Simulator,name='$device'" -derivedDataPath build -quiet CODE_SIGN_IDENTITY=- build'
 case ${1:-build} in
