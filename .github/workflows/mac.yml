@@ -207,6 +207,7 @@ jobs:
           path: |
             checks.log
             build-*.log
+            out/measure/
           if-no-files-found: warn
 
       - name: The pictures, as files of their own

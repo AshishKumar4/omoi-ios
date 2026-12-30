@@ -16,7 +16,6 @@ import SwiftUI
 	/// What the app takes of one core while a conversation is in front, its agent working and then ready. Animations run
 	/// only in a window on a screen, so this needs a screen, as a runner has one.
 	private static func resting() {
-		NSApp.setActivationPolicy(.accessory)
 		for working in [true, false] {
 			let (window, remote, _) = conversation(pairs: 20, working: working)
 			window.setFrame(CGRect(x: 0, y: 0, width: 1000, height: 700), display: true)
@@ -26,9 +25,22 @@ import SwiftUI
 			RunLoop.main.run(until: .now + 10)
 			let share = (cpuSeconds() - cpu) / (CACurrentMediaTime() - start) * 100
 			print(String(format: "measure rest: %.1f %% of one core over 10 s, agent %@, window visible: %@", share, working ? "working" : "ready", window.occlusionState.contains(.visible) ? "yes" : "no"))
+			// Where that time goes, apart from the numbers: sampling slows what it samples.
+			sample(working ? "rest-working" : "rest-ready", seconds: 4)
 			window.close()
 			withExtendedLifetime(remote) {}
 		}
+	}
+
+	/// The system's sample of this process for a few seconds, while the run loop goes on: a call tree for each thread,
+	/// into the measure's folder.
+	private static func sample(_ name: String, seconds: Int) {
+		guard let folder = Run.folder else { return }
+		let sample = Process()
+		sample.executableURL = URL(filePath: "/usr/bin/sample")
+		sample.arguments = [String(getpid()), String(seconds), "-mayDie", "-file", folder.appending(path: "\(name)-sample.txt").path]
+		do { try sample.run() } catch { return print("measure sample: \(error)") }
+		while sample.isRunning { RunLoop.main.run(until: .now + 0.1) }
 	}
 
 	private static func cpuSeconds() -> Double {

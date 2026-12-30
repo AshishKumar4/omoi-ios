@@ -270,7 +270,15 @@ struct PendingView: View {
 					}
 			}
 			if let outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
-			if let problem = message.problem {
+			if message.asks {
+				// It goes again only when the owner says so: once more could be twice.
+				Text(message.isTakenBack ? "Taken back at the terminal." : "It may not have reached your PC.").font(.meta).foregroundStyle(Color.quiet)
+				HStack(spacing: 18) {
+					Button("Discard") { session.discard(message.id) }.foregroundStyle(Color.quiet)
+					Button("Send again") { session.retry(message.id) }.bold().foregroundStyle(Color.accent)
+				}
+				.font(.meta)
+			} else if let problem = message.problem {
 				Text(problem).font(.meta).foregroundStyle(Color.bad)
 				HStack(spacing: 18) {
 					Button("Discard") { session.discard(message.id) }.foregroundStyle(Color.quiet)
@@ -292,7 +300,7 @@ struct PendingView: View {
 	private func save() {
 		guard let new = changing else { return }
 		changing = nil
-		Task { outcome = await session.change(waiting: message.id.uuidString, from: message.text, to: new, images: message.images, keepsInField: keepsInField) }
+		Task { outcome = await session.change(waiting: message.submission, from: message.text, to: new, keepsInField: keepsInField) }
 	}
 }
 
@@ -330,13 +338,14 @@ struct WaitingField: View {
 }
 
 extension Session {
-	/// Changes a waiting message by its number, and tells what came of it: nothing once it is changed. When the agent
-	/// has it already, the change is not sent by itself: the new text goes into the message field.
-	func change(waiting submission: String, from old: String, to new: String, images: [Data], keepsInField: (@MainActor (String) -> Void)?) async -> String? {
+	/// Changes the text of a waiting message by its number, its pictures as they are, and tells what came of it: nothing
+	/// once it is changed. When the agent has it already, the change is not sent by itself: the new text goes into the
+	/// message field.
+	func change(waiting submission: String, from old: String, to new: String, keepsInField: (@MainActor (String) -> Void)?) async -> String? {
 		let text = new.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !text.isEmpty, text != old else { return nil }
 		do {
-			if try await edit(submission, to: text, images: images) { return nil }
+			if try await edit(submission, to: text) { return nil }
 			keepsInField?(text)
 			return keepsInField == nil ? "The agent has it already. Your change was not sent." : "The agent has it already. Your change is in the message field."
 		} catch {

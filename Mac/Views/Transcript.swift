@@ -371,6 +371,12 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// Near the end: what comes is followed.
 	private var isNearEnd: Bool { contentView.bounds.maxY >= table.bounds.height + contentInsets.bottom - 40 }
 
+	/// The rows in sight, where each begins and how tall it is, measured or guessed: for the checks to tell.
+	var sightRows: String {
+		let rows = table.rows(in: contentView.bounds)
+		return (rows.location..<min(NSMaxRange(rows), items.count)).map { "\(items[$0].id)@\(Int(table.rect(ofRow: $0).minY))+\(Int(table.rect(ofRow: $0).height))\(isMeasured($0) ? "" : "?")" }.joined(separator: " ") + " top \(Int(contentView.bounds.minY)) anchor \(top()?.id ?? "none")"
+	}
+
 	/// The row the reader sees begin: the first measured one that begins in sight, or the one that fills it. A row whose
 	/// top is out of sight grows above the eye as it wraps anew, and a guessed one as it is measured, so neither holds
 	/// the place.

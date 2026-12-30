@@ -11,10 +11,10 @@ import SwiftUI
 //   OmoiShots <folder> measure
 //   OmoiShots road <pairing link> <log file>
 
-/// On GitHub's runner only: there the windows of `screen` are put on its screen and taken by the system's screencapture.
-/// Never on anyone's own Mac.
+/// On GitHub's runner only: there the windows of `screen` are put on its screen and taken by the system's screencapture,
+/// and `measure` measures the app at rest in a window there. Never on anyone's own Mac.
 let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
-NSApplication.shared.setActivationPolicy(onRunner && CommandLine.arguments.contains("screen") ? .accessory : .prohibited)
+NSApplication.shared.setActivationPolicy(onRunner && (CommandLine.arguments.contains("screen") || CommandLine.arguments.contains("measure")) ? .accessory : .prohibited)
 // Each line out at once: a run that is stopped still says how far it got.
 setvbuf(stdout, nil, _IONBF, 0)
 
