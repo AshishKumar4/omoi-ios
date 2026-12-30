@@ -348,11 +348,13 @@ public final class Session {
 	}
 
 	/// Sends a message, now or as soon as the PC can be reached. While the session works, it steers it.
-	public func send(_ text: String, images: [Data] = []) {
+	/// - Parameter isComposed: the composer's own message, which holds the draft of before a restart if it took one; a
+	///   command of a button does not.
+	public func send(_ text: String, images: [Data] = [], isComposed: Bool = false) {
 		outbox.append(Pending(text: text, images: images))
 		// A draft of before a restart goes out in this message: its note goes once the message is noted in its place, and
 		// stays when that cannot be written. Without a conversation yet, the new note takes the old one's place.
-		if heldNote != nil { (isNoted, heldNote, heldCount) = (true, nil, 0) }
+		if isComposed, heldNote != nil { (isNoted, heldNote, heldCount) = (true, nil, 0) }
 		save()
 		Task { await deliver() }
 	}

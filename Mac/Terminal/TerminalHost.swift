@@ -70,9 +70,9 @@ final class TerminalWindowView: NSView {
 	private var panes: [String: (screen: Screen, view: ScreenView)] = [:]
 	/// The pane whose view gives the window its size.
 	private var sizing: String?
-	/// The pane that has the keyboard, and the one that had it before.
-	private var keyboard: String? { didSet { if keyboard != oldValue { previous = oldValue } } }
-	private var previous: String?
+	/// The pane that has the keyboard: the app's own choice, which only the user moves.
+	private var choice = PaneKeyboard()
+	private var keyboard: String? { choice.pane }
 	private var zoomed: String?
 	/// Where each pane showed at the last layout, in cells of the window.
 	private var places: [String: TmuxLayout.Cell] = [:]
@@ -129,11 +129,11 @@ final class TerminalWindowView: NSView {
 		// Before panes are added: one gives the window its size only in the part the user is in. One put back at launch, or
 		// in another part, only looks until the user goes there.
 		isActive = isFocused
-		if keyboard.map({ id in !terminal.panes.contains { $0.id == id } }) ?? true {
-			keyboard = terminal.panes.contains { $0.id == first.id } ? first.id : terminal.activePane?.id
-		} else if let before, let active = terminal.activePane?.id, active != before.activePane?.id {
-			// tmux moved its active pane, after a split or the user's keys for it: the keyboard goes along, as in tmux.
-			keyboard = active
+		// The list moves the keyboard only from a pane that is gone.
+		choice.update(terminal, first: first.id)
+		// Another part has the keyboard now: what is typed goes there, not on into a pane of this one.
+		if wasFocused, !isFocused, let responder = window?.firstResponder as? ScreenView, panes.values.contains(where: { $0.view === responder }) {
+			window?.makeFirstResponder(nil)
 		}
 		for pane in terminal.panes {
 			if let entry = panes[pane.id] {
@@ -273,39 +273,25 @@ final class TerminalWindowView: NSView {
 		for entry in panes.values { entry.view.needsDisplay = true }
 	}
 
-	/// The user gave a pane the keyboard, by a click.
+	/// The user gave a pane the keyboard, by a click: here alone, as the pane keys do. tmux's active pane stays where it
+	/// is, so the PC's list has nothing to pull the keyboard back to.
 	private func focus(_ id: String) {
 		state?.tookKeyboard()
-		guard id != keyboard, let terminal, let pane = terminal.panes.first(where: { $0.id == id }) else { return }
-		keyboard = id
-		for (other, entry) in panes { entry.view.isActive = isActive && other == id }
-		unzoomAway()
-		needsLayout = true
-		// tmux makes it the active pane too, as a click does there.
-		Task { _ = try? await remote.ask(.command("select-pane", on: pane)) }
-		report()
+		// The view becomes the first responder by this click already.
+		give(id, takesResponder: false)
 	}
 
-	/// The keyboard goes to another pane: on that side in the layout, the next or the one before in tmux's order, or the
-	/// one that had it before.
+	/// The keyboard goes to another pane, by the user's key for it.
 	func go(_ way: TmuxKeys.Way, from id: String) {
-		guard let terminal, let here = terminal.panes.firstIndex(where: { $0.id == id }) else { return }
-		let ids = terminal.panes.map(\.id)
-		let next: String? = switch way {
-		case .side(let side): TmuxLayout(terminal.layout)?.beside(id, among: ids, towards: side)
-		case .next: ids[(here + 1) % ids.count]
-		case .previous: ids[(here - 1 + ids.count) % ids.count]
-		case .last: previous
-		}
-		if let next { give(next) }
+		guard let terminal, let next = choice.pane(way, from: id, in: terminal) else { return }
+		give(next, takesResponder: true)
 	}
 
-	/// The keyboard goes to that pane, here alone: tmux's active pane stays where it is.
-	private func give(_ id: String) {
-		guard id != keyboard, let view = panes[id]?.view else { return }
-		keyboard = id
+	/// The keyboard goes to that pane, here alone.
+	private func give(_ id: String, takesResponder: Bool) {
+		guard let terminal, let view = panes[id]?.view, choice.give(id, in: terminal) else { return }
 		for (other, entry) in panes { entry.view.isActive = isActive && other == id }
-		if isActive, window?.firstResponder !== view { window?.makeFirstResponder(view) }
+		if takesResponder, isActive, window?.firstResponder !== view { window?.makeFirstResponder(view) }
 		unzoomAway()
 		needsLayout = true
 		report()

@@ -291,11 +291,15 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	await copy.flush()
 	#expect(copy.startingNotes().map(\.pid).sorted() == [5, 6])
 	#expect(await remote.unsent() == 2)
-	// Sent, its note goes once the message is noted in its conversation in its place.
-	session.send(draft.text)
+	// A command of a button is not the draft: its note stays.
+	session.send("/plan")
+	await copy.flush()
+	#expect(copy.startingNotes().map(\.pid).sorted() == [5, 6])
+	// Sent from the composer, its note goes once the message is noted in its conversation in its place.
+	session.send(draft.text, isComposed: true)
 	await copy.flush()
 	#expect(copy.startingNotes().map(\.pid) == [6])
-	#expect(copy.conversation("x")?.outbox.map(\.text) == ["kept words"] || link.prompts == ["kept words"])
+	#expect(copy.conversation("x")?.outbox.map(\.text).contains("kept words") == true || link.prompts.contains("kept words"))
 	await remote.forget()
 }
 

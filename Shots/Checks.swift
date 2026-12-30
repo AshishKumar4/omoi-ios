@@ -1,0 +1,99 @@
+import AppKit
+import OmpKit
+import SwiftUI
+
+/// What the hand does in the real window, offscreen, with synthetic events: input reaches only the pane with the
+/// keyboard, in the part the user is in. `OmoiShots <folder> checks` runs them, and fails when one does not hold.
+@MainActor enum Checks {
+	/// The number of checks that failed.
+	static func all() -> Int {
+		[keysStayInTheirPart(), aClickStaysHere()].filter { !$0 }.count
+	}
+
+	/// After the keyboard goes from a terminal to an empty part beside it, nothing typed goes on into the terminal: not by
+	/// the window's own route, nor when the old view still gets a key.
+	private static func keysStayInTheirPart() -> Bool {
+		let (window, workspace, link) = make("@1")
+		defer { window.close() }
+		guard let screen = window.contentView?.firstDescendant(ScreenView.self) else { return fail("keys", "no terminal shows") }
+		let terminalPart = workspace.focus
+		window.sendEvent(key("a", in: window))
+		settle(window)
+		let typed = inputs(link)
+		guard typed > 0 else { return fail("keys", "a key in the terminal did not go out") }
+		workspace.split(.across)
+		settle(window)
+		guard workspace.focus != terminalPart else { return fail("keys", "the keyboard did not move") }
+		if window.firstResponder === screen { return fail("keys", "the terminal is still the first responder") }
+		window.sendEvent(key("b", in: window))
+		screen.keyDown(with: key("c", in: window))
+		screen.insertText("d", replacementRange: NSRange(location: NSNotFound, length: 0))
+		settle(window)
+		guard inputs(link) == typed else { return fail("keys", "input went on into the terminal: \(inputs(link) - typed) frames") }
+		print("check keys: ok")
+		return true
+	}
+
+	/// A click on the other pane gives it the keyboard here alone: nothing goes to tmux for it.
+	private static func aClickStaysHere() -> Bool {
+		let (window, _, link) = make("@2")
+		defer { window.close() }
+		let views = window.contentView?.descendants(ScreenView.self) ?? []
+		guard views.count == 2, let other = views.first(where: { !$0.isActive }) else { return fail("click", "two panes do not show") }
+		let before = link.sent.count
+		let point = other.convert(CGPoint(x: other.bounds.midX, y: other.bounds.midY), to: nil)
+		for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+			if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+				window.sendEvent(event)
+			}
+		}
+		settle(window)
+		guard other.isActive else { return fail("click", "the clicked pane did not take the keyboard") }
+		let commands = link.sent.dropFirst(before).compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.filter { $0["do"] as? String == "command" }
+		guard commands.isEmpty else { return fail("click", "a click sent \(commands.count) tmux commands") }
+		print("check click: ok")
+		return true
+	}
+
+	private static func make(_ terminal: String) -> (NSWindow, Workspace, ScriptedLink) {
+		let link = Scripted.link()
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { link })
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		workspace.open(.terminal(computer: computer.id, id: terminal))
+		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.contentView = host
+		settle(window)
+		settle(window)
+		return (window, workspace, link)
+	}
+
+	private static func settle(_ window: NSWindow) {
+		for _ in 0..<4 {
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.25)
+		}
+	}
+
+	private static func key(_ character: String, in window: NSWindow) -> NSEvent {
+		NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: 0)!
+	}
+
+	/// Frames that carry input to a screen.
+	private static func inputs(_ link: ScriptedLink) -> Int {
+		link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.count { $0["input"] != nil }
+	}
+
+	private static func fail(_ check: String, _ why: String) -> Bool {
+		print("check \(check): FAILED: \(why)")
+		return false
+	}
+}
+
+extension NSView {
+	func descendants<View: NSView>(_: View.Type) -> [View] {
+		subviews.flatMap { child in ((child as? View).map { [$0] } ?? []) + child.descendants(View.self) }
+	}
+}

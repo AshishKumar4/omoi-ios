@@ -13,6 +13,9 @@
 		}
 
 		private let queue = Mutex(Queue())
+		/// Everything the app sent, in its order: the checks of the Mac app read it.
+		private let received = Mutex<[Data]>([])
+		var sent: [Data] { received.withLock { $0 } }
 		private let first: [String]
 		/// The steps of each pane's screen, with `VIEW` for the name of the view.
 		private let screens: [String: [String]]
@@ -36,6 +39,7 @@
 		}
 
 		func send(_ json: Data) async throws {
+			received.withLock { $0.append(json) }
 			guard let frame = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return }
 			if frame["op"] as? String == "view", let view = frame["v"] as? String, let pane = (frame["pane"] as? [String: Any])?["id"] as? String {
 				// A view that gives the window its size gets it, as tmux would.

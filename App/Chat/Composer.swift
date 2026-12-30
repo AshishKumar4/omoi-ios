@@ -145,7 +145,7 @@ struct Composer: View {
 	private func endDictation() { Task { await dictation.stop() } }
 
 	private func send() {
-		session.send(text.trimmingCharacters(in: .whitespacesAndNewlines), images: photos.map(\.data))
+		session.send(text.trimmingCharacters(in: .whitespacesAndNewlines), images: photos.map(\.data), isComposed: true)
 		text = ""
 		photos = []
 		sent += 1

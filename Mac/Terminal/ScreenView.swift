@@ -187,8 +187,11 @@ final class ScreenView: NSView, NSTextInputClient {
 		needsDisplay = true
 	}
 
-	/// Through the user's tmux keys to the program; the user hears when it could not be sent.
+	/// Through the user's tmux keys to the program; the user hears when it could not be sent. Keys, text and pastes all
+	/// leave here, and only from the pane with the keyboard in the part the user is in: AppKit's first responder can
+	/// still be another view for a moment.
 	private func deliver(_ input: ScreenInput) {
+		guard isActive else { return }
 		if keys?(input) != true { refused?() }
 	}
 

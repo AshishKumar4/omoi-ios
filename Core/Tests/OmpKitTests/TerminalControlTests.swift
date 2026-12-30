@@ -47,7 +47,9 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 	var respawned = build.panes[1]
 	respawned.pid = 999
 	let right = Screen(respawned, in: remote, sizes: false)
-	control.askToClose(build, screen: right)
+	// Shown anywhere here, also when the question comes from a list.
+	right.open(columns: 80, rows: 24)
+	control.askToClose(build)
 	#expect(control.ending == nil && control.keys.notice == "This terminal runs something else now. Look at it again before you close it.")
 
 	// The user's tmux keys run nothing on the PC: closing, commands, new windows, renaming.

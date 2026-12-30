@@ -112,7 +112,7 @@ struct TerminalStage: View {
 		Button("Smaller Text", systemImage: "textformat.size.smaller") { fontSize = max(fontSize - 1, 7) }
 		if let terminal {
 			Button("Rename…", systemImage: "pencil") { control.renaming = .init(id: terminal.id, name: terminal.name ?? terminal.title) }
-			Button("Close Terminal…", systemImage: "xmark", role: .destructive) { control.askToClose(terminal, screen: screen) }
+			Button("Close Terminal…", systemImage: "xmark", role: .destructive) { control.askToClose(terminal) }
 		}
 	}
 

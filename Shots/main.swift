@@ -147,7 +147,8 @@ extension NSView {
 	}
 }
 
-MainActor.assumeIsolated {
+let failed = MainActor.assumeIsolated {
 	Shots.all()
+	return Run.wanted.contains("checks") ? Checks.all() : 0
 }
-exit(0)
+exit(failed == 0 ? 0 : 1)

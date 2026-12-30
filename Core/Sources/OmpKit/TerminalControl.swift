@@ -67,11 +67,12 @@ import Observation
 		}
 	}
 
-	/// Asks before the window closes, and names what runs in it; only while the pane shown runs, by id and process, as
-	/// the list says.
-	/// - Parameter screen: the pane shown; from a list, none.
-	public func askToClose(_ terminal: Terminal, screen: Screen? = nil) {
-		if let screen, !terminal.panes.contains(where: { $0.named == screen.pane.named }) {
+	/// Asks before the window closes, and names what runs in it; only while every pane of it that shows here, in any
+	/// part or from any list, runs what the list says, by id and process.
+	public func askToClose(_ terminal: Terminal) {
+		let ids = Set(terminal.panes.map(\.id))
+		let shown = remote.screens.values.filter { ids.contains($0.pane.id) }
+		if shown.contains(where: { screen in !terminal.panes.contains { $0.named == screen.pane.named } }) {
 			return keys.say("This terminal runs something else now. Look at it again before you close it.")
 		}
 		let running = terminal.command.map { " \($0) runs in it." } ?? ""
