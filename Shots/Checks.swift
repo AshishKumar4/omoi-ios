@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -403,6 +403,41 @@ import SwiftUI
 		settle(window)
 		guard failed.isEmpty else { return fail("drawn", failed.joined(separator: "; ")) }
 		print("check drawn: ok")
+		return true
+	}
+
+	/// A swipe closes only a row the owner sees: with 40 rows scrolled, no row is taken under the list's foot or head,
+	/// every row's place is inside the list's room, a row in sight is taken where it shows, and none while the palette is
+	/// open.
+	private static func swipeOnlyWhereSeen() -> Bool {
+		let (window, workspace, link) = make("@1")
+		defer { window.close() }
+		let rows = (1...40).map { #"{"pid":\#(1000 + $0),"sessionId":"s\#($0)","name":"row \#($0)","project":"/home/a/shop","status":"idle","since":\#($0),"runningAgents":0,"controllable":true}"# }
+		link.push(#"{"t":"sessions","sessions":[\#(rows.joined(separator: ","))]}"#)
+		settle(window)
+		guard let host = window.contentView, let list = host.descendants(NSScrollView.self).filter({ $0.convert($0.bounds, to: host).minX < 20 }).max(by: { $0.frame.height < $1.frame.height }) else { return fail("swipe", "no sidebar list") }
+		let clip = list.contentView
+		clip.scroll(to: NSPoint(x: 0, y: 700))
+		list.reflectScrolledClipView(clip)
+		settle(window)
+		var room = list.convert(list.bounds, to: host)
+		if !host.isFlipped { room.origin.y = host.bounds.height - room.maxY }
+		var failed: [String] = []
+		let outside = workspace.rows.filter { !room.insetBy(dx: -1, dy: -1).contains($0.value) }
+		if !outside.isEmpty { failed.append("\(outside.count) rows have places outside the list's room") }
+		for point in [CGPoint(x: room.midX, y: room.maxY + 12), CGPoint(x: room.midX, y: room.minY - 12)] where workspace.swipeRow(at: point) != nil {
+			failed.append("a swipe at \(Int(point.y)), outside the list's room \(Int(room.minY))–\(Int(room.maxY)), takes a row")
+		}
+		if let seen = workspace.rows.first(where: { $0.value.height > 20 }) {
+			if workspace.swipeRow(at: CGPoint(x: seen.value.midX, y: seen.value.midY)) != seen.key { failed.append("a row in sight is not taken") }
+			workspace.isFinding = true
+			if workspace.swipeRow(at: CGPoint(x: seen.value.midX, y: seen.value.midY)) != nil { failed.append("a row under the palette is taken") }
+			workspace.isFinding = false
+		} else {
+			failed.append("no row in sight")
+		}
+		guard failed.isEmpty else { return fail("swipe", failed.joined(separator: "; ")) }
+		print("check swipe: ok")
 		return true
 	}
 

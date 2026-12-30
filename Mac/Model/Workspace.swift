@@ -140,8 +140,17 @@ indirect enum Arrangement: Codable, Hashable {
 	/// The computer whose sessions and terminals the sidebar shows; none shows all of them.
 	var sidebarComputer: String?
 
-	/// The sidebar's rows where they are in the window, top left first: a sideways swipe of two fingers over one moves it.
+	/// What shows of each row of the sidebar, in the window, top left first: only the part inside the list's own room, not
+	/// what is scrolled under its head or foot. A sideways swipe of two fingers over one moves it.
 	@ObservationIgnored var rows: [Item: CGRect] = [:]
+
+	/// The row a swipe that begins here takes: one the owner sees, alone at that point, with nothing over the window's
+	/// content (the palette, a sheet). None elsewhere: a swipe to the left is Forward there.
+	func swipeRow(at point: CGPoint) -> Item? {
+		guard !isFinding, asking == nil else { return nil }
+		let hits = rows.filter { $0.value.contains(point) }
+		return hits.count == 1 ? hits.first?.key : nil
+	}
 	/// The row a swipe to the left moves now, and how far, from 0 to 1 of its width.
 	var swiped: (item: Item, amount: Double)?
 	/// Closes a row with Undo, as the sidebar does: a swipe let go far enough asks it.

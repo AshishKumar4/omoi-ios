@@ -104,7 +104,13 @@ struct Sidebar: View {
 						close(entry)
 					}
 						.swipedAway(workspace.swiped.flatMap { $0.item == entry.item ? $0.amount : nil } ?? 0, what: closeTitle(entry))
-						.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { workspace.rows[entry.item] = $0 }
+						// Only what shows of it: inside the list's own room, not under its head or foot.
+						.onGeometryChange(for: CGRect?.self) { proxy in
+							let own = CGRect(origin: .zero, size: proxy.size)
+							guard let room = proxy.bounds(of: .scrollView), case let seen = own.intersection(room), !seen.isNull, seen.height > 0 else { return nil }
+							let global = proxy.frame(in: .global)
+							return seen.offsetBy(dx: global.minX, dy: global.minY)
+						} action: { workspace.rows[entry.item] = $0 }
 						.onDisappear { workspace.rows[entry.item] = nil }
 						.onTapGesture { workspace.open(entry.item) }
 						.contextMenu { menu(for: entry) }

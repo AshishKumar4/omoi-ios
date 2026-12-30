@@ -192,12 +192,12 @@ struct NavigationInput: NSViewRepresentable {
 			monitor = nil
 		}
 
-		/// The row of the sidebar under the pointer.
-		private func row(at event: NSEvent) -> Item? {
-			guard let workspace, let content = event.window?.contentView else { return nil }
+		/// Where the pointer is, top left first, as the rows tell where they are.
+		private func point(of event: NSEvent) -> CGPoint? {
+			guard let content = event.window?.contentView else { return nil }
 			var point = content.convert(event.locationInWindow, from: nil)
 			if !content.isFlipped { point.y = content.bounds.height - point.y }
-			return workspace.rows.first { $0.value.contains(point) }?.key
+			return point
 		}
 
 		private func handle(_ event: NSEvent) -> NSEvent? {
@@ -213,10 +213,16 @@ struct NavigationInput: NSViewRepresentable {
 				// A sideways swipe of two fingers that begins, as the system's "swipe between pages" has it.
 				guard event.phase == .began, NSEvent.isSwipeTrackingFromScrollEventsEnabled, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 2 else { return event }
 				// To the left over a row of the sidebar: the row goes with the fingers, and closes when let go far enough.
-				if event.scrollingDeltaX < 0, let workspace, let row = row(at: event) {
-					event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount], dampenAmountThresholdMin: -1, max: 0) { [weak workspace] amount, phase, isComplete, _ in
+				if event.scrollingDeltaX < 0, let workspace, event.window?.attachedSheet == nil, let start = point(of: event), let row = workspace.swipeRow(at: start) {
+					event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount], dampenAmountThresholdMin: -1, max: 0) { [weak workspace] amount, phase, isComplete, stop in
 						MainActor.assumeIsolated {
 							guard let workspace else { return }
+							// The list moved under the fingers, or something came over it: nothing closes.
+							guard workspace.swipeRow(at: start) == row else {
+								workspace.swiped = nil
+								stop.pointee = true
+								return
+							}
 							let isOver = phase == .ended || phase == .cancelled
 							workspace.swiped = isOver ? nil : (item: row, amount: Double(-amount))
 							if phase == .ended, isComplete { workspace.closesRow(row) }
