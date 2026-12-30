@@ -24,7 +24,7 @@ struct Transcript: NSViewRepresentable {
 	/// The margin beside the column: less where the part is narrow, so that the text keeps its room.
 	static func side(for width: CGFloat) -> CGFloat { min(28, max(12, (width * 0.06).rounded())) }
 
-	func makeNSView(context: Context) -> TranscriptView { TranscriptView() }
+	func makeNSView(context: Context) -> TranscriptView { Kept.view(of: kept, showing: session) ?? TranscriptView() }
 
 	func updateNSView(_ view: TranscriptView, context: Context) {
 		var environment = context.environment
@@ -34,7 +34,7 @@ struct Transcript: NSViewRepresentable {
 		view.jump(jump)
 	}
 
-	static func dismantleNSView(_ view: TranscriptView, coordinator _: ()) { view.keep() }
+	static func dismantleNSView(_ view: TranscriptView, coordinator _: ()) { view.putAway() }
 }
 
 /// What the list of each conversation was when it last showed: its rows and their numbers, their heights, and where the
@@ -48,6 +48,23 @@ struct Transcript: NSViewRepresentable {
 	}
 
 	static var lists: [String: List] = [:]
+	/// The lists that showed last, whole, with the look they are drawn in: going back to one puts it in place as it is, with
+	/// nothing to make, measure or draw but what came since.
+	private static var views: [(kept: String, look: String, view: TranscriptView)] = []
+	private static var look: String { "\(Look.shared.size) \(Look.shared.themes) \(Look.shared.detail)" }
+
+	static func put(_ view: TranscriptView, of kept: String) {
+		views.removeAll { $0.kept == kept || $0.view === view }
+		views = views.suffix(5) + [(kept, look, view)]
+	}
+
+	static func view(of kept: String, showing session: Session) -> TranscriptView? {
+		guard let at = views.firstIndex(where: { $0.kept == kept }) else { return nil }
+		let found = views.remove(at: at)
+		guard found.look == look, found.view.shows === session else { return nil }
+		found.view.comesBack()
+		return found.view
+	}
 	/// The last number given to a row, of any list: a number stays with one row only.
 	static var versions = 0
 }
@@ -97,6 +114,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var glide: (from: CGFloat, start: ContinuousClock.Instant, timer: Timer)?
 	private var jumped = 0
 	private var isObserving = false
+	/// Kept, and in no part.
+	private var isAway = false
 	/// From the session given to the rows in sight measured and laid out.
 	private var opening: OSSignpostIntervalState?
 	private var loadingOlder: Task<Void, Never>?
@@ -187,7 +206,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 		// Another conversation in the same session (a fork, a resume) has selections and comments of its own, also where
 		// its rows are the same: the rows in sight show again with it.
-		let isAnotherConversation = environment.selecting !== self.environment.selecting
+		let isAnotherConversation = environment.selecting !== self.environment.selecting || environment.colorScheme != self.environment.colorScheme
 		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
 		if isAnotherConversation { showAgain() }
 		// Its button knows nothing yet of a list shown again where the reader left it; told outside of the update.
@@ -221,6 +240,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			Task { @MainActor in
 				guard let self else { return }
 				self.isObserving = false
+				// It takes all in at once when it shows again.
+				guard !self.isAway else { return }
 				self.refresh()
 				self.observe()
 			}
@@ -853,6 +874,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	/// Who follows the end goes on following it when the list gets less room, and the row under the eye stays where it is.
 	override func setFrameSize(_ size: NSSize) {
+		// One put back in place has no room for a moment: it stays laid out as it was.
+		if size.width < 1, !items.isEmpty { return }
 		let anchor = holds
 		byItself { super.setFrameSize(size) }
 		// The list of a conversation just opened learns its width here, before anything is drawn: its first frame shows it.
@@ -892,6 +915,18 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		for case .row(let row, let version) in items { rows[row.id] = (row, version) }
 		Kept.lists[kept] = Kept.List(rows: rows, heights: heights, place: holds)
 	}
+
+	/// No part shows it any more. It stays as it is for a while, and takes nothing in.
+	func putAway() {
+		keep()
+		stopGlide()
+		rests?.invalidate()
+		(isHeld, lifted, rests, isAway) = (false, 0, nil, true)
+		if let kept, !items.isEmpty { Kept.put(self, of: kept) }
+	}
+
+	/// The part it is put in counts its jumps from the start.
+	fileprivate func comesBack() { (isAway, jumped) = (false, 0) }
 
 	private func resized() {
 		witness("the table changed its frame")

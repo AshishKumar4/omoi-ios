@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor enum Measure {
 	static func all() {
 		opening()
+		switching()
 		scrolling()
 		scrollingBothWays()
 		scrollingSampled()
@@ -16,6 +17,43 @@ import SwiftUI
 		growing(isSampled: true)
 		sending()
 		resting()
+	}
+
+	/// Back and forth between two conversations of an agent's long work, as with a click in the sidebar: from the click to
+	/// the frame that shows the other one, handed to Core Animation. The first visit of each is told apart.
+	private static func switching() {
+		let remote = Remote(name: "studio", copy: "measure-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link(conversations: true) })
+		let status = #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#
+		for pid in [11, 12] {
+			remote.demo(pid, conversation: "s\(pid)", entries: "[\(work(turns: 60, steps: 6, from: pid * 100).joined(separator: ","))]", status: status, reply: nil, tools: [:], hasMore: false)
+		}
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		func item(_ pid: Int) -> Item { .session(computer: computer.id, conversation: nil, pid: pid) }
+		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.isReleasedWhenClosed = false
+		window.contentView = host
+		defer { window.close() }
+		RunLoop.main.run(until: .now + 1)
+		func turn(to pid: Int) -> Double {
+			let start = CACurrentMediaTime()
+			workspace.open(item(pid))
+			while CACurrentMediaTime() - start < 5 {
+				RunLoop.main.run(mode: .default, before: .now)
+				window.displayIfNeeded()
+				CATransaction.flush()
+				if let list = host.descendants(TranscriptView.self).first(where: { $0.shows === remote.session(pid) }), (list.documentView?.frame.height ?? 0) > 900 { break }
+			}
+			let took = (CACurrentMediaTime() - start) * 1000
+			// The reader looks at it for a while; rows out of sight are measured meanwhile.
+			RunLoop.main.run(until: .now + 0.8)
+			return took
+		}
+		let first = [11, 12].map(turn(to:))
+		report("switch, first visit", first, over: "2 conversations")
+		report("switch, back again", (0..<12).map { turn(to: $0 % 2 == 0 ? 11 : 12) }, over: "12 clicks")
 	}
 
 	/// What the app takes of one core at rest, against a limit: with the owner's desk at work (three sessions working in
