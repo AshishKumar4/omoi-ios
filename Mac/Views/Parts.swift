@@ -80,6 +80,8 @@ struct PartPane: View {
 	let workspace: Workspace
 
 	private var isFocused: Bool { workspace.focus == part.id }
+	/// Restored at launch and not gone into since: its terminal only looks.
+	private var isRestored: Bool { workspace.restored.contains(part.id) }
 	/// What the sidebar's keys look at shows here, in the part with the keyboard, without being opened.
 	private var preview: Item? { isFocused ? workspace.preview : nil }
 	private var item: Item? { preview ?? part.item }
@@ -96,10 +98,10 @@ struct PartPane: View {
 				}
 			}
 			// Whatever takes the keyboard in a part makes it the part with the keyboard: one fact for the menus and the keys.
-			.environment(\.takesKeyboard, PartKeyboard { if workspace.focus != part.id { workspace.focus = part.id } })
+			.environment(\.takesKeyboard, PartKeyboard { workspace.enter(part.id) })
 			.environment(\.keyboardAsked, isFocused ? workspace.keyboardAsked : 0)
 			// A click on what the sidebar's keys look at opens it, and goes no further: it was not open when it came.
-			.simultaneousGesture(TapGesture().onEnded { if let preview { workspace.open(preview) } else { workspace.focus = part.id } })
+			.simultaneousGesture(TapGesture().onEnded { if let preview { workspace.open(preview) } else { workspace.enter(part.id) } })
 			.accessibilityElement(children: .contain)
 			.accessibilityLabel(name ?? "Empty part")
 	}
@@ -115,9 +117,10 @@ struct PartPane: View {
 			case .session:
 				if let session = computer.session(for: item) {
 					if part.showsTerminal, preview == nil, case let (terminal, pane)? = computer.terminal(of: session) {
-						TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: false)
+						TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: isRestored)
 							// Ids are only unique within one computer: what a view holds belongs to its computer.
-							.id("\(computer.id)/\(terminal.id)")
+							.id("\(computer.id)/\(terminal.id)/\(isRestored)")
+							.overlay(alignment: .top) { if isRestored { Restored() } }
 					} else {
 						OpenSession(computer: computer, pid: session.pid, workspace: workspace, isFocused: isFocused)
 							.id("\(computer.id)/\(session.pid)")
@@ -127,8 +130,9 @@ struct PartPane: View {
 				}
 			case .terminal:
 				if let terminal = computer.terminal(for: item), let pane = terminal.activePane {
-					TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: preview != nil)
-						.id("\(computer.id)/\(terminal.id)/\(preview != nil)")
+					TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: preview != nil || isRestored)
+						.id("\(computer.id)/\(terminal.id)/\(preview != nil || isRestored)")
+						.overlay(alignment: .top) { if isRestored, preview == nil { Restored() } }
 				} else if computer.remote.isCurrent {
 					Gone(computer: computer, what: "This terminal is closed.") { workspace.forget(item) }
 				} else {
@@ -155,6 +159,20 @@ private struct OpenSession: View {
 		}
 		.onAppear { session = computer.show(pid) }
 		.onDisappear { if let session { computer.hide(session) } }
+	}
+}
+
+/// A terminal shown again at launch only looks: the window keeps the size another screen may have given it.
+private struct Restored: View {
+	var body: some View {
+		Text("Click to type here")
+			.font(.system(size: 11.5))
+			.foregroundStyle(Color.quiet)
+			.padding(.horizontal, 10)
+			.frame(height: 24)
+			.background(Color.card.opacity(0.9), in: .capsule)
+			.padding(.top, 8)
+			.allowsHitTesting(false)
 	}
 }
 

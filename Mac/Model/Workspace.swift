@@ -103,6 +103,9 @@ indirect enum Arrangement: Codable, Hashable {
 	private(set) var sidebarAsked = 0
 	/// What a sheet asks for now.
 	var asking: Asking?
+	/// Parts as they were when the app started: their terminals only look, until the user goes into them. A window that
+	/// another screen sizes now is not taken back because the app started again.
+	private(set) var restored: Set<UUID> = []
 
 	enum Asking: Identifiable, Hashable {
 		case newSession(computer: String)
@@ -124,9 +127,16 @@ indirect enum Arrangement: Codable, Hashable {
 	var parts: [Part] { layout.parts }
 	var focused: Part? { parts.first { $0.id == focus } }
 
+	/// The user went into the part: what it shows is theirs to size and type into.
+	func enter(_ part: UUID) {
+		if restored.contains(part) { restored.remove(part) }
+		if focus != part { focus = part }
+	}
+
 	/// Opens it in the part with the keyboard, or brings forward the part that shows it already.
 	func open(_ item: Item, terminal: Bool = false) {
 		preview = nil
+		restored.remove(focus)
 		if let shown = parts.first(where: { $0.item == item && $0.showsTerminal == terminal }) {
 			focus = shown.id
 			// Only one part shows: it is the one with the keyboard.
@@ -192,7 +202,7 @@ indirect enum Arrangement: Codable, Hashable {
 		}
 		let center = CGPoint(x: here.midX, y: here.midY)
 		if let next = candidates.min(by: { $0.value.distance(to: center) < $1.value.distance(to: center) }) {
-			focus = next.key
+			enter(next.key)
 			if zoomed != nil { zoomed = next.key }
 		}
 	}
@@ -262,6 +272,7 @@ indirect enum Arrangement: Codable, Hashable {
 		focus = saved.focus
 		zoomed = saved.zoomed
 		layout = saved.layout
+		restored = Set(layout.parts.map(\.id))
 		sidebar = saved.sidebar
 		sidebarWidth = saved.sidebarWidth
 	}

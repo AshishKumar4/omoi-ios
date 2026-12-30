@@ -137,8 +137,8 @@ struct Composer: View {
 	private func send() {
 		let draft = drafts[key]
 		guard !isEmpty, draft.reading == 0 else { return }
+		// A draft of before a restart in it is handed over to the message durably by the session.
 		session.send(draft.text.trimmingCharacters(in: .whitespacesAndNewlines), images: draft.pictures.map(\.data))
-		draft.recovered?.settleDraft()
 		drafts[key] = Drafts.Draft()
 	}
 
