@@ -210,7 +210,7 @@ private struct AccountLine: View {
 		run(account.held ? [{ .release($0, $1) }, { .use($0, $1) }] : [{ .use($0, $1) }])
 	}
 
-	private func run(_ request: (String, Int) -> HubRequest) { run([request]) }
+	private func run(_ request: @escaping (String, Int) -> HubRequest) { run([request]) }
 
 	private func run(_ requests: [(String, Int) -> HubRequest]) {
 		guard let id = account.credentialId else { return }
