@@ -140,6 +140,13 @@ indirect enum Arrangement: Codable, Hashable {
 	/// The computer whose sessions and terminals the sidebar shows; none shows all of them.
 	var sidebarComputer: String?
 
+	/// The sidebar's rows where they are in the window, top left first: a sideways swipe of two fingers over one moves it.
+	@ObservationIgnored var rows: [Item: CGRect] = [:]
+	/// The row a swipe to the left moves now, and how far, from 0 to 1 of its width.
+	var swiped: (item: Item, amount: Double)?
+	/// Closes a row with Undo, as the sidebar does: a swipe let go far enough asks it.
+	@ObservationIgnored var closesRow: (Item) -> Void = { _ in }
+
 	/// Each ask finds, or goes to the next or the one before, in what the part with the keyboard shows.
 	private(set) var finds = 0
 	private(set) var find = Find.open
