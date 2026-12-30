@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -746,6 +746,91 @@ import UniformTypeIdentifiers
 		#else
 			""
 		#endif
+	}
+
+	/// Every row is drawn once, where it stands, while a long conversation of an agent's work goes on, earlier pages come
+	/// in above and the reader goes up and down in it: rows once piled up at both edges of the sight, those of a busy
+	/// session until nothing could be read.
+	private static func noRowIsDrawnOverAnother() -> Bool {
+		let lines = Stretch.messages(330)
+		var (earlier, live) = (Array(lines[0..<200]), Array(lines[240...]))
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+		let status = #"{"title":"Review the Mac app","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"working":true}"#
+		remote.demo(11, entries: "[\(lines[200..<240].joined(separator: ","))]", status: status, reply: nil, tools: [:], hasMore: true)
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: nil, pid: 11))
+		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.isReleasedWhenClosed = false
+		window.contentView = host
+		window.orderFrontRegardless()
+		defer { window.close() }
+		settle(window)
+		guard let list = host.descendants(TranscriptView.self).first else { return fail("piled", "no conversation shows") }
+		var failed: [String] = []
+		var steps = 0
+		func look(_ at: String) {
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.016)
+			steps += 1
+			if let first = list.piled.first { failed.append("\(at): \(first) (\(list.piled.count) in all)") }
+		}
+		func hand(_ distance: CGFloat, _ at: String) {
+			NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+			for _ in 0..<6 {
+				pull(list, by: distance / 6)
+				look(at)
+			}
+			NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+		}
+		for round in 0..<80 {
+			// The agent goes on: a word, a word, an entry.
+			for word in 1...2 {
+				remote.demo(11, reply: [(.text, String(repeating: "It says something. ", count: word * 6))])
+				look("round \(round), a word came")
+			}
+			if !live.isEmpty { remote.demo(11, written: "[\(live.removeFirst())]") }
+			remote.demo(11, reply: nil)
+			look("round \(round), an entry came")
+			// The reader goes up a while, reads there, comes back.
+			switch round % 16 {
+			case 4..<9: hand(-900, "round \(round), on the way up")
+			case 12..<14: hand(1_400, "round \(round), on the way down")
+			default: break
+			}
+			if round % 8 == 6, !earlier.isEmpty {
+				let page = earlier.suffix(40)
+				earlier.removeLast(page.count)
+				remote.demo(11, earlier: "[\(page.joined(separator: ","))]", hasMore: !earlier.isEmpty)
+				look("round \(round), an earlier page came")
+			}
+		}
+		settle(window)
+		look("at rest")
+		// The lid is closed and the line breaks: once it is back, the computer sends only the newest page, which takes the
+		// place of all there was, and earlier ones come in again; most of it while the window is not to be seen.
+		let all = Stretch.messages(330)
+		for round in 0..<12 {
+			let end = 330 - (round % 3) * 8
+			if round % 4 != 3 { round % 2 == 0 ? window.orderOut(nil) : window.miniaturize(nil) }
+			remote.demo(11, snapshot: "[\(all[(end - 24)..<end].joined(separator: ","))]")
+			RunLoop.main.run(until: .now + 0.02)
+			for page in 1...5 {
+				remote.demo(11, earlier: "[\(all[(end - 24 - page * 40)..<(end - 24 - (page - 1) * 40)].joined(separator: ","))]", hasMore: true)
+				RunLoop.main.run(until: .now + 0.02)
+				if page % 2 == 0 { hand(-700, "round \(round) away, page \(page)") }
+			}
+			if window.isMiniaturized { window.deminiaturize(nil) }
+			window.makeKeyAndOrderFront(nil)
+			look("round \(round), back after the line broke")
+			settle(window)
+			look("round \(round), back and at rest")
+		}
+		guard failed.isEmpty else { return fail("piled", "\(failed.count) of \(steps) steps; \(failed.first ?? ""); last \(failed.last ?? "")") }
+		print("check piled: ok, \(steps) steps")
+		return true
 	}
 
 	/// Who is at the end has no "Live" to press, however they came there and whatever their hand does: it rests on the

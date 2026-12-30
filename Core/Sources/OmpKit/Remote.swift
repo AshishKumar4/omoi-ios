@@ -80,10 +80,9 @@ public final class Remote {
 	@ObservationIgnored private var onlineAt = ContinuousClock.now
 	@ObservationIgnored private var listening: Task<Void, Never>?
 	@ObservationIgnored private var delay: Task<Void, Never>?
-	@ObservationIgnored private var warming: Task<Void, Never>?
-	/// The session whose copy is brought up to date right now.
 	@ObservationIgnored private var reporting: Task<Void, Never>?
-	@ObservationIgnored private var warmed: Session?
+	/// The sessions brought up to date right now, by their processes.
+	@ObservationIgnored private var warmed: [Int: Session] = [:]
 	/// The copies of conversations with something kept to send that no session sends yet. Each goes out once its
 	/// session is in the list, whenever that is, whether it is warmed or not.
 	@ObservationIgnored private var waiting: Set<String> = []
@@ -137,7 +136,7 @@ public final class Remote {
 	}
 	/// The owner is back: what the lock kept closed can be read, and the connection may have died meanwhile.
 	public func check() async {
-		for session in Array(open.values) + [warmed].compactMap({ $0 }) { session.conversation.unlocked() }
+		for session in Array(open.values) + Array(warmed.values) { session.conversation.unlocked() }
 		findWaiting()
 		await connection.check()
 	}
@@ -159,7 +158,7 @@ public final class Remote {
 		for listed in list.values {
 			guard let id = listed.sessionId, waiting.contains(copy.name(of: id)) else { continue }
 			// The one being warmed is kept if it has something to send; if not, it is looked at again next time.
-			guard warmed?.pid != listed.pid else { continue }
+			guard warmed[listed.pid] == nil else { continue }
 			waiting.remove(copy.name(of: id))
 			guard open[listed.pid] == nil else { continue }
 			let session = made(listed.pid, id)
@@ -174,7 +173,7 @@ public final class Remote {
 		let session: Session
 		if let opened = open[pid] {
 			session = opened
-		} else if let warmed, warmed.pid == pid {
+		} else if let warmed = warmed[pid] {
 			// It is being followed already.
 			session = warmed
 			open[pid] = session
@@ -186,6 +185,12 @@ public final class Remote {
 		session.isOnScreen = true
 		claimDraft(session)
 		return session
+	}
+
+	/// The session as the app has it, not opened by asking: what shows of it in the frame that opens it.
+	public func known(_ first: Int) -> Session? {
+		let pid = current(first)
+		return open[pid] ?? list[pid]?.sessionId.flatMap { id in rested.last { $0.sessionId == id } }
 	}
 
 	/// Something came of it since the owner last looked: the list's sign says so.
@@ -227,37 +232,37 @@ public final class Remote {
 		}
 	}
 
-	/// Brings the kept copies up to date, the sessions most likely to be opened first, so that each opens as it is now.
+	/// Brings the sessions most likely to be opened up to date, all at once: each opens as it is now, with nothing to wait
+	/// for. One after another, the last came six round trips and more after the first.
 	private func warm() {
-		warming?.cancel()
-		warming = Task { [weak self] in
-			let order: [HubSession.Status: Int] = [.asking: 0, .working: 1, .idle: 2]
-			let next = self?.sessions.sorted { (order[$0.status]!, -$0.since) < (order[$1.status]!, -$1.since) }.prefix(6) ?? []
-			for session in next {
-				guard let self, !Task.isCancelled, state == .online else { return }
-				guard open[session.pid] == nil else { continue }
-				let kept = made(session.pid, session.sessionId)
-				warmed = kept
-				// Until its follow ended, and what it brought is applied.
-				await withCheckedContinuation { done in
-					let ended = kept.platform.followEnded
-					kept.platform.followEnded = { answered in
-						ended(answered)
-						kept.platform.followEnded = ended
-						done.resume()
-					}
-					kept.conversation.follow()
-				}
-				await kept.conversation.caughtUp()
-				warmed = nil
-				// Unless it was opened for real meanwhile, and goes on as any open one; or has something to send first.
-				guard open[session.pid] == nil else {
-					if let opened = open[session.pid] { follow(opened) }
-					continue
-				}
-				if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[session.pid] = kept } else { await putAway(kept) }
-			}
+		let order: [HubSession.Status: Int] = [.asking: 0, .working: 1, .idle: 2]
+		for listed in sessions.sorted(by: { (order[$0.status]!, -$0.since) < (order[$1.status]!, -$1.since) }).prefix(6) {
+			guard open[listed.pid] == nil, warmed[listed.pid] == nil else { continue }
+			let kept = made(listed.pid, listed.sessionId)
+			warmed[listed.pid] = kept
+			Task { await warm(kept, in: listed.pid) }
 		}
+	}
+
+	private func warm(_ kept: Session, in pid: Int) async {
+		// Until its follow ended, and what it brought is applied: the core asks for one only when it is needed and may go.
+		kept.conversation.follow()
+		await kept.conversation.caughtUp()
+		if kept.platform.isFollowing {
+			await withCheckedContinuation { done in
+				let ended = kept.platform.followEnded
+				kept.platform.followEnded = { answered in
+					ended(answered)
+					kept.platform.followEnded = ended
+					done.resume()
+				}
+			}
+			await kept.conversation.caughtUp()
+		}
+		warmed[pid] = nil
+		// Unless it was opened for real meanwhile, and goes on as any open one; or has something to send first.
+		if let opened = open[pid] { return follow(opened) }
+		if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[pid] = kept } else { await putAway(kept) }
 	}
 
 	/// Stops what a session does now, on screen or not.
@@ -300,7 +305,7 @@ public final class Remote {
 		}
 		session.conversation.lostConnection()
 		await session.conversation.caughtUp()
-		guard open[session.pid] == nil, warmed?.pid != session.pid else {
+		guard open[session.pid] == nil, warmed[session.pid] == nil else {
 			if let opened = open[session.pid] { follow(opened) }
 			return
 		}
@@ -323,7 +328,7 @@ public final class Remote {
 		session.conversation.setTakesMessages(list[pid]?.controllable == true)
 		session.platform.mayFollow = { [weak self, weak session] in
 			guard let self, let session else { return false }
-			return self.warmed === session || self.mayFollow(session)
+			return self.warmed[session.pid] === session || self.mayFollow(session)
 		}
 		session.platform.followEnded = { [weak self, weak session] answered in
 			guard let self, let session else { return }
@@ -618,7 +623,7 @@ public final class Remote {
 			deliverWaiting()
 			copy.save(sessions)
 		// What comes after a snapshot is for the session being brought up to date as well.
-		case .message(let pid, let message): (open[pid] ?? warmed.flatMap { $0.pid == pid ? $0 : nil })?.conversation.read(message)
+		case .message(let pid, let message): (open[pid] ?? warmed[pid])?.conversation.read(message)
 		case .answered(let answered): answered()
 		case .closed(let pid):
 			guard let session = open[pid] else { return }

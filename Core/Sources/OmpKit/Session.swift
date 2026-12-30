@@ -172,6 +172,8 @@ extension Outcome {
 	/// How a follow that went ended: its answer is handed to the core, or it broke off on the way. `Remote` notes the
 	/// one and decides whether the next waits after the other.
 	var followEnded: (_ answered: Bool) -> Void = { _ in }
+	/// A follow the core asked for is on its way, until it ended.
+	private(set) var isFollowing = false
 	#if DEBUG
 		/// What a made-up session answers a command, the hub's message with it: the demo's.
 		var demoAnswer: (_ command: Data) -> Data? = { _ in nil }
@@ -192,11 +194,15 @@ extension Outcome {
 			if let message = demoAnswer(command) { return answer(.answered(message: message)) }
 		#endif
 		guard !opens || mayFollow() else { return answer(.disconnected) }
+		if opens { isFollowing = true }
 		let ended: @MainActor @Sendable (Result<Data, any Error>) -> Void = { [weak self] result in
 			// Whatever kept the answer away, the core hears only that it is not there.
 			let message = try? result.get()
 			answer(message.map { .answered(message: $0) } ?? .disconnected)
-			if opens { self?.followEnded(message != nil) }
+			if opens {
+				self?.isFollowing = false
+				self?.followEnded(message != nil)
+			}
 		}
 		sending = Task { [connection, sending] in
 			await sending?.value

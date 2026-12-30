@@ -367,7 +367,8 @@ private struct OpenSession<Content: View>: View {
 
 	var body: some View {
 		Group {
-			if let session { content(session) } else { Color.page }
+			// Opened as it appears, a frame later; until then the same one as it was left, not an empty part.
+			if let session = session ?? computer.remote.known(pid) { content(session) } else { Color.page }
 		}
 		.onAppear { session = computer.show(pid) }
 		.onDisappear {

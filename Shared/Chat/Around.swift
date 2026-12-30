@@ -99,7 +99,7 @@ struct Dock: View {
 						if !changes.isEmpty {
 							chip("Changes") { show(.changes) } content: {
 								Image(systemName: Step.Kind.edit.icon).font(.system(size: 12, weight: .bold)).foregroundStyle(Step.Kind.edit.color)
-								Delta(added: changes.reduce(0) { $0 + $1.added }, removed: changes.reduce(0) { $0 + $1.removed })
+								Delta(added: changes.reduce(0) { $0 + Int($1.added) }, removed: changes.reduce(0) { $0 + Int($1.removed) })
 							}
 						}
 					}
@@ -121,7 +121,7 @@ struct Dock: View {
 }
 
 struct RetryBanner: View {
-	let retry: Wire.FollowRetry
+	let retry: FollowRetry
 
 	var body: some View {
 		HStack(spacing: 10) {
@@ -189,7 +189,7 @@ struct WaitingLine: View {
 		var label: String { queue == .steering ? "Next" : "After this" }
 
 		/// The numbered line where the PC tells it, without this app's own (`ours`); else the two lines of whole texts.
-		static func all(in status: Wire.FollowStatus, ours: Set<String>) -> [Line] {
+		static func all(in status: FollowStatus, ours: Set<String>) -> [Line] {
 			if let waiting = status.waiting {
 				return waiting.enumerated().compactMap { place, line in
 					guard line.submission.map({ !ours.contains($0) }) ?? true else { return nil }
