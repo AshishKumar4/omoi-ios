@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -552,6 +552,44 @@ import UniformTypeIdentifiers
 		if abs(clip.bounds.minY - read) > 1.5 { failed.append("let go 60 points up, it moved by \(Int(clip.bounds.minY - read))") }
 		guard failed.isEmpty else { return fail("hand", failed.joined(separator: "; ")) }
 		print("check hand: ok")
+		return true
+	}
+
+	/// At the very top, where an earlier page comes in, the reader stays at the message they read: the page is above them,
+	/// to be scrolled to, and the conversation does not run on to its beginning by itself. So again and again, until none
+	/// is left.
+	private static func earlierPagesComeInAbove() -> Bool {
+		let entries = (1...150).flatMap { number in
+			["user", "assistant"].map { role in
+				#"{"type":"message","id":"\#(role)\#(number)","timestamp":"2026-12-29T10:00:00Z","message":{"role":"\#(role)","content":[{"type":"text","text":"\#(String(repeating: "Message \(number) of the \(role) says something. ", count: 14))"}]}}"#
+			}
+		}
+		let (window, session, _) = NumberedHub(changes: true, entries: entries, isWorking: false, shown: 20).opened(width: 1000, height: 700)
+		defer { window.close() }
+		settle(window)
+		guard let list = window.contentView?.descendants(TranscriptView.self).first else { return fail("earlier", "no conversation shows") }
+		var failed: [String] = []
+		list.scrollPageUp(nil)
+		var rounds = 0
+		while session.hasMore, rounds < 40 {
+			rounds += 1
+			// To the top in one pull, before the next page can come.
+			pull(list, by: -100_000)
+			window.displayIfNeeded()
+			guard let (row, offset) = list.readerRow else { return fail("earlier", "nothing shows at the top") }
+			let had = session.entries.count
+			for _ in 0..<40 {
+				RunLoop.main.run(until: .now + 0.02)
+				window.displayIfNeeded()
+			}
+			let now = list.offset(of: row)
+			if now.map({ abs($0 - offset) > 1.5 }) ?? true { failed.append("round \(rounds): what was read moved from \(Int(offset)) to \(now.map { String(Int($0)) } ?? "nowhere")") }
+			if session.hasMore, list.contentView.bounds.minY < 3 * list.contentView.bounds.height { failed.append("round \(rounds): only \(Int(list.contentView.bounds.minY)) points are above") }
+			if session.entries.count - had > 160 { failed.append("round \(rounds): it ran on by \(session.entries.count - had) messages by itself") }
+		}
+		if session.hasMore { failed.append("its beginning never came") }
+		guard failed.isEmpty else { return fail("earlier", failed.prefix(3).joined(separator: "; ")) }
+		print("check earlier: ok, \(rounds) times at the top")
 		return true
 	}
 

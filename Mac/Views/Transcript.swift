@@ -640,13 +640,17 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	/// The row the reader sees begin: the first measured one that begins in sight, or the one that fills it. A row whose
 	/// top is out of sight grows above the eye as it wraps anew, and a guessed one as it is measured, so neither holds
-	/// the place.
+	/// the place. Nor does the spinner above the first row: the page it stands for comes in below it, and a reader held
+	/// at the spinner was at the top again, which asked for the next page, and so on to the beginning.
 	private func top() -> Anchor? {
 		let sight = contentView.bounds
 		let rows = table.rows(in: sight)
 		guard rows.length > 0, rows.location < items.count else { return nil }
-		let begins = (rows.location..<min(NSMaxRange(rows), items.count)).filter { table.rect(ofRow: $0).minY >= sight.minY }
-		let row = begins.first(where: isMeasured) ?? begins.first ?? rows.location
+		var first = rows.location
+		if case .older = items[first] { first += 1 }
+		guard first < items.count else { return nil }
+		let begins = (first..<max(first, min(NSMaxRange(rows), items.count))).filter { table.rect(ofRow: $0).minY >= sight.minY }
+		let row = begins.first(where: isMeasured) ?? begins.first ?? first
 		return (items[row].id, table.rect(ofRow: row).minY - sight.minY)
 	}
 
