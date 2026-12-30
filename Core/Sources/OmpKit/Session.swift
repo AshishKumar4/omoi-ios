@@ -95,8 +95,14 @@ public final class Session {
 	private var leaf: String?
 	private var fields: [String: JSONValue] = [:]
 	private var loadingOlder = false
-	/// The message that is being sent now; until it `isOut` it is only being written down.
-	private(set) var inFlight: (id: Pending.ID, isOut: Bool)?
+	/// The message that is being sent now; until it `isOut` it is only being written down. In an older session, `seen`
+	/// tells that an entry with its words came before its answer.
+	private(set) var inFlight: (id: Pending.ID, isOut: Bool, seen: Bool)?
+	/// The PC's line as the last status told it, in an older session: only what comes into it since tells of a message.
+	@ObservationIgnored private var line: [String] = []
+	/// What came during a break is not all here: the newest page came in its place, without the entry the app knew last
+	/// before it. Until it is, nothing is taken for taken back or for never arrived.
+	@ObservationIgnored private var gap: String?
 	var isOnScreen = false
 	/// Called once nothing waits to be sent any more.
 	var hasSent: () async -> Void = {}
@@ -139,6 +145,21 @@ public final class Session {
 	private var isCopyClosed = false
 	/// Something waits to be sent that the PC has not refused.
 	var isSending: Bool { outbox.contains { $0.problem == nil && !$0.isTaken } }
+	/// The PC knows messages by their numbers (CONTRACT 3c): its status tells what it took, and an entry which message it
+	/// came of. An older one says neither, and the text decides.
+	private var knowsNumbers: Bool { status.taken != nil }
+
+	/// What waits for the conversation, less what the PC's line shows already: that shows there. In an older session the
+	/// line ends a message, so nothing more is left out for it.
+	public var waiting: [Pending] {
+		guard knowsNumbers else { return outbox }
+		var line = (status.steering ?? []) + (status.followUp ?? [])
+		return outbox.filter { message in
+			guard message.isTaken, let index = line.firstIndex(of: message.text) else { return true }
+			line.remove(at: index)
+			return false
+		}
+	}
 
 	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
 		self.pid = pid
@@ -150,6 +171,7 @@ public final class Session {
 		turns = Turn.turns(of: kept?.entries ?? [])
 		hasMore = kept?.hasMore ?? false
 		leaf = kept?.leaf
+		gap = kept?.gap
 		outbox = kept?.outbox ?? []
 		isKept = kept != nil
 		isCopyClosed = kept == nil && sessionId.map(copy.isClosed) ?? false
@@ -190,7 +212,7 @@ public final class Session {
 		}
 		guard !isCopyClosed, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
 		isKept = true
-		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox.filter { !$0.isTaken }), of: sessionId, settling: isNoted ? pid : nil)
+		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox, gap: gap), of: sessionId, settling: isNoted ? pid : nil)
 		isNoted = false
 	}
 
@@ -223,7 +245,6 @@ public final class Session {
 			guard let entry = try? Entry(json: frame.entry) else { return }
 			// It can come before the answer to the message; after a break nothing would tell of it any more.
 			arrived([entry])
-			answered([entry])
 			append([entry])
 			leaf = entry.id.split(separator: "#").first.map(String.init)
 		case .status(let frame):
@@ -231,11 +252,12 @@ public final class Session {
 			// The conversation is known now: what waited for it is noted under it, and goes.
 			if let now = status.sessionId, now != sessionId {
 				change(to: now)
+				reconcile()
 				save()
 				if isCurrent { Task { await deliver() } }
 			}
-			// One like it can be in line from before: only what the PC took can be in there.
-			arrived([], queued: queued, isAmongTaken: true)
+			// Its status tells what it took whole, whenever that changes; an older one has a line that only text tells of.
+			if frame.status["taken"] != nil { listed(afterFollow: false) } else if !knowsNumbers { inLine() }
 		case .live(let frame): live(frame)
 		case .tool(let frame):
 			var tool = tools[frame.toolCallId] ?? RunningTool()
@@ -250,6 +272,7 @@ public final class Session {
 
 	private func apply(_ snapshot: Wire.FollowSnapshot) {
 		let received = snapshot.entries.compactMap { try? Entry(json: $0) }
+		let before = entries.last?.id
 		fields = [:]
 		merge((try? [String: JSONValue](json: snapshot.status)) ?? [:], isWhole: true)
 		tellsAgentsByChange = snapshot.agentChanges == true
@@ -266,36 +289,64 @@ public final class Session {
 		}
 		reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
 		leaf = snapshot.leaf ?? received.last?.id ?? leaf
+		// Only the newest page came, and where the app was before the break is not on it: what came between is read first.
+		// A gap stays open until it is read, also through another follow; all of the history closes it.
+		if snapshot.reset {
+			let end = gap ?? before
+			gap = snapshot.hasMore ? end.flatMap { id in received.contains { $0.id == id } ? nil : id } : nil
+		}
 		let new = heard + received.filter { !known.contains($0.id) }
 		if isAsking {
 			// From the file only: the line, and whether the session took what went out, come with its own answer.
 			heard = new
 		} else {
 			heard = []
-			arrived(new, queued: queued)
-			// A snapshot after a break can hold the answer: the same as when it comes by itself.
-			answered(new)
-			settle(isAll: !snapshot.reset)
+			// What is new is read as if it came by itself, and so is the line: all of it is news to a follow.
+			arrived(new)
+			line = []
+			if knowsNumbers { listed(afterFollow: true) } else { inLine(); settle() }
 		}
 		isCurrent = true
 		save()
-		Task { await deliver() }
+		Task {
+			await fillGap()
+			await deliver()
+		}
+	}
+
+	/// Reads the pages between the newest one and the entry the app knew last before the break, so that what is waited
+	/// for is found by its number before anything is taken for taken back or for never arrived.
+	private func fillGap() async {
+		guard gap != nil, outbox.contains(where: { $0.sent || $0.isTaken }) else { return }
+		while gap != nil, isCurrent {
+			let first = entries.first?.id
+			do { try await loadOlder() } catch { return }
+			// Read by the user meanwhile, or nothing more to read: the next follow tries again.
+			guard entries.first?.id != first else { return }
+		}
 	}
 
 	/// Another conversation in this terminal. What waits to be sent stays with its own.
 	private func change(to next: String) {
+		// What the PC took goes along: a fork keeps its line, numbers and all, and a new or resumed conversation at the
+		// terminal leaves it out of what it takes, which tells that it was taken back there.
+		let along = knowsNumbers ? outbox.filter(\.isTaken) : []
 		if sessionId != nil {
+			outbox.removeAll(where: \.isTaken)
 			save()
 			outbox = []
 		}
 		sessionId = next
 		openCopy()
+		outbox += along
 	}
 
 	/// Reads the copy that could not be read while the phone was locked.
 	func openClosedCopy() {
 		guard isCopyClosed else { return }
 		openCopy()
+		// Until a follow, nothing tells what came of it.
+		if isCurrent { reconcile() }
 		save()
 		Task { await deliver() }
 	}
@@ -304,12 +355,11 @@ public final class Session {
 	private func openCopy() {
 		guard let sessionId else { return }
 		let kept = copy.conversation(sessionId)
+		gap = kept?.gap
 		isKept = kept != nil
 		isCopyClosed = kept == nil && copy.isClosed(sessionId)
-		var waiting = kept?.outbox ?? []
-		// What the PC tells now does not begin where that copy ends.
-		for index in waiting.indices where waiting[index].sent { waiting[index].doubt() }
-		outbox = waiting + outbox
+		// What went out of it, and what the PC took, is settled by the follow, which tells what came since.
+		outbox = (kept?.outbox ?? []) + outbox
 	}
 
 	private func append(_ received: [Entry]) {
@@ -357,8 +407,22 @@ public final class Session {
 		defer { loadingOlder = false }
 		let page = try await connection.call(Wire.Command.GetHistoryPage(before: first.id, limit: 30, compact: true), in: pid)
 		guard entries.first?.id == first.id else { return }
-		entries.insert(contentsOf: page.entries.compactMap { try? Entry(json: $0) }, at: 0)
+		let older = page.entries.compactMap { try? Entry(json: $0) }
+		// What came during a break, after the entry the app knew last, is read as if it came by itself.
+		if let end = gap { arrived(older.firstIndex { $0.id == end }.map { Array(older[($0 + 1)...]) } ?? older) }
+		// A number found later always wins.
+		let numbers = Set(older.compactMap(\.submitted))
+		if outbox.contains(where: { numbers.contains($0.submission) }) {
+			outbox.removeAll { numbers.contains($0.submission) }
+			save()
+		}
+		entries.insert(contentsOf: older, at: 0)
 		hasMore = page.hasMore
+		// What came during the break is all here now: what waited for it is decided.
+		if let end = gap, !hasMore || entries.contains(where: { $0.id == end }) {
+			gap = nil
+			if knowsNumbers { listed(afterFollow: true) }
+		}
 	}
 
 	/// One entry with everything a page leaves out.
@@ -400,7 +464,13 @@ public final class Session {
 	/// - Parameter submission: the number the message went out with, as `status.taken` names it.
 	public func edit(_ submission: String, to text: String, images: [Data] = []) async throws -> Bool {
 		let pictures = images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") }
-		return try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures.isEmpty ? nil : pictures)).edited
+		guard try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures.isEmpty ? nil : pictures)).edited else { return false }
+		// Ours keeps the new text, on disk too: it is that message until its entry comes, with the same number.
+		if let index = outbox.firstIndex(where: { $0.submission == submission }) {
+			(outbox[index].text, outbox[index].images) = (text, images)
+			save()
+		}
+		return true
 	}
 
 	public func discard(_ message: Pending.ID) {
@@ -410,46 +480,131 @@ public final class Session {
 
 	public func retry(_ message: Pending.ID) {
 		guard let index = outbox.firstIndex(where: { $0.id == message }) else { return }
-		outbox[index].problem = nil
+		outbox[index].retry()
+		save()
 		Task { await deliver() }
 	}
 
-	/// The agent answered: a message the PC took before is in the conversation by now, if in other words, as a prompt
-	/// template is, or as pictures only, which no text finds.
-	private func answered(_ received: [Entry]) {
-		if received.contains(where: { $0.message?.role == "assistant" }) { outbox.removeAll(where: \.isTaken) }
-	}
-
-	/// What waits in line on the PC, which shows it.
-	private var queued: [String] { (status.steering ?? []) + (status.followUp ?? []) }
-
-	/// Drops messages that went out and are on the PC: among its entries, or in line there.
-	private func arrived(_ entries: [Entry], queued: [String] = [], isAmongTaken: Bool = false) {
-		var there = queued.map { (text: $0, left: 0) }
-		for entry in entries where entry.message?.role == "user" {
-			// The PC cuts and counts in UTF-16, so also within a character.
-			there.append((entry.text, entry.blocks.reduce(0) { $0 + ($1.type == "text" ? $1.elided ?? 0 : 0) }))
-		}
-		there.removeAll { $0.text.isEmpty }
-		outbox.removeAll { message in
-			guard message.sent, message.isTaken || !isAmongTaken, message.id != inFlight?.id || inFlight?.isOut == true, let index = there.firstIndex(where: { message.text.utf16.starts(with: $0.text.utf16) && message.text.utf16.count == $0.text.utf16.count + $0.left }) else { return false }
-			there.remove(at: index)
-			return true
+	/// What came into the conversation, in its order. A message with its number is there. In an older session its words
+	/// tell, once the PC took it; or, in other words as a template is or as pictures only, a user message that came after
+	/// it was taken and the agent's answer after that.
+	private func arrived(_ received: [Entry]) {
+		for entry in received {
+			if let number = entry.submitted {
+				outbox.removeAll { $0.submission == number }
+				continue
+			}
+			guard !knowsNumbers else { continue }
+			switch entry.message?.role {
+			case "user": said(entry)
+			case "assistant": outbox.removeAll(where: \.isFollowed)
+			default: break
+			}
 		}
 	}
 
-	/// What went out before a break and is not on the PC goes out again, unless it may have arrived all the same: when
-	/// the PC did not tell all that came since, or when it leaves no trace to find, as a command or only photos. Then the
-	/// owner decides.
-	private func settle(isAll: Bool) {
-		// The PC also tells all of it when no connection was lost, and the answer to this one still comes then.
+	/// A user message in an older session: the oldest one taken, or sent with its answer lost, with these words and
+	/// pictures is in the conversation. One that matches none may be one taken in other words. The one on its way is not
+	/// done with before its answer, which can still be a refusal; that it came is kept for then.
+	private func said(_ entry: Entry) {
+		let words = (entry.text, entry.blocks.reduce(0) { $0 + ($1.type == "text" ? $1.elided ?? 0 : 0) })
+		let pictures = entry.blocks.count { $0.type == "image" }
+		if let index = outbox.firstIndex(where: { ($0.isTaken || $0.sent && $0.id != inFlight?.id) && $0.matches(words.0, cut: words.1, pictures: pictures) }) {
+			outbox.remove(at: index)
+		} else if let flight = inFlight, flight.isOut, !flight.seen, outbox.first(where: { $0.id == flight.id })?.matches(words.0, cut: words.1, pictures: pictures) == true {
+			inFlight?.seen = true
+		} else if let index = outbox.firstIndex(where: { $0.isTaken && !$0.isFollowed }) {
+			outbox[index].isFollowed = true
+		}
+	}
+
+	/// The PC's line in an older session: each text that came into it since the last status is one message taken, the
+	/// oldest with those words. One that was there before tells of none: it may be another's.
+	private func inLine() {
+		let now = (status.steering ?? []) + (status.followUp ?? [])
+		var new = now
+		for text in line { if let index = new.firstIndex(of: text) { new.remove(at: index) } }
+		line = now
+		for text in new where !text.isEmpty {
+			if let index = outbox.firstIndex(where: { $0.isTaken && $0.text == text }) { outbox.remove(at: index) }
+		}
+	}
+
+	/// What the PC took and has not written down yet, as its status tells it whole (CONTRACT 3c), kept on disk at once.
+	/// A follow tells it after what came since. Only a message the PC never had goes again by itself, and only one that
+	/// went with its number; one the PC had and has no more, and is not in the conversation, was taken back. Until what
+	/// came during a break is all here, nothing is decided.
+	private func listed(afterFollow: Bool) {
+		let taken = Set((status.taken ?? []).map(\.submission))
+		var changed = false
+		for index in outbox.indices {
+			let message = outbox[index]
+			if taken.contains(message.submission) {
+				guard !message.isListed || !message.isTaken || message.problem != nil else { continue }
+				(outbox[index].sent, outbox[index].isTaken, outbox[index].isListed) = (true, true, true)
+				(outbox[index].problem, outbox[index].isTakenBack, outbox[index].isInDoubt) = (nil, false, false)
+				changed = true
+			} else if message.id == inFlight?.id || gap != nil {
+				// Until what came during a break is all here, a status without it tells nothing either.
+				continue
+			} else if message.isListed || afterFollow && message.isNumbered && message.isTaken {
+				// Its entry comes before the status that drops it: without one, it was taken back at the terminal.
+				outbox[index].takenBack()
+				changed = true
+			} else if afterFollow, message.sent || message.isTaken {
+				// Never had: it goes again under its number. Without one, nothing tells whether it arrived.
+				if message.isNumbered {
+					outbox[index].again()
+				} else {
+					outbox[index].doubt(message.isCommand ? "It may have run already." : "It may have arrived already.")
+				}
+				changed = true
+			}
+		}
+		if changed { save() }
+	}
+
+	/// The PC's answer to a message, in its place among the frames. A command that makes no entry is done with, and so
+	/// is any command, which nothing could tell of later. The PC lists what it took before it answers: a numbered message
+	/// it does not list is in the conversation already. In an older session, its words may have come already.
+	private func answered(_ message: Pending, _ answer: Wire.PromptAck) {
+		guard let index = outbox.firstIndex(where: { $0.id == message.id }) else { return }
+		let isThere = knowsNumbers ? message.isCommand || !(status.taken ?? []).contains { $0.submission == message.submission } : inFlight?.seen == true
+		if answer.cancelled == true {
+			// An interrupt or a change of conversation reached the session first: it never takes this one.
+			outbox[index].takenBack()
+		} else if answer.agentInvoked != nil || isThere {
+			outbox.remove(at: index)
+		} else {
+			outbox[index].isTaken = true
+			if knowsNumbers { outbox[index].isListed = true }
+		}
+		save()
+	}
+
+	/// What went out of a copy just read, against what the PC tells now, as after a follow.
+	private func reconcile() {
+		if knowsNumbers {
+			let there = Set(entries.compactMap(\.submitted))
+			outbox.removeAll { there.contains($0.submission) }
+			listed(afterFollow: true)
+		} else {
+			settle()
+		}
+	}
+
+	/// What went out before a break and was not answered may have arrived, and an older session cannot tell: the owner
+	/// decides. The one on its way is answered all the same.
+	private func settle() {
 		for index in outbox.indices where outbox[index].sent && !outbox[index].isTaken && outbox[index].id != inFlight?.id {
-			if !isAll || outbox[index].text.isEmpty || outbox[index].text.hasPrefix("/") { outbox[index].doubt() } else { outbox[index].sent = false }
+			outbox[index].doubt()
 		}
 	}
 
 	private func deliver() async {
-		guard inFlight == nil else { return }
+		// While the PC asks the session, what an answer means for a message is not known: it goes once the session
+		// answered itself (its snapshot delivers again).
+		guard inFlight == nil, !isAsking else { return }
 		again?.cancel()
 		again = nil
 		defer {
@@ -462,11 +617,11 @@ public final class Session {
 				for index in outbox.indices where outbox[index].problem == nil && !outbox[index].sent { outbox[index].waits = .starting }
 				return
 			}
-			outbox[index].sent = true
-			outbox[index].waits = nil
+			// Whether this try carries a number the session knows is kept with it: only then may it go again by itself.
+			(outbox[index].sent, outbox[index].isNumbered, outbox[index].waits) = (true, knowsNumbers && !outbox[index].isCommand, nil)
 			let message = outbox[index]
 			let conversation = sessionId
-			inFlight = (message.id, false)
+			inFlight = (message.id, false, false)
 			// Written down first: should the app end now, it does not go out again unasked. What could not be written
 			// is not sent: a copy that still has it unsent would send it again after a restart.
 			save()
@@ -485,18 +640,17 @@ public final class Session {
 				return
 			}
 			guard isCurrent, sessionId == conversation, outbox.contains(where: { $0.id == message.id }) else { continue }
-			inFlight = (message.id, true)
+			inFlight = (message.id, true, false)
 			do {
 				let images = message.images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") }
-				// The terminal can show another conversation by the time it arrives.
-				let taken = try await run(
-					Wire.Command.Prompt(message: message.text, images: images.isEmpty ? nil : images, streamingBehavior: .steer, sessionId: conversation))
-				// A command is done with; a message stays until the conversation has it, unless it is there already.
-				if taken.agentInvoked != nil {
-					outbox.removeAll { $0.id == message.id }
-				} else if let index = outbox.firstIndex(where: { $0.id == message.id }) {
-					outbox[index].isTaken = true
-				}
+				// The terminal can show another conversation by the time it arrives. A message's number makes a repeat
+				// safe: the PC takes it once. A command goes without one, as before. The answer is read in its place among
+				// the frames: the status that lists what was taken comes before it.
+				let numbered = message.isCommand ? nil : message.submission
+				try await connection.call(
+					Wire.Command.Prompt(message: message.text, images: images.isEmpty ? nil : images, streamingBehavior: .steer, sessionId: conversation, submission: numbered),
+					in: pid
+				) { [weak self] answer in self?.answered(message, answer) }
 			} catch LinkError.refused(let reason) {
 				if let index = outbox.firstIndex(where: { $0.id == message.id }) {
 					outbox[index].sent = false
