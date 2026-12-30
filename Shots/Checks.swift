@@ -856,6 +856,8 @@ import UniformTypeIdentifiers
 	private static func post(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) {
 		guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
 		NSApp.postEvent(event, atStart: false)
+	}
+
 	/// A picture dropped on the message field itself is a picture of the message, not its path in the text: as a file
 	/// from Finder, and as a file promised, as the screenshot thumbnail and Photos give one. The field with the keyboard
 	/// takes no files; the drop goes to the view AppKit would give it, found as AppKit does, up from the field.
