@@ -23,6 +23,14 @@ extension EnvironmentValues {
 		var writing: String?
 		/// The comment it changes.
 		var remark: Remarks.Remark.ID?
+		/// What a new comment is on, taken when it begins: the rows of it may be gone by the time it is kept.
+		var held: Held?
+	}
+
+	struct Held: Equatable {
+		var quote: String
+		var marks: [PieceKey: NSRange]
+		var source: String
 	}
 
 	private(set) var bubble: Bubble?
@@ -289,6 +297,7 @@ extension EnvironmentValues {
 	/// The comment begins with what was typed.
 	func write(_ letters: String = "") {
 		if bubble == nil { offer() }
+		if bubble?.writing == nil, bubble?.remark == nil { bubble?.held = hold() }
 		let before = bubble?.writing ?? ""
 		bubble?.writing = before + letters
 	}
@@ -302,6 +311,7 @@ extension EnvironmentValues {
 		whole = Dictionary(uniqueKeysWithValues: keys.compactMap { key in pieces.first { $0.key == key }.map { (key, NSRange(location: 0, length: $0.text.length)) } })
 		repaint()
 		offer()
+		bubble?.held = hold()
 		bubble?.writing = ""
 	}
 
@@ -314,11 +324,17 @@ extension EnvironmentValues {
 		if let id = bubble.remark {
 			comment.isEmpty ? remarks.remove(id) : remarks.change(id, to: comment)
 		} else if !comment.isEmpty {
-			let marks = selection.isEmpty ? whole : selection
-			let source = order.first { marks[$0] != nil }.flatMap { piece($0)?.source } ?? self.source
-			remarks.add(Remarks.Remark(quote: text(of: marks), comment: comment, marks: marks, source: source))
+			let held = bubble.held ?? hold()
+			remarks.add(Remarks.Remark(quote: held.quote, comment: comment, marks: held.marks, source: held.source))
 		}
 		letGo()
+	}
+
+	/// What is selected now, by value: what a comment that begins now is on.
+	private func hold() -> Held {
+		let marks = selection.isEmpty ? whole : selection
+		let source = order.first { marks[$0] != nil }.flatMap { piece($0)?.source } ?? self.source
+		return Held(quote: text(of: marks), marks: marks, source: source)
 	}
 
 	/// A click elsewhere while a comment is written keeps it, as Return does.

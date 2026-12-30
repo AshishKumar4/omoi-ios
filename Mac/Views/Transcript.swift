@@ -125,7 +125,11 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			loadingOlder?.cancel()
 			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
 		}
+		// Another conversation in the same session (a fork, a resume) has selections and comments of its own, also where
+		// its rows are the same: the rows in sight show again with it.
+		let isAnotherConversation = environment.selecting !== self.environment.selecting
 		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
+		if isAnotherConversation { showAgain() }
 		refresh()
 		if !isObserving { observe() }
 	}
@@ -207,6 +211,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if let opening, !items.isEmpty {
 			signposts.endInterval("open", opening, "\(self.items.count) rows")
 			self.opening = nil
+		}
+	}
+
+	/// Every row the table holds takes what it shows anew; the others do when they are made.
+	private func showAgain() {
+		table.enumerateAvailableRowViews { rowView, row in
+			guard row < items.count else { return }
+			(rowView.view(atColumn: 0) as? Cell)?.show(content(of: items[row]))
 		}
 	}
 

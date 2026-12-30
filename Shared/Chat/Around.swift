@@ -69,16 +69,8 @@ struct Dock: View {
 		let changes = session.turns.last?.steps.flatMap { $0.facts.changes ?? [] } ?? []
 		VStack(spacing: 7) {
 			if let retry = status.retry { RetryBanner(retry: retry) }
-			// Every message in line once, in order, with its number where it has one; an older PC tells the two lines.
-			if let waiting = status.waiting {
-				ForEach(Array(waiting.enumerated()), id: \.offset) { _, line in
-					let isNext = line.kind == .steering
-					WaitingLine(text: line.text, queue: isNext ? .steering : .followUp, label: isNext ? "Next" : "After this", submission: line.submission, session: session)
-				}
-			} else {
-				ForEach(Array((status.steering ?? []).enumerated()), id: \.offset) { _, text in WaitingLine(text: text, queue: .steering, label: "Next", submission: nil, session: session) }
-				ForEach(Array((status.followUp ?? []).enumerated()), id: \.offset) { _, text in WaitingLine(text: text, queue: .followUp, label: "After this", submission: nil, session: session) }
-			}
+			// Every message in line once, in order, by its number where it has one: a row and its field stay with their message.
+			ForEach(WaitingLine.Line.all(in: status)) { WaitingLine(line: $0, session: session) }
 			if !agents.isEmpty || done < tasks.count || !changes.isEmpty {
 				ScrollView(.horizontal) {
 					HStack(spacing: 7) {
@@ -179,31 +171,55 @@ struct TodosSheet: View {
 /// (CONTRACT 3e): a double click or Edit in its menu make it a field with its whole text, which the app has by its number.
 /// Another client's, or one typed at the terminal, shows by its label only.
 struct WaitingLine: View {
-	/// As the PC shows it: the whole text in an older PC's lines, a label of the first line where it tells `waiting`.
-	let text: String
-	let queue: Wire.QueuedMessageQueue
-	let label: String
-	/// Its number, where it has one.
-	let submission: String?
+	/// A line as the PC tells it: `waiting` with numbers, or an older PC's two lines of whole texts.
+	struct Line: Identifiable {
+		let id: String
+		/// The whole text in an older PC's lines, a label of the first line where it tells `waiting`.
+		let text: String
+		let queue: Wire.QueuedMessageQueue
+		/// Its number, where it has one.
+		let submission: String?
+
+		var label: String { queue == .steering ? "Next" : "After this" }
+
+		static func all(in status: Wire.FollowStatus) -> [Line] {
+			if let waiting = status.waiting {
+				return waiting.enumerated().map { place, line in
+					Line(id: line.submission ?? "\(place):\(line.text)", text: line.text, queue: line.kind == .steering ? .steering : .followUp, submission: line.submission)
+				}
+			}
+			let steering = (status.steering ?? []).enumerated().map { Line(id: "steering \($0):\($1)", text: $1, queue: .steering, submission: nil) }
+			return steering + (status.followUp ?? []).enumerated().map { Line(id: "followUp \($0):\($1)", text: $1, queue: .followUp, submission: nil) }
+		}
+	}
+
+	let line: Line
 	let session: Session
-	@State private var changing: String?
-	@State private var outcome: String?
+	@State private var edit = WaitingEdit()
 	@Environment(\.keepsInField) private var keepsInField
 
 	/// This app's, by its number.
-	private var own: Pending? { submission.flatMap { number in session.outbox.first { $0.submission == number } } }
-	private var canChange: Bool { submission.map { session.canEdit($0) } == true }
+	private var own: Pending? { line.submission.flatMap { number in session.outbox.first { $0.submission == number } } }
+	private var canChange: Bool { line.submission.map { session.canEdit($0) } == true }
+	/// The PC takes a message back by its whole text: only this app's, whose whole text stands once in the line, until it
+	/// can take one back by its number.
+	private var canTakeBack: Bool {
+		guard let own else { return false }
+		return ((session.status.steering ?? []) + (session.status.followUp ?? [])).count { $0 == own.text } == 1
+	}
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
-			if changing != nil {
-				WaitingField(text: Binding(get: { changing ?? "" }, set: { changing = $0 }), save: save) { changing = nil }
+			if edit.text != nil, let own {
+				WaitingField(edit: edit) { edit.save(own.submission, from: own.text, in: session) }
 			} else {
 				HStack(spacing: 9) {
-					Tag(text: label, icon: "text.append", color: .accent)
-					Text(text).font(.text(14)).lineLimit(1)
+					Tag(text: line.label, icon: "text.append", color: .accent)
+					Text(line.text).font(.text(14)).lineLimit(1)
 					Spacer(minLength: 4)
-					Button("Take back", systemImage: "xmark.circle.fill", action: takeBack).labelStyle(.iconOnly).foregroundStyle(Color.faint).buttonStyle(.plain)
+					if canTakeBack {
+						Button("Take back", systemImage: "xmark.circle.fill", action: takeBack).labelStyle(.iconOnly).foregroundStyle(Color.faint).buttonStyle(.plain)
+					}
 				}
 				.padding(.horizontal, 12)
 				.frame(height: 40)
@@ -212,21 +228,23 @@ struct WaitingLine: View {
 				.onTapGesture(count: 2) { if canChange { change() } }
 				.contextMenu {
 					if canChange { Button("Edit", systemImage: "pencil", action: change) }
-					Button("Take Back", systemImage: "xmark.circle", action: takeBack)
+					if canTakeBack { Button("Take Back", systemImage: "xmark.circle", action: takeBack) }
 				}
 			}
-			if let outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
+			if let outcome = edit.outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
 		}
+		// The agent took it, or it went otherwise: a change not sent goes back to its message field.
+		.onChange(of: canChange) { if !canChange { edit.left() } }
+		.onDisappear { edit.left() }
 	}
 
-	private func change() { (changing, outcome) = (own?.text ?? text, nil) }
+	private func change() {
+		guard let own else { return }
+		edit.begin(own.text, keep: keepsInField?())
+	}
 
-	/// The PC takes a message back by its whole text.
-	private func takeBack() { Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: own?.text ?? text, queue: queue)) } }
-
-	private func save() {
-		guard let new = changing, let own else { return }
-		changing = nil
-		Task { outcome = await session.change(waiting: own.submission, from: own.text, to: new, keepsInField: keepsInField) }
+	private func takeBack() {
+		guard let own else { return }
+		Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: own.text, queue: line.queue)) }
 	}
 }
