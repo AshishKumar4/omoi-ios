@@ -24,17 +24,84 @@ struct Transcript: NSViewRepresentable {
 	/// The margin beside the column: less where the part is narrow, so that the text keeps its room.
 	static func side(for width: CGFloat) -> CGFloat { min(28, max(12, (width * 0.06).rounded())) }
 
-	func makeNSView(context: Context) -> TranscriptView { Kept.view(of: kept, showing: session) ?? TranscriptView() }
+	func makeNSView(context: Context) -> Slot { Slot(Kept.view(of: kept, showing: session) ?? TranscriptView()) }
 
-	func updateNSView(_ view: TranscriptView, context: Context) {
+	func updateNSView(_ slot: Slot, context: Context) {
 		var environment = context.environment
 		environment.reveal = still ? Reveal(run: { _, change in change() }) : Reveal()
 		let isAtEnd = $isAtEnd
-		view.show(session, kept: kept, in: environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
-		view.jump(jump)
+		slot.list.show(session, kept: kept, in: environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
+		slot.list.jump(jump)
 	}
 
-	static func dismantleNSView(_ view: TranscriptView, coordinator _: ()) { view.putAway() }
+	static func dismantleNSView(_ slot: Slot, coordinator _: ()) {
+		slot.shelve()
+		slot.list.putAway()
+	}
+
+	/// The place of a list in its part. The list itself never leaves the window while it is kept: it goes from here to the
+	/// window's shelf and back. Taken out of a window and put in again, all its rows in sight are drawn anew, which took
+	/// more than half of what going back to a conversation took.
+	final class Slot: NSView {
+		let list: TranscriptView
+
+		init(_ list: TranscriptView) {
+			self.list = list
+			super.init(frame: .zero)
+			// A new one is here from the start; a kept one waits on its shelf until this is in the window too.
+			if list.window == nil { addSubview(list) }
+		}
+
+		required init?(coder _: NSCoder) { nil }
+
+		override func viewWillMove(toWindow next: NSWindow?) {
+			super.viewWillMove(toWindow: next)
+			if next == nil { shelve() }
+		}
+
+		override func viewDidMoveToWindow() {
+			super.viewDidMoveToWindow()
+			guard window != nil, list.superview !== self else { return }
+			addSubview(list)
+			fit()
+		}
+
+		override func setFrameSize(_ size: NSSize) {
+			super.setFrameSize(size)
+			fit()
+		}
+
+		private func fit() {
+			// It has no room for a moment as it is put in place: the list stays laid out as it was.
+			if bounds.width > 1, list.superview === self, list.frame != bounds { list.frame = bounds }
+		}
+
+		fileprivate func shelve() {
+			if list.superview === self, let window, let shelf = Shelf.of(window) { shelf.addSubview(list) }
+		}
+	}
+}
+
+/// Where the lists of conversations left a moment ago stay, in the window and not to be seen.
+struct Shelf: NSViewRepresentable {
+	final class Boards: NSView {
+		override func viewDidMoveToWindow() {
+			super.viewDidMoveToWindow()
+			if let window { Shelf.all.setObject(self, forKey: window) }
+		}
+	}
+
+	private static let all = NSMapTable<NSWindow, Boards>.weakToWeakObjects()
+
+	static func of(_ window: NSWindow) -> NSView? { all.object(forKey: window).flatMap { $0.window === window ? $0 : nil } }
+
+	func makeNSView(context _: Context) -> Boards {
+		let boards = Boards()
+		(boards.isHidden, boards.autoresizesSubviews) = (true, false)
+		return boards
+	}
+
+	func updateNSView(_: Boards, context _: Context) {}
 }
 
 /// What the list of each conversation was when it last showed: its rows and their numbers, their heights, and where the
@@ -54,14 +121,19 @@ struct Transcript: NSViewRepresentable {
 	private static var look: String { "\(Look.shared.size) \(Look.shared.themes) \(Look.shared.detail)" }
 
 	static func put(_ view: TranscriptView, of kept: String) {
+		for gone in views where gone.kept == kept && gone.view !== view { gone.view.removeFromSuperview() }
 		views.removeAll { $0.kept == kept || $0.view === view }
+		for gone in views.dropLast(5) { gone.view.removeFromSuperview() }
 		views = views.suffix(5) + [(kept, look, view)]
 	}
 
 	static func view(of kept: String, showing session: Session) -> TranscriptView? {
 		guard let at = views.firstIndex(where: { $0.kept == kept }) else { return nil }
 		let found = views.remove(at: at)
-		guard found.look == look, found.view.shows === session else { return nil }
+		guard found.look == look, found.view.shows === session else {
+			found.view.removeFromSuperview()
+			return nil
+		}
 		found.view.comesBack()
 		return found.view
 	}
@@ -974,7 +1046,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		stopGlide()
 		rests?.invalidate()
 		(isHeld, lifted, rests, isAway) = (false, 0, nil, true)
-		if let kept, !items.isEmpty { Kept.put(self, of: kept) }
+		if let kept, !items.isEmpty { Kept.put(self, of: kept) } else { removeFromSuperview() }
 	}
 
 	/// The part it is put in counts its jumps from the start.

@@ -4,73 +4,134 @@ import SwiftUI
 
 /// The window's toolbar, the system's own: the sidebar, Back and Forward, and for what the part with the keyboard shows,
 /// its conversation or terminal, a split, find, its facts and controls, and Stop while it works. Each says its key.
+///
+/// It reads nothing that changes, and always has the same items: macOS takes the whole bar apart and builds it anew
+/// when its content is made anew, which took a third and more of a switch between two sessions. Each item reads what it
+/// shows itself, and shows nothing where there is nothing.
 struct DeskToolbar: ToolbarContent {
 	let desk: Desk
 	let workspace: Workspace
 
-	private var focus: Focus { Focus(desk: desk, workspace: workspace) }
-
 	var body: some ToolbarContent {
-		ToolbarItem(placement: .navigation) {
-			Button { workspace.toggleSidebar() } label: { Label("Sidebar", systemImage: "sidebar.left") }
-				.help(workspace.sidebar == .hidden ? "Show the sidebar (⌘B)" : "Hide the sidebar (⌘B)")
-		}
-		ToolbarItem(placement: .navigation) {
-			ControlGroup {
-				Button { workspace.back() } label: { Label("Back", systemImage: "chevron.left") }
-					.disabled(!workspace.canGoBack)
-					.help("Back (⌘[)")
-				Button { workspace.forward() } label: { Label("Forward", systemImage: "chevron.right") }
-					.disabled(!workspace.canGoForward)
-					.help("Forward (⌘])")
-			}
-			.controlGroupStyle(.navigation)
-		}
+		ToolbarItem(placement: .navigation) { SidebarButton(workspace: workspace) }
+		ToolbarItem(placement: .navigation) { WayButtons(workspace: workspace) }
 		// Text, not a control: no capsule around it.
-		ToolbarItem(placement: .navigation) { TitleLine(title: focus.title, detail: focus.detail) }
+		ToolbarItem(placement: .navigation) { TitleLine(desk: desk, workspace: workspace) }
 			.sharedBackgroundVisibility(.hidden)
 		// The actions stand at the right edge.
 		ToolbarSpacer(.flexible)
-		if let row = focus.session, row.runningAgents > 0 || row.contextPercent != nil || (row.cost ?? 0) > 0 {
-			ToolbarItem(placement: .primaryAction) { SessionFacts(row: row) }
-				.sharedBackgroundVisibility(.hidden)
-		}
-		if focus.session?.status == .working {
-			ToolbarItem(placement: .primaryAction) {
-				Button { focus.stop() } label: { Label("Stop", systemImage: "stop.circle") }
-					.help("Stop what it does (⌘.)")
-			}
-		}
+		ToolbarItem(placement: .primaryAction) { SessionFacts(desk: desk, workspace: workspace) }
+			.sharedBackgroundVisibility(.hidden)
+		ToolbarItem(placement: .primaryAction) { StopButton(desk: desk, workspace: workspace) }
+			.sharedBackgroundVisibility(.hidden)
+		ToolbarItem(placement: .primaryAction) { ShownPicker(desk: desk, workspace: workspace) }
+			.sharedBackgroundVisibility(.hidden)
 		ToolbarItemGroup(placement: .primaryAction) {
-			if let row = focus.session, focus.item?.agent == nil, focus.computer?.terminal(of: row) != nil {
-				Picker("Show", selection: Binding(get: { workspace.showing?.showsTerminal == true }, set: { if $0 != (workspace.showing?.showsTerminal == true) { workspace.toggleTerminal() } })) {
-					Label("Conversation", systemImage: "text.bubble").tag(false)
-					Label("Terminal", systemImage: "apple.terminal").tag(true)
-				}
-				.pickerStyle(.segmented)
-				.labelStyle(.iconOnly)
-				.help("Conversation or terminal (⌘J)")
-			}
-			Menu {
-				Button { workspace.split(.across) } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
-				Button { workspace.split(.down) } label: { Label("Split Down", systemImage: "rectangle.split.1x2") }
-				Divider()
-				ForEach(Workspace.Shape.allCases, id: \.self) { shape in
-					Button { workspace.arrange(shape) } label: { Label(shape.name, systemImage: shape.symbol) }
-				}
-			} label: {
-				Label("Split", systemImage: "rectangle.split.2x1")
-			} primaryAction: {
-				workspace.split(.across)
-			}
-			.help("Split to the right (⌘D), down (⇧⌘D), or choose a layout")
+			SplitMenu(workspace: workspace)
 			Button { workspace.isFinding = true } label: { Label("Go to", systemImage: "magnifyingglass") }
 				.help("Find and go to anything (⌘K)")
-			Button { workspace.inspects.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
-				.help(workspace.inspects ? "Hide the inspector (⌥⌘I)" : "Show the session's facts (⌥⌘I)")
-				.disabled(focus.session == nil)
+			InspectorButton(desk: desk, workspace: workspace)
 		}
 	}
+}
+
+private struct SidebarButton: View {
+	let workspace: Workspace
+
+	var body: some View {
+		Button { workspace.toggleSidebar() } label: { Label("Sidebar", systemImage: "sidebar.left") }
+			.help(workspace.sidebar == .hidden ? "Show the sidebar (⌘B)" : "Hide the sidebar (⌘B)")
+	}
+}
+
+private struct WayButtons: View {
+	let workspace: Workspace
+
+	var body: some View {
+		ControlGroup {
+			Button { workspace.back() } label: { Label("Back", systemImage: "chevron.left") }
+				.disabled(!workspace.canGoBack)
+				.help("Back (⌘[)")
+			Button { workspace.forward() } label: { Label("Forward", systemImage: "chevron.right") }
+				.disabled(!workspace.canGoForward)
+				.help("Forward (⌘])")
+		}
+		.controlGroupStyle(.navigation)
+	}
+}
+
+private struct StopButton: View {
+	let desk: Desk
+	let workspace: Workspace
+
+	var body: some View {
+		let focus = Focus(desk: desk, workspace: workspace)
+		if focus.session?.status == .working {
+			Button { focus.stop() } label: { Label("Stop", systemImage: "stop.circle") }
+				.labelStyle(.iconOnly)
+				.buttonStyle(.glass)
+				.buttonBorderShape(.circle)
+				.help("Stop what it does (⌘.)")
+		}
+	}
+}
+
+/// The conversation of a session or the terminal it runs in, where it has one.
+private struct ShownPicker: View {
+	let desk: Desk
+	let workspace: Workspace
+
+	var body: some View {
+		let focus = Focus(desk: desk, workspace: workspace)
+		if let row = focus.session, focus.item?.agent == nil, focus.computer?.terminal(of: row) != nil {
+			Picker("Show", selection: Binding(get: { workspace.showing?.showsTerminal == true }, set: { if $0 != (workspace.showing?.showsTerminal == true) { workspace.toggleTerminal() } })) {
+				Label("Conversation", systemImage: "text.bubble").tag(false)
+				Label("Terminal", systemImage: "apple.terminal").tag(true)
+			}
+			.pickerStyle(.segmented)
+			.labelStyle(.iconOnly)
+			.help("Conversation or terminal (⌘J)")
+		}
+	}
+}
+
+private struct SplitMenu: View {
+	let workspace: Workspace
+
+	var body: some View {
+		Menu {
+			Button { workspace.split(.across) } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
+			Button { workspace.split(.down) } label: { Label("Split Down", systemImage: "rectangle.split.1x2") }
+			Divider()
+			ForEach(Workspace.Shape.allCases, id: \.self) { shape in
+				Button { workspace.arrange(shape) } label: { Label(shape.name, systemImage: shape.symbol) }
+			}
+		} label: {
+			Label("Split", systemImage: "rectangle.split.2x1")
+		} primaryAction: {
+			workspace.split(.across)
+		}
+		.help("Split to the right (⌘D), down (⇧⌘D), or choose a layout")
+	}
+}
+
+private struct InspectorButton: View {
+	let desk: Desk
+	let workspace: Workspace
+
+	var body: some View {
+		Button { workspace.inspects.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
+			.help(workspace.inspects ? "Hide the inspector (⌥⌘I)" : "Show the session's facts (⌥⌘I)")
+			.disabled(Focus(desk: desk, workspace: workspace).session == nil)
+	}
+}
+
+/// The window's title, for the Window menu and Mission Control. A view of its own: another title is no other window.
+struct WindowTitle: View {
+	let desk: Desk
+	let workspace: Workspace
+
+	var body: some View { Color.clear.navigationTitle(Focus(desk: desk, workspace: workspace).title) }
 }
 
 /// What the part with the keyboard shows, for the toolbar, the title and the menus.
@@ -124,11 +185,13 @@ struct DeskToolbar: ToolbarContent {
 /// The title of the toolbar: what the part with the keyboard shows, and its project quietly beside it, on one line that
 /// ends with "…" when the bar is narrow, and is never cut.
 private struct TitleLine: View {
-	let title: String
-	let detail: String
+	let desk: Desk
+	let workspace: Workspace
 
 	var body: some View {
-		(Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+		let focus = Focus(desk: desk, workspace: workspace)
+		let (title, detail) = (focus.title, focus.detail)
+		return (Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
 			+ Text(detail.isEmpty ? "" : "   \(detail)").font(.system(size: 12)).foregroundStyle(.secondary))
 			.lineLimit(1)
 			.truncationMode(.tail)
@@ -141,13 +204,16 @@ private struct TitleLine: View {
 /// A session's facts that fit a toolbar, as one line of text: its agents, the context it uses, what it cost. The
 /// inspector beside it shows them all.
 private struct SessionFacts: View {
-	let row: HubSession
+	let desk: Desk
+	let workspace: Workspace
 
 	var body: some View {
-		Text(line).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize().help(help)
+		if let row = Focus(desk: desk, workspace: workspace).session, row.runningAgents > 0 || row.contextPercent != nil || (row.cost ?? 0) > 0 {
+			Text(line(of: row)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize().help(help(of: row))
+		}
 	}
 
-	private var line: String {
+	private func line(of row: HubSession) -> String {
 		var parts: [String] = []
 		if row.runningAgents > 0 { parts.append(row.runningAgents == 1 ? "1 agent" : "\(row.runningAgents) agents") }
 		if let context = row.contextPercent { parts.append("\(context)%") }
@@ -155,7 +221,7 @@ private struct SessionFacts: View {
 		return parts.joined(separator: " · ")
 	}
 
-	private var help: String {
+	private func help(of row: HubSession) -> String {
 		var parts: [String] = []
 		if row.runningAgents > 0 { parts.append("\(row.runningAgents) agents working") }
 		if let context = row.contextPercent { parts.append("\(context)% of the context used") }
