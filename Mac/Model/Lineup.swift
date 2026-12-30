@@ -37,19 +37,21 @@ import OmpKit
 
 	var all: [Entry] { needsYou + working + ready + terminals }
 
+	/// The rows and their order are the shared core's, of all computers at once: section by section, computer by
+	/// computer, the questions across them by how long they waited; a window with a session in it is that session.
 	init(_ computers: [Computer]) {
-		for computer in computers {
-			let remote = computer.remote
-			let sessions = remote.sessions
-			let entry = { (session: HubSession) in Entry(computer: computer, kind: .session(session)) }
-			needsYou += sessions.filter { $0.status == .asking }.sorted { $0.since < $1.since }.map(entry)
-			needsYou += sessions.filter { $0.status != .asking && $0.problem != nil }.map(entry)
-			working += sessions.filter { $0.status == .working && $0.problem == nil }.map(entry)
-			ready += sessions.filter { $0.status == .idle && $0.problem == nil }
-				.sorted { (remote.isNew($0) ? 0 : 1, -$0.since) < (remote.isNew($1) ? 0 : 1, -$1.since) }.map(entry)
-			// A window with a session in it is listed as that session.
-			let ttys = Set(sessions.compactMap(\.tty))
-			terminals += remote.terminals.filter { !$0.panes.contains { ttys.contains($0.tty) } }.map { Entry(computer: computer, kind: .terminal($0)) }
+		for row in try! list(computers: computers.map(\.remote.listing)) {
+			let computer = computers[Int(row.computer)]
+			let kind: Entry.Kind? =
+				if row.section == .terminals { computer.remote.terminal(of: row).map { .terminal($0) } } else { computer.remote.session(of: row).map { .session($0) } }
+			guard let kind else { continue }
+			let entry = Entry(computer: computer, kind: kind)
+			switch row.section {
+			case .asks: needsYou.append(entry)
+			case .working: working.append(entry)
+			case .ready: ready.append(entry)
+			case .terminals: terminals.append(entry)
+			}
 		}
 		// What was closed and can still be undone is not listed.
 		let shown = { (entry: Entry) in !entry.computer.hidden.contains { entry.matches($0) } }

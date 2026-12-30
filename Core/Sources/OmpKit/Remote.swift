@@ -18,14 +18,25 @@ public final class Remote {
 	/// What its hub can do beyond sessions, such as `terminals`.
 	public internal(set) var features: Set<String> = []
 	/// The user's home folder there, once it said so.
-	public internal(set) var home: String?
+	public internal(set) var home: String? {
+		didSet { relist() }
+	}
 	/// The list is the PC's current one, not only what the phone last saw.
 	public internal(set) var isCurrent = false { didSet { watchDelay() } }
 	/// It takes longer than anyone should notice; until then there is nothing to say about it.
 	public private(set) var isLate = false
 	/// When each session was last looked at, by its id: epoch milliseconds.
-	public private(set) var seen: [String: Double]
-	public internal(set) var sessions: [HubSession] = []
+	public private(set) var seen: [String: Double] {
+		didSet { relist() }
+	}
+	public internal(set) var sessions: [HubSession] = [] {
+		didSet { relist() }
+	}
+	/// What this computer lists, in the one order of every client, as the shared core makes it.
+	public private(set) var listed: [Listed] = []
+	/// What the shared core lists this computer from, kept as the list and terminals change; several computers are listed
+	/// at once from theirs (`list(computers:)`).
+	public private(set) var listing = Listing(sessions: Data("[]".utf8), terminals: Data("[]".utf8), home: nil, seen: nil)
 	/// The themes of its terminal, once known.
 	public private(set) var theme: SessionListChange.Theme?
 	/// What is left of each account, as last asked.
@@ -34,11 +45,16 @@ public final class Remote {
 	public internal(set) var providers: [Provider]?
 	/// The steps of each account being added, by its sign-in, in their order.
 	public internal(set) var signIns: [String: [SignInStep]] = [:]
-	/// Its tmux windows, the most recently active first; only while they are followed.
+	/// Its tmux windows, only while they are followed; in no order a view shows: the list's is the core's (`listed`).
 	public private(set) var terminals: [Terminal] = []
 	/// Asks for the terminals, now and after each new connection, once the computer can tell them.
 	public var followsTerminals = false { didSet { askTerminals() } }
-	var terminalList: [String: Terminal] = [:]
+	var terminalList: [String: Terminal] = [:] {
+		didSet {
+			terminals = Array(terminalList.values)
+			relist()
+		}
+	}
 	/// The screens open now, by the name each view has on the wire.
 	@ObservationIgnored var screens: [String: Screen] = [:]
 	private var list: [Int: HubSession] = [:]
@@ -167,10 +183,22 @@ public final class Remote {
 		return session
 	}
 
-	/// Something came of it since the owner last looked.
+	/// Something came of it since the owner last looked: the list's sign says so.
 	public func isNew(_ session: HubSession) -> Bool {
-		guard session.status == .idle, let id = session.sessionId else { return false }
-		return session.since > seen[id] ?? 0
+		listed.contains { $0.pid == Int64(session.pid) && $0.sign == .new }
+	}
+
+	/// The session of a row of the list.
+	public func session(of row: Listed) -> HubSession? { row.pid.flatMap { list[Int($0)] } }
+	/// The window of a row of the list: the terminal it is, or the one a session runs in.
+	public func terminal(of row: Listed) -> Terminal? { row.window.flatMap { terminalList[$0] } }
+
+	/// The list made again from what changed. Swift encodes the hub's own records here, which the core reads as it reads
+	/// the hub: they always read.
+	private func relist() {
+		let encoder = JSONEncoder()
+		listing = Listing(sessions: try! encoder.encode(sessions), terminals: try! encoder.encode(terminals), home: home, seen: seen)
+		listed = try! OmoiCore.list(computers: [listing])
 	}
 
 	/// The owner looks at it.
@@ -427,12 +455,9 @@ public final class Remote {
 			try? await connection.ask(.terminals, for: [Terminal].self) { [weak self] all in
 				guard let self else { return }
 				TerminalListChange(terminals: all).apply(to: &terminalList)
-				sortTerminals()
 			}
 		}
 	}
-
-	func sortTerminals() { terminals = terminalList.values.sorted { ($0.activeAt, $0.id) > ($1.activeAt, $1.id) } }
 
 	/// The terminal a session runs in: the window with a pane on its terminal, and that pane.
 	public func terminal(of session: HubSession) -> (terminal: Terminal, pane: Terminal.Pane)? {
@@ -524,7 +549,6 @@ public final class Remote {
 		case .problem(let reason): problem = reason
 		case .terminals(let change):
 			change.apply(to: &terminalList)
-			sortTerminals()
 		case .screen(let step): screens[step.v]?.apply(step)
 		// One connection keeps their order: step `n` is the `n`th. One that came before the answer to `add` waits there.
 		case .signIn(let frame): signIns[frame.signIn, default: []].append(frame.step)

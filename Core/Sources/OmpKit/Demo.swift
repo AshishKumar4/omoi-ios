@@ -23,7 +23,6 @@
 		public func demo(terminals: [Terminal]) {
 			features.insert("terminals")
 			TerminalListChange(terminals: terminals).apply(to: &terminalList)
-			sortTerminals()
 		}
 
 		/// A computer that adds accounts of these providers.

@@ -64,13 +64,11 @@ public struct Title: Hashable, Sendable {
 	/// What it is about.
 	public var topic: String?
 
+	/// The parts of `title`, as the shared core reads them: `name`, the window's name, wins over the title's own, and
+	/// `folder` names one without either.
 	public init(_ title: String?, name: String? = nil, folder: String) {
-		// Only an icon tells a name from a plain title with a colon in it.
-		let card = title?.wholeMatch(of: /(\S{1,8}) ([^:]{1,40}): (\S.*)/).flatMap { $0.1.contains(where: \.isASCII) ? nil : $0 }
-		// The app cannot draw the private signs of a terminal font.
-		icon = card.flatMap { $0.1.unicodeScalars.contains { $0.properties.generalCategory == .privateUse } ? nil : String($0.1) }
-		self.name = name ?? card.map { String($0.2) } ?? title ?? folder
-		topic = card.map { String($0.3) } ?? (name == nil ? nil : title)
+		let parts = titleParts(title: title, name: name, folder: folder)
+		(icon, self.name, topic) = (parts.icon, parts.name, parts.topic)
 	}
 }
 

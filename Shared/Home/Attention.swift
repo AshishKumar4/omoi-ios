@@ -19,13 +19,15 @@ enum Attention: Identifiable {
 		}
 	}
 
+	/// What needs the user in the list's own order, the shared core's: questions, the one that waited longest first, then
+	/// failures; then accounts to sign in again.
 	@MainActor static func all(of remote: Remote) -> [Attention] {
-		let questions = remote.sessions.filter { $0.status == .asking }.sorted { $0.since < $1.since }.map { session in
-			session.question == nil ? Attention.asks(session, session.asks ?? "It waits for an answer") : .question(session)
+		let sessions = remote.listed.filter { $0.section == .asks }.compactMap(remote.session(of:)).map { session in
+			if let problem = session.problem { return Attention.failed(session, problem) }
+			return session.question == nil ? .asks(session, session.asks ?? "It waits for an answer") : .question(session)
 		}
-		let failures = remote.sessions.compactMap { session in session.problem.map { Attention.failed(session, $0) } }
 		let expired = (remote.usage?.accounts ?? []).filter { $0.problem != nil && !$0.held && $0.isKey != true }
-		return questions + failures + (expired.isEmpty ? [] : [.signIn(expired)])
+		return sessions + (expired.isEmpty ? [] : [.signIn(expired)])
 	}
 }
 

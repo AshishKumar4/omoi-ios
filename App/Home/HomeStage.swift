@@ -61,15 +61,16 @@ struct HomeStage: View {
 
 	private var lines: [Line] {
 		func section(_ title: String, _ color: Color, _ lines: [Line]) -> [Line] { lines.isEmpty ? [] : [.title(title, lines.count, color)] + lines }
-		let ready = sessions(.idle).sorted { (remote.isNew($0) ? 0 : 1, -$0.since) < (remote.isNew($1) ? 0 : 1, -$1.since) }
-		// Without terminals in what the PC can do, none of them shows.
-		let terminals: [Line] = remote.features.contains("terminals") ? [.terminals(remote.terminals.count)] + remote.terminals.map(Line.terminal) : []
+		// The rows and their order are the shared core's; a window with a session in it is that session. Without terminals
+		// in what the PC can do, none of them shows.
+		let windows = remote.listed.filter { $0.section == .terminals }.compactMap(remote.terminal(of:))
+		let terminals: [Line] = remote.features.contains("terminals") ? [.terminals(windows.count)] + windows.map(Line.terminal) : []
 		let drafts: [Line] = remote.draftsForNewSessions.isEmpty ? [] : [.drafts]
 		return section("Needs you", .attention, Attention.all(of: remote).map(Line.attention)) + drafts + [.usage]
-			+ section("Working", .accent, sessions(.working).map(Line.session)) + section("Ready", .quiet, ready.map(Line.session)) + terminals
+			+ section("Working", .accent, sessions(.working).map(Line.session)) + section("Ready", .quiet, sessions(.ready).map(Line.session)) + terminals
 	}
 
-	private func sessions(_ status: HubSession.Status) -> [HubSession] { remote.sessions.filter { $0.status == status && $0.problem == nil } }
+	private func sessions(_ section: Section) -> [HubSession] { remote.listed.filter { $0.section == section }.compactMap(remote.session(of:)) }
 
 	var body: some View {
 		NavigationStack(path: $path) {
@@ -177,7 +178,7 @@ struct HomeStage: View {
 	/// Folders the terminals and sessions are in, newest first.
 	private var recentFolders: [String] {
 		var seen: Set<String> = []
-		let all = [remote.home].compactMap(\.self) + remote.terminals.map(\.cwd) + remote.sessions.map(\.project)
+		let all = [remote.home].compactMap(\.self) + remote.terminals.sorted { $0.activeAt > $1.activeAt }.map(\.cwd) + remote.sessions.map(\.project)
 		return all.filter { seen.insert($0).inserted }.prefix(8).map(\.self)
 	}
 
