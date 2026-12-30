@@ -301,7 +301,7 @@ struct PendingView: View {
 				// Not sent while it cannot be noted: after a restart it would be lost, or go out a second time.
 				Text("Not sent yet: \(waits.sentence)").font(.meta).foregroundStyle(waits == .starting ? Color.quiet : Color.bad)
 			} else {
-				Label(message.isMoved ? "Changed. It waits at the end of the line." : message.isTaken ? "On your PC, waits for the agent" : session.isCurrent ? "Sending" : "Waits for your PC", systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
+				Label(message.isTaken ? "On your PC, waits for the agent" : session.isCurrent ? "Sending" : "Waits for your PC", systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
 			}
 		}
 		.frame(maxWidth: .infinity, alignment: .trailing)
@@ -316,10 +316,10 @@ struct PendingView: View {
 		guard !text.isEmpty, text != message.text else { return }
 		Task {
 			do {
-				if try await session.change(message.id, to: text) == .read {
-					// Read already: the change is not sent by itself; the owner finds it in the message field.
+				if try await !session.edit(message.id.uuidString, to: text, images: message.images) {
+					// The agent has it: the change is not sent by itself; the owner finds it in the message field.
 					keepsInField?(text)
-					outcome = keepsInField == nil ? "The agent had read it already. Your change was not sent." : "The agent had read it already. Your change is in the message field."
+					outcome = keepsInField == nil ? "The agent has it already. Your change was not sent." : "The agent has it already. Your change is in the message field."
 				}
 			} catch { outcome = "Not changed: \(error.localizedDescription)" }
 		}

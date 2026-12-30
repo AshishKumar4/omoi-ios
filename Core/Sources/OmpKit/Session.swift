@@ -365,35 +365,14 @@ public final class Session {
 	/// - Parameter submission: the number the message went out with, as `status.taken` names it.
 	public func edit(_ submission: String, to text: String, images: [Data] = []) async throws -> Bool {
 		let pictures = images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") }
-		return try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures.isEmpty ? nil : pictures)).edited
+		guard try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures.isEmpty ? nil : pictures)).edited else { return false }
+		if let index = outbox.firstIndex(where: { $0.id.uuidString == submission }) { (outbox[index].text, outbox[index].images) = (text, images) }
+		return true
 	}
 
 	public func discard(_ message: Pending.ID) {
 		outbox.removeAll { $0.id == message }
 		save()
-	}
-
-	/// How a change of a waiting message went.
-	public enum Change: Sendable, Equatable {
-		/// Taken back from the PC's line and sent again with the new text: it waits at the end of the line now.
-		case moved
-		/// The agent had it already: nothing was sent, and the new text is the caller's to keep.
-		case read
-	}
-
-	/// A message the PC holds, changed before the agent reads it. Until a session can change it in its place
-	/// (`edit_queued_message`, CONTRACT 3e), it is taken back from the line and sent again, at its end.
-	public func change(_ message: Pending.ID, to text: String) async throws -> Change {
-		guard let pending = outbox.first(where: { $0.id == message }), pending.isTaken else { return .read }
-		let queue: Wire.QueuedMessageQueue = status.followUp?.contains(pending.text) == true ? .followUp : .steering
-		guard try await connection.call(Wire.Command.RemoveQueuedMessage(message: pending.text, queue: queue), in: pid).removed else { return .read }
-		outbox.removeAll { $0.id == message }
-		var moved = Pending(text: text, images: pending.images)
-		moved.isMoved = true
-		outbox.append(moved)
-		save()
-		Task { await deliver() }
-		return .moved
 	}
 
 	public func retry(_ message: Pending.ID) {
