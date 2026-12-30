@@ -6,7 +6,8 @@ name: Mac
 
 on:
   push:
-    branches: [main, "build/**"]
+    # A branch under measure/ is measured only: numbers without checks, pictures or the app.
+    branches: [main, "build/**", "measure/**"]
   workflow_dispatch:
   # omoi's release builds the app from here, at the commit it names.
   workflow_call:
@@ -30,6 +31,7 @@ permissions:
 env:
   TAILSCALE: 6e39932dde8ba75d13a79281cb0792d78e74e79f
   VERSION: ${{ inputs.version }}
+  ONLY_NUMBERS: ${{ startsWith(github.ref, 'refs/heads/measure/') }}
   SHOTS: derived/Build/Products/Debug/OmoiShots.app/Contents/MacOS/OmoiShots
 
 jobs:
@@ -118,6 +120,7 @@ jobs:
 
       - name: The pictures tool
         id: shots
+        if: env.ONLY_NUMBERS != 'true'
         run: |
           xcodebuild -project OMP.xcodeproj -scheme OmoiShots -configuration Debug -destination "platform=macOS,arch=arm64" \
             -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-shots.log 2>&1 ||
@@ -125,6 +128,7 @@ jobs:
 
       # A check that hangs is ended here, not after the job's 90 minutes.
       - name: Checks in an offscreen window
+        if: env.ONLY_NUMBERS != 'true'
         timeout-minutes: 10
         run: |
           set -o pipefail
@@ -144,6 +148,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Omoi.app for arm64
+        if: env.ONLY_NUMBERS != 'true'
         run: |
           xcodebuild -project OMP.xcodeproj -scheme Omoi -configuration Release -destination "platform=macOS,arch=arm64" \
             -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- ${VERSION:+MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=$VERSION} build >build-app.log 2>&1 ||
@@ -159,6 +164,7 @@ jobs:
             { grep -E "error:" build-iphone.log | sort -u | head -60; exit 1; }
 
       - name: Its Info.plist and signature
+        if: env.ONLY_NUMBERS != 'true'
         run: |
           app=derived/Build/Products/Release/Omoi.app
           # The PC's own certificate is accepted only with this exception: without it, pairing fails with -1200.
@@ -168,9 +174,11 @@ jobs:
 
       # Once the checks passed, the app goes up: what the pictures and the measures find after this does not hold it back.
       - name: Omoi.app as a zip
+        if: env.ONLY_NUMBERS != 'true'
         run: ditto -c -k --keepParent derived/Build/Products/Release/Omoi.app omoi-app-darwin.zip
 
       - name: The app
+        if: env.ONLY_NUMBERS != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: omoi-app-darwin
@@ -203,6 +211,36 @@ jobs:
           tail -n 3 pictures-*.log
           ls out/pictures | wc -l
 
+      - name: The measuring tool's derived data, kept between runs
+        id: kept
+        if: (success() || failure()) && (steps.shots.outcome == 'success' || env.ONLY_NUMBERS == 'true') && inputs.version == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: derived-fast
+          key: fast-xcode27-${{ hashFiles('OMP.xcodeproj/project.pbxproj', 'scripts/omoi-revision') }}-${{ github.sha }}
+          restore-keys: |
+            fast-xcode27-${{ hashFiles('OMP.xcodeproj/project.pbxproj', 'scripts/omoi-revision') }}-
+            fast-xcode27-
+
+      - name: The measuring tool, optimized as the app is
+        id: fast
+        # The debug configuration, for the made-up computers it has, with the optimizer of a release.
+        if: (success() || failure()) && (steps.shots.outcome == 'success' || env.ONLY_NUMBERS == 'true') && inputs.version == ''
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme OmoiShots -configuration Debug -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath derived-fast -quiet CODE_SIGN_IDENTITY=- SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule ENABLE_DEBUG_DYLIB=NO build >build-measure.log 2>&1 ||
+            { grep -E "error:" build-measure.log | sort -u | head -40; exit 1; }
+
+      - name: How a long conversation opens, scrolls and grows, and what the app takes at rest
+        # Also after a check failed: a red check costs neither the pictures nor the numbers. A limit that does not hold
+        # fails the run.
+        if: (success() || failure()) && steps.fast.outcome == 'success' && inputs.version == ''
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          CFFIXED_USER_HOME=$PWD/home derived-fast/Build/Products/Debug/OmoiShots.app/Contents/MacOS/OmoiShots "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure"
+          ! grep -q "^measure .*FAILED" measure.log
+
       - name: Pictures of the iPhone app
         # In the simulator, each state of the demo, dark and light.
         if: (success() || failure()) && steps.phone.outcome == 'success' && inputs.version == ''
@@ -219,34 +257,23 @@ jobs:
             xcrun simctl ui "$phone" appearance $look
             for state in home chat text think done open agents controls usage settings terminals terminal terminal-wide terminal-panes terminal-top; do
               SIMCTL_CHILD_OMP_DEMO=$state xcrun simctl launch --terminate-running-process "$phone" dev.omp-remote.app >/dev/null
-              sleep 4
+              sleep 3
               xcrun simctl io "$phone" screenshot "out/pictures/phone-$state-$look.png" >/dev/null 2>&1
             done
           done
           ls out/pictures/phone-* | wc -l
           xcrun simctl shutdown "$phone"
 
-      - name: The measuring tool, optimized as the app is
-        id: fast
-        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
-        run: |
-          xcodebuild -project OMP.xcodeproj -scheme OmoiShots -configuration Release -destination "platform=macOS,arch=arm64" \
-            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-measure.log 2>&1 ||
-            { grep -E "error:" build-measure.log | sort -u | head -40; exit 1; }
-
-      - name: How a long conversation opens, scrolls and grows, and what the app takes at rest
-        # Also after a check failed: a red check costs neither the pictures nor the numbers. A limit that does not hold
-        # fails the run.
-        if: (success() || failure()) && steps.fast.outcome == 'success' && inputs.version == ''
-        timeout-minutes: 10
-        run: |
-          set -o pipefail
-          CFFIXED_USER_HOME=$PWD/home derived/Build/Products/Release/OmoiShots.app/Contents/MacOS/OmoiShots "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure"
-          ! grep -q "^measure .*FAILED" measure.log
-
       # Also after a build that failed: what it did build shortens the next one.
+      - name: The measuring tool's derived data, kept for the next runs
+        if: always() && steps.fast.outcome == 'success' && steps.kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: derived-fast
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+
       - name: Derived data, kept for the next runs
-        if: always() && steps.derived.outputs.cache-hit != 'true'
+        if: always() && steps.shots.outcome != 'skipped' && steps.derived.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: derived

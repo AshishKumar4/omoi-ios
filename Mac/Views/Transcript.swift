@@ -125,6 +125,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
+	/// The rows made last, and what of.
+	private var made: (of: ObjectIdentifier, version: Int, isWorking: Bool, rows: [Row])?
 	/// The conversation it shows, by which its list is kept.
 	private var kept: String?
 	/// Rows and their numbers as the list was left, until it shows them again.
@@ -210,7 +212,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard let session else { return }
 		isObserving = true
 		withObservationTracking {
-			_ = rows(of: session)
+			_ = (session.turns, session.status.working)
 			_ = tail(of: session)
 			_ = (session.hasMore, session.isCurrent)
 		} onChange: { [weak self] in
@@ -223,7 +225,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
-	private func rows(of session: Session) -> [Row] { Row.rows(of: session.turns, isWorking: session.status.working == true) }
+	/// Made anew only when the turns changed: with every word of a reply this is asked, and the words are not in them.
+	private func rows(of session: Session) -> [Row] {
+		let isWorking = session.status.working == true
+		if let made, made.of == ObjectIdentifier(session), made.version == session.version, made.isWorking == isWorking { return made.rows }
+		let rows = Row.rows(of: session.turns, isWorking: isWorking)
+		made = (ObjectIdentifier(session), session.version, isWorking, rows)
+		return rows
+	}
 
 	/// What the end of the list shows now, as a number that changes with it.
 	/// All that LiveTail reads: "Thinking" once a tool's result came, the newest notice, and where each waiting message

@@ -92,7 +92,9 @@ public final class Session {
 		return new[old.count...]
 	}
 	/// What the conversation shows. The running reply is not in it, so a new word redraws only that.
-	public internal(set) var turns: [Turn]
+	public internal(set) var turns: [Turn] { didSet { version += 1 } }
+	/// Another one with each change of the turns, to know them the same without comparing them.
+	@ObservationIgnored public private(set) var version = 0
 	/// Older entries precede the first one.
 	public internal(set) var hasMore: Bool
 	public internal(set) var status = Wire.FollowStatus()
