@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), switchingShowsItAsLeft()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -783,6 +783,67 @@ import SwiftUI
 		let told = faults.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value.count) of \(steps) steps, first \($0.value.first)" }
 		guard told.isEmpty else { return fail("live", told.joined(separator: "; ")) }
 		print("check live: ok, \(steps) steps over \(live.count) messages")
+		return true
+	}
+
+	/// Back and forth between two long conversations, ten times: each shows as it was left from the first frame it draws,
+	/// one read at its end at its end, the other with the row under the eye where it was; the computer sending a
+	/// conversation again with the same rows, as its snapshot does after the kept copy showed, moves nothing.
+	private static func switchingShowsItAsLeft() -> Bool {
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+		func said(_ prefix: String) -> String {
+			let all = (1...24).flatMap { number in
+				["user", "assistant"].map { role in
+					#"{"type":"message","id":"\#(prefix)\#(role)\#(number)","timestamp":"2026-12-29T10:00:00Z","message":{"role":"\#(role)","content":[{"type":"text","text":"\#(String(repeating: "\(prefix) message \(number) says something of some length. ", count: 12))"}]}}"#
+				}
+			}
+			return "[\(all.joined(separator: ","))]"
+		}
+		let (one, two) = (said("a"), said("b"))
+		let status = #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#
+		remote.demo(11, entries: one, status: status, reply: nil, tools: [:], hasMore: false)
+		remote.demo(12, entries: two, status: status, reply: nil, tools: [:], hasMore: false)
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		let (first, second) = (Item.session(computer: computer.id, conversation: nil, pid: 11), Item.session(computer: computer.id, conversation: nil, pid: 12))
+		workspace.open(first)
+		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.isReleasedWhenClosed = false
+		window.contentView = host
+		defer { window.close() }
+		settle(window)
+		var list: TranscriptView? { host.descendants(TranscriptView.self).first }
+		var left: CGFloat { list.map { ($0.documentView?.frame.height ?? 0) - $0.contentView.bounds.maxY } ?? .infinity }
+		// The second one is read away from its end.
+		workspace.open(second)
+		settle(window)
+		list?.scrollPageUp(nil)
+		list?.scrollPageUp(nil)
+		settle(window)
+		guard let (row, offset) = list?.readerRow else { return fail("switch", "nothing in sight in the second conversation") }
+		var moved: [String] = []
+		for round in 1...10 {
+			workspace.open(first)
+			window.displayIfNeeded()
+			let drawn = left
+			if drawn > 12 { moved.append("round \(round): the first drew \(Int(drawn)) points above its end") }
+			settle(window)
+			remote.demo(11, snapshot: one)
+			settle(window)
+			if abs(left - drawn) > 1 { moved.append("round \(round): the first moved \(Int(left - drawn)) points after it drew") }
+			workspace.open(second)
+			window.displayIfNeeded()
+			let place = list?.offset(of: row)
+			if place.map({ abs($0 - offset) > 1 }) ?? true { moved.append("round \(round): the second drew its row \(place.map { String(Int($0)) } ?? "out of sight") points below the top, not \(Int(offset))") }
+			settle(window)
+			remote.demo(12, snapshot: two)
+			settle(window)
+			if let now = list?.offset(of: row), let place, abs(now - place) > 1 { moved.append("round \(round): the second moved \(Int(now - place)) points after it drew") }
+		}
+		guard moved.isEmpty else { return fail("switch", "\(moved.count) moves; \(moved.prefix(3).joined(separator: "; "))") }
+		print("check switch: ok")
 		return true
 	}
 

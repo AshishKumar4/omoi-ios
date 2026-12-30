@@ -50,6 +50,11 @@
 			open[pid]?.hasMore = hasMore
 		}
 
+		/// The conversation of an open session as the computer sends it again, whole.
+		public func demo(_ pid: Int, snapshot entries: String) {
+			open[pid]?.entries = try! JSONDecoder().decode([Entry].self, from: Data(entries.utf8))
+		}
+
 		/// Entries an open session writes now, after the others.
 		public func demo(_ pid: Int, written entries: String) {
 			open[pid]?.entries += try! JSONDecoder().decode([Entry].self, from: Data(entries.utf8))

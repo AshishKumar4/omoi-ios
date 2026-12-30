@@ -31,7 +31,7 @@ struct ConversationPane: View {
 
 	var body: some View {
 		VStack(spacing: 0) {
-			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.open(.agent(computer: computer.id, conversation: session.sessionId, pid: session.pid, agent: $0)) }
+			Transcript(session: session, kept: conversation, isAtEnd: $isAtEnd, jump: jump) { workspace.open(.agent(computer: computer.id, conversation: session.sessionId, pid: session.pid, agent: $0)) }
 				// At what is selected, wherever it is scrolled to.
 				.overlay { SelectionBubble() }
 				.readsTexts(in: conversation) { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }

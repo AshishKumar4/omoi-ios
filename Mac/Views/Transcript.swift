@@ -11,6 +11,8 @@ private let signposts = OSSignposter(subsystem: "dev.omp-remote.mac", category: 
 /// window changes its width, and follows the end while the reader is there.
 struct Transcript: NSViewRepresentable {
 	let session: Session
+	/// The conversation, by which its list is kept when another shows: going back to it shows it as it was left.
+	let kept: String
 	@Binding var isAtEnd: Bool
 	/// Each change goes to the end.
 	let jump: Int
@@ -28,9 +30,27 @@ struct Transcript: NSViewRepresentable {
 		var environment = context.environment
 		environment.reveal = still ? Reveal(run: { _, change in change() }) : Reveal()
 		let isAtEnd = $isAtEnd
-		view.show(session, in: environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
+		view.show(session, kept: kept, in: environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
 		view.jump(jump)
 	}
+
+	static func dismantleNSView(_ view: TranscriptView, coordinator _: ()) { view.keep() }
+}
+
+/// What the list of each conversation was when it last showed: its rows and their numbers, their heights, what the reader
+/// opened, and where they read. Kept while the app runs.
+@MainActor private enum Kept {
+	struct List {
+		var rows: [String: (row: Row, version: Int)]
+		var heights: [String: (version: Int, width: CGFloat, height: CGFloat)]
+		var turned: Set<String>
+		/// Nil at the end; else the row the reader saw begin, and how far below the top of the sight.
+		var place: TranscriptView.Anchor?
+	}
+
+	static var lists: [String: List] = [:]
+	/// The last number given to a row, of any list: a number stays with one row only.
+	static var versions = 0
 }
 
 /// The list itself. Each row is a SwiftUI view in a cell, measured once for each width and each change of what it shows.
@@ -94,8 +114,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
-	/// The last number given to a row.
-	private var versions = 0
+	/// The conversation it shows, by which its list is kept.
+	private var kept: String?
+	/// Rows and their numbers as the list was left, until it shows them again.
+	private var remembered: [String: (row: Row, version: Int)] = [:]
+	/// Where the reader was when the list was left, until it shows again.
+	private var restored: Anchor?
+	/// Shown before its width was known: it shows once the list has laid itself out.
+	private var waitsForWidth = false
 	/// The turn that was the last one when the list last showed: a new one after it means a message went out.
 	private var lastTurn: String?
 	/// The turn before the newest one shows as it did while it was the last, until the newest one's question has gone up
@@ -134,10 +160,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	required init?(coder: NSCoder) { nil }
 
-	func show(_ session: Session, in environment: EnvironmentValues, openAgent: @escaping (String) -> Void, tellsEnd: @escaping (Bool) -> Void) {
-		if self.session !== session {
+	func show(_ session: Session, kept: String, in environment: EnvironmentValues, openAgent: @escaping (String) -> Void, tellsEnd: @escaping (Bool) -> Void) {
+		if self.session !== session || self.kept != kept {
+			keep()
 			stopGlide()
-			(self.session, items, heights, turned, isFollowing) = (session, [], [:], [], true)
+			// As it was left, if it showed before: its rows keep their numbers and heights, and the reader their place.
+			let list = Kept.lists[kept]
+			(self.session, self.kept, items, heights, turned) = (session, kept, [], list?.heights ?? [:], list?.turned ?? [])
+			(remembered, restored, isFollowing) = (list?.rows ?? [:], list?.place, list.map { $0.place == nil } ?? true)
 			(lastTurn, held) = (nil, nil)
 			loadingOlder?.cancel()
 			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
@@ -147,8 +177,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let isAnotherConversation = environment.selecting !== self.environment.selecting
 		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
 		if isAnotherConversation { showAgain() }
-		refresh()
 		if !isObserving { observe() }
+		// Nothing shows before its width is known: rows measured at another one would move once it is.
+		guard rowWidth > 1 else { return waitsForWidth = true }
+		refresh()
 	}
 
 	/// Each jump goes to the end.
@@ -200,7 +232,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	private func refresh() {
-		guard let session else { return }
+		guard let session, !waitsForWidth else { return }
 		let refreshing = signposts.beginInterval("rows")
 		defer { signposts.endInterval("rows", refreshing) }
 		// A new turn while the reader reads the end: the one before stays as it is in sight.
@@ -208,15 +240,17 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if let before = lastTurn, let last, before != last, isFollowing { held = (before, last) }
 		lastTurn = last
 		// A row the same as before keeps its number; comparing is cheap where nothing changed, as the values share storage.
-		var known: [String: (row: Row, version: Int)] = [:]
+		// A list made anew knows the rows it showed when it was left.
+		var known = items.isEmpty ? remembered : [:]
+		remembered = [:]
 		for case .row(let row, let version) in items { known[row.id] = (row, version) }
 		var next: [Item] = session.hasMore ? [.older] : []
 		for row in rows(of: session) {
 			if let same = known[row.id], same.row == row {
 				next.append(.row(row, version: same.version))
 			} else {
-				versions += 1
-				next.append(.row(row, version: versions))
+				Kept.versions += 1
+				next.append(.row(row, version: Kept.versions))
 			}
 		}
 		next.append(.tail(tail(of: session)))
@@ -234,7 +268,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// Rows that came or went are taken out and put in where they are, the others stay as they were; what changed in place
 	/// is measured again where it is. The row at the top of the sight stays where it is, unless the reader reads the end.
 	private func apply(_ next: [Item]) {
-		let anchor = isFollowing ? nil : top()
+		// A list made anew goes back to where the reader was.
+		let anchor = isFollowing ? nil : restored ?? top()
+		restored = nil
 		let before = items
 		items = next
 		let (old, new) = (before.map(\.id), next.map(\.id))
@@ -668,7 +704,19 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	override func layout() {
 		super.layout()
 		resized()
+		if waitsForWidth, rowWidth > 1 {
+			waitsForWidth = false
+			refresh()
+		}
 		measureSight(isFollowing ? nil : top())
+	}
+
+	/// The list as it is now, for when this conversation shows again.
+	func keep() {
+		guard let kept, !items.isEmpty else { return }
+		var rows: [String: (row: Row, version: Int)] = [:]
+		for case .row(let row, let version) in items { rows[row.id] = (row, version) }
+		Kept.lists[kept] = Kept.List(rows: rows, heights: heights, turned: turned, place: isFollowing ? nil : top())
 	}
 
 	private func resized() {
