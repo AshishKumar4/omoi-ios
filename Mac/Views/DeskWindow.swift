@@ -22,8 +22,7 @@ struct DeskWindow: View {
 	}
 
 	private var withComputers: some View {
-		let focus = Focus(desk: desk, workspace: workspace)
-		return HStack(spacing: 0) {
+		HStack(spacing: 0) {
 			if workspace.sidebar != .hidden {
 				Sidebar(desk: desk, workspace: workspace)
 					.frame(width: workspace.sidebar == .slim ? 58 : workspace.sidebarWidth)
@@ -57,8 +56,8 @@ struct DeskWindow: View {
 		.toolbar { DeskToolbar(desk: desk, workspace: workspace) }
 		.background { NavigationInput(workspace: workspace) }
 		.focusedSceneValue(\.workspace, workspace)
-		// For the Window menu and Mission Control; the toolbar has its own line with the project beside it.
-		.navigationTitle(focus.title)
+		// The toolbar has its own line with the project beside it.
+		.background { WindowTitle(desk: desk, workspace: workspace) }
 		.onAppear(perform: restore)
 		.onChange(of: try? JSONEncoder().encode(workspace.saved)) { _, data in if hasRestored { saved = data } }
 	}
