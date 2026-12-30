@@ -77,6 +77,9 @@ import SwiftUI
 		let (window, _, scroll) = conversation(pairs: 80)
 		defer { window.close() }
 		guard let scroll, let paper = scroll.documentView else { return print("measure scroll: no conversation shows") }
+		// Away from the end as a reader goes: only the reader's own scroll stops following it, and a list that follows
+		// would go back there between the steps.
+		scroll.scrollPageUp(nil)
 		var steps: [Double] = []
 		var top = scroll.contentView.bounds.minY
 		while top > 0 {
