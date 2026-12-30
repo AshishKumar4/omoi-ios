@@ -335,7 +335,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The page above loads while its spinner is in sight and the session is current; a call that failed is tried again
 	/// a moment later, as long as the spinner is still there.
 	private func loadOlderInSight() {
-		guard let session, session.isCurrent, loadingOlder == nil, case .older = items.first, table.rows(in: contentView.bounds).location == 0 else { return }
+		guard let session, session.isCurrent, loadingOlder == nil, case .older? = items.first, table.rows(in: contentView.bounds).location == 0 else { return }
 		loadingOlder = Task { [weak self] in
 			do {
 				try await session.loadOlder()
