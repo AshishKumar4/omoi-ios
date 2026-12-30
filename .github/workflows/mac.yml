@@ -194,41 +194,6 @@ jobs:
             out/checks/
           if-no-files-found: warn
 
-      - name: The iPhone app, for the simulator
-        id: phone
-        # Also after a check failed: what does not compile for it is told in the same run.
-        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
-        run: |
-          xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Debug -destination "generic/platform=iOS Simulator" \
-            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-iphone.log 2>&1 ||
-            { grep -E "error:" build-iphone.log | sort -u | head -60; exit 1; }
-
-      # What the runner's own screen allows, for pictures of the real window with the system's bar.
-      - name: The runner's screen
-        # Also after a check failed: a red check costs neither the pictures nor the numbers.
-        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
-        continue-on-error: true
-        run: |
-          mkdir -p out/pictures
-          system_profiler SPDisplaysDataType 2>&1 | head -40
-          screencapture -x out/pictures/screen.png && sips -g pixelWidth -g pixelHeight out/pictures/screen.png
-          # The real window in front, with the system's bar, as the tool takes it on a runner.
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/pictures" screen 2>&1 | tail -20
-
-      - name: Pictures of every state
-        # Also after a check failed: a red check costs neither the pictures nor the numbers.
-        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
-        timeout-minutes: 15
-        continue-on-error: true
-        run: |
-          for share in 0 1 2 3; do
-            mkdir -p "home-$share"
-            OMOI_SHARE=$share/4 CFFIXED_USER_HOME=$PWD/home-$share "$SHOTS" "$PWD/out/pictures" >"pictures-$share.log" 2>&1 &
-          done
-          wait
-          tail -n 3 pictures-*.log
-          ls out/pictures | wc -l
-
       - name: The measuring tool's derived data, kept between runs
         id: kept
         if: (success() || failure()) && (steps.shots.outcome == 'success' || env.ONLY_NUMBERS == 'true') && inputs.version == ''
@@ -258,6 +223,41 @@ jobs:
           set -o pipefail
           CFFIXED_USER_HOME=$PWD/home derived-fast/Build/Products/Debug/OmoiShots.app/Contents/MacOS/OmoiShots "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure"
           ! grep -q "^measure .*FAILED" measure.log
+
+      # What the runner's own screen allows, for pictures of the real window with the system's bar.
+      - name: The runner's screen
+        # Also after a check failed: a red check costs neither the pictures nor the numbers.
+        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
+        continue-on-error: true
+        run: |
+          mkdir -p out/pictures
+          system_profiler SPDisplaysDataType 2>&1 | head -40
+          screencapture -x out/pictures/screen.png && sips -g pixelWidth -g pixelHeight out/pictures/screen.png
+          # The real window in front, with the system's bar, as the tool takes it on a runner.
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/pictures" screen 2>&1 | tail -20
+
+      - name: Pictures of every state
+        # Also after a check failed: a red check costs neither the pictures nor the numbers.
+        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          for share in 0 1 2 3; do
+            mkdir -p "home-$share"
+            OMOI_SHARE=$share/4 CFFIXED_USER_HOME=$PWD/home-$share "$SHOTS" "$PWD/out/pictures" >"pictures-$share.log" 2>&1 &
+          done
+          wait
+          tail -n 3 pictures-*.log
+          ls out/pictures | wc -l
+
+      - name: The iPhone app, for the simulator
+        id: phone
+        # Also after a check failed: what does not compile for it is told in the same run.
+        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Debug -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-iphone.log 2>&1 ||
+            { grep -E "error:" build-iphone.log | sort -u | head -60; exit 1; }
 
       - name: Pictures of the iPhone app
         # In the simulator, each state of the demo, dark and light.
