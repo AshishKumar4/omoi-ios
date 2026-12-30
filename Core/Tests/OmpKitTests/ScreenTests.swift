@@ -71,8 +71,9 @@ import Testing
 	#expect(!screen.takesInput && !screen.send([.text("x")]))
 }
 
-/// A window the phone only looks at gets the phone's size only when asked, and gets it back at the next opening: a
-/// lost connection or the background give it back. What is typed goes out in its order.
+/// A window the phone only looks at gets the phone's size only when asked, and gives it back at the next opening: a
+/// lost connection or the background give it back. Nothing is taken before the first picture; then what is typed goes
+/// out in its order.
 @Test @MainActor func aSizeTakenIsGivenBackAtTheNextOpening() async throws {
 	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
 	let remote = computer(link)
@@ -83,6 +84,9 @@ import Testing
 	screen.open(columns: 40, rows: 20)
 	screen.takeSize()
 	#expect(screen.sizes)
+	#expect(!screen.takesInput && !screen.send([.text("unseen")]))
+	let view = try #require(screen.view)
+	screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,20],"lines":[0,0]}"#.utf8)))
 	for text in ["a", "b", "c"] { #expect(screen.send([.text(text)])) }
 	screen.reopen()
 	#expect(!screen.sizes)
@@ -93,7 +97,8 @@ import Testing
 	await remote.forget()
 }
 
-/// A view the computer let go since it heard no acknowledgement for a while is opened again by itself.
+/// A view the computer let go since it heard no acknowledgement for a while is opened again by itself. It only looks
+/// then: meanwhile another screen can have taken the window, which goes back to this one only when the user asks.
 @Test @MainActor func aStalledViewIsOpenedAgain() async throws {
 	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
 	let remote = computer(link)
@@ -106,6 +111,31 @@ import Testing
 	screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(first)","n":1,"end":"stalled"}"#.utf8)))
 	#expect(screen.ended == nil && screen.view != nil && screen.view != first && remote.screens[first] == nil)
 	try await until("the new opening") { link.sent(op: "view").count == 2 }
-	#expect(link.sent(op: "view").last?["sizes"] as? Bool == true)
+	#expect(link.sent(op: "view").last?["sizes"] as? Bool == false && !screen.sizes)
+	await remote.forget()
+}
+
+/// Each opening has its own styles and history: a new one draws the last picture until its own first one comes, and
+/// then keeps nothing of the one before.
+@Test @MainActor func aNewOpeningKeepsNothingOfTheOneBefore() async throws {
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
+	let screen = Screen(pane, in: remote, sizes: false)
+	screen.open(columns: 10, rows: 2)
+	func step(_ json: String) throws {
+		let view = try #require(screen.view)
+		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(json.replacing("VIEW", with: view).utf8)))
+	}
+	try step(##"{"v":"VIEW","n":1,"size":[10,2],"styles":{"1":{"f":1}},"rows":[[0,["old",1]],[1,["two"]]],"lines":[0,0]}"##)
+	try step(#"{"v":"VIEW","n":2,"scroll":1,"rows":[[1,["three"]]],"lines":[0,1]}"#)
+	#expect(screen.history[0]?.text == "old" && screen.styles[1] != nil)
+
+	screen.reopen()
+	#expect(screen.lines[0].text == "two" && !screen.takesInput)
+	try step(#"{"v":"VIEW","n":1,"size":[10,2],"rows":[[0,["new"]]],"lines":[4,4]}"#)
+	#expect(screen.history.isEmpty && screen.styles == [0: .plain] && screen.lines[0].text == "new" && screen.takesInput)
 	await remote.forget()
 }

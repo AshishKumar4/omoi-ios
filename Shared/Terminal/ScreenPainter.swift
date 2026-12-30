@@ -60,7 +60,15 @@ import SwiftUI
 	}
 
 	/// A whole drawing begins: what the one before did not use is let go.
-	func beginWhole() { (olderShapes, shapes) = (shapes, [:]) }
+	func beginWhole() { begin(whole: true) }
+
+	/// A drawing begins. A whole one lets go of what the one before did not use. One of some lines lets go once more runs
+	/// are kept than the last whole one drew: a program that writes in one place makes new runs without end.
+	func begin(whole: Bool) {
+		if isWhole { screenful = drawn }
+		(isWhole, drawn) = (whole, 0)
+		if whole { (olderShapes, shapes) = (shapes, [:]) }
+	}
 
 	// MARK: Lines
 
@@ -160,9 +168,16 @@ import SwiftUI
 	/// it scrolled.
 	private var shapes: [ShapeKey: Shaped] = [:]
 	private var olderShapes: [ShapeKey: Shaped] = [:]
+	/// The drawing now is a whole one.
+	private var isWhole = false
+	/// Runs drawn since the drawing began, and in the last whole one.
+	private var drawn = 0
+	private var screenful = 0
 
 	private func draw(_ run: TerminalLine.Run, traits: TerminalStyle.Traits, color: PlatformColor, from x: CGFloat, width: CGFloat, baseline: CGFloat, in context: CGContext) {
 		let key = ShapeKey(run: run, traits: traits.intersection([.bold, .italic]), width: Int((width / cell.width).rounded()))
+		drawn += 1
+		if !isWhole, shapes[key] == nil, shapes.count > screenful { (olderShapes, shapes) = (shapes, [:]) }
 		let shaped = shapes[key] ?? olderShapes[key] ?? shape(run, font: fonts.font(traits), width: width)
 		shapes[key] = shaped
 		context.setFillColor(color.cgColor)

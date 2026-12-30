@@ -57,14 +57,16 @@ import Observation
 
 	public init() {}
 
-	/// Reads the user's keys of the tmux server of that terminal, once; what was typed meanwhile follows in its order.
+	/// Reads the user's keys of the tmux server of that terminal, again at each connection, since the user can change
+	/// them; what was typed before they were first known follows in its order.
 	public func load(for terminal: Terminal, from remote: Remote) async {
 		if server != terminal.server { (server, bindings, isWithout, mode) = (terminal.server, nil, false, .idle) }
-		guard bindings == nil, remote.isCurrent else { return }
+		guard remote.isCurrent else { return }
 		let read = try? await remote.ask(.bindings(of: terminal.id), for: Bindings.self)
 		// Another server's terminal came meanwhile: these keys are not its keys.
 		guard server == terminal.server else { return }
-		bindings = read
+		// What was known stays when they cannot be read again.
+		if let read { bindings = read }
 		isWithout = bindings == nil
 		let waiting = early
 		early = []
@@ -156,9 +158,12 @@ import Observation
 		case "previous-window": return .previousWindow
 		case "last-window": return .lastWindow
 		case "select-window":
-			// `-t :=3`, `-t :3`, `-t 3`.
-			if let target = words.drop(while: { $0 != "-t" }).dropFirst().first, let number = Int(target.filter(\.isNumber)) { return .window(number) }
-			return .unknown(command)
+			// `-t :=3`, `-t :3`, `-t 3`: a window of this session by its number. One of another session, or one by its name,
+			// needs tmux itself.
+			let target = words.drop(while: { $0 != "-t" }).dropFirst().first ?? ""
+			let number = target.drop(while: { $0 == ":" || $0 == "=" })
+			guard !number.isEmpty, number.allSatisfy(\.isASCII), number.allSatisfy(\.isNumber), let index = Int(number) else { return .unknown(command) }
+			return .window(index)
 		case "choose-tree", "choose-session", "choose-window", "choose-client": return .find
 		case "rename-window": return .rename
 		// Only the plain ones close what shows; one with flags ends something else, and runs as it is written.

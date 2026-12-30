@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import OmpKit
@@ -15,6 +16,11 @@ import Testing
 	#expect(TmuxKeys.action("respawn-pane") == .tmux("respawn-pane"))
 	#expect(TmuxKeys.action(##"command-prompt -I "#W" { rename-window "%%" }"##) == .rename)
 	#expect(TmuxKeys.action("select-window -t :=3") == .window(3))
+	#expect(TmuxKeys.action("select-window -t :3") == .window(3) && TmuxKeys.action("select-window -t 12") == .window(12))
+	// A window of another session, or one by its name, is not one of these by its number.
+	#expect(TmuxKeys.action("select-window -t work:3") == .unknown("select-window -t work:3"))
+	#expect(TmuxKeys.action("select-window -t 1:3") == .unknown("select-window -t 1:3"))
+	#expect(TmuxKeys.action("select-window -t :+") == .unknown("select-window -t :+"))
 	#expect(TmuxKeys.action(#"new-window -c "$HOME""#) == .newWindow(#"new-window -c "$HOME""#))
 	#expect(TmuxKeys.action("resize-pane -Z") == .zoomPane)
 	#expect(TmuxKeys.action("set-option -g status off") == .unknown("set-option -g status off"))
@@ -64,5 +70,33 @@ import Testing
 	type(.key("C-b"))
 	type(.text("q"))
 	#expect(keys.notice == "C-b q is not one of your tmux keys." && passed.last == .key("Left"))
+	await remote.forget()
+}
+
+/// The keys are read again at each connection, since the user can change them; while they are read, the ones known before
+/// go on, and they stay when they cannot be read.
+@Test @MainActor func theKeysAreReadAgainAtEachConnection() async throws {
+	let reads = Mutex(0)
+	let terminal = #"{"id":"s.1@1","server":"s.1","group":"0","index":0,"cwd":"/","activeAt":1,"layout":"a,80x24,0,0,1","panes":[{"id":"s.1@1%1","pid":5,"tty":"/dev/pts/1","active":true}]}"#
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#]) { data in
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], frame["do"] as? String == "bindings", let id = frame["id"] as? String else { return [] }
+		let read = reads.withLock { reads in
+			reads += 1
+			return reads
+		}
+		guard read < 3 else { return [#"{"t":"result","id":"\#(id)","error":"tmux is not running"}"#] }
+		return [#"{"t":"result","id":"\#(id)","data":{"prefix":"\#(read == 1 ? "C-b" : "C-a")","repeatTime":500,"keys":[]}}"#]
+	}
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let keys = TmuxKeys()
+	let window = try JSONDecoder().decode(Terminal.self, from: Data(terminal.utf8))
+	await keys.load(for: window, from: remote)
+	#expect(keys.bindings?.prefix == "C-b")
+	await keys.load(for: window, from: remote)
+	#expect(keys.bindings?.prefix == "C-a")
+	await keys.load(for: window, from: remote)
+	#expect(keys.bindings?.prefix == "C-a" && reads.withLock { $0 } == 3)
 	await remote.forget()
 }
