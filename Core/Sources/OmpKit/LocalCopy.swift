@@ -247,10 +247,20 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	/// In an older session: a user message came after it was taken, which may be this one in other words. The agent's
 	/// answer after it tells that it is in the conversation.
 	var isFollowed = false
+	/// A change of it that went to the PC and whose outcome is not known yet: kept on disk until it is (CONTRACT 3e).
+	public internal(set) var editing: Edit?
+	/// It went out before a break whose history is not all read yet: until it is, nothing is concluded of it.
+	var isBeforeGap = false
+
+	/// New words, and pictures where they change: none keeps them, an empty list takes them away.
+	public struct Edit: Codable, Hashable, Sendable {
+		public var text: String
+		public var images: [Data]?
+	}
 
 	/// What the PC said of it is kept, each part as it comes: after a restart only what it never had goes again by itself.
 	/// Why it waits, and what the conversation showed of an older session's, are only true while the app runs.
-	private enum CodingKeys: String, CodingKey { case id, text, images, sent, isNumbered, problem, isTaken, isListed, isTakenBack, isInDoubt }
+	private enum CodingKeys: String, CodingKey { case id, text, images, sent, isNumbered, problem, isTaken, isListed, isTakenBack, isInDoubt, editing, isBeforeGap }
 
 	public init(text: String, images: [Data] = []) {
 		self.text = text
@@ -270,6 +280,8 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 		isListed = try values.decodeIfPresent(Bool.self, forKey: .isListed) ?? false
 		isTakenBack = try values.decodeIfPresent(Bool.self, forKey: .isTakenBack) ?? false
 		isInDoubt = try values.decodeIfPresent(Bool.self, forKey: .isInDoubt) ?? false
+		editing = try values.decodeIfPresent(Edit.self, forKey: .editing)
+		isBeforeGap = try values.decodeIfPresent(Bool.self, forKey: .isBeforeGap) ?? false
 	}
 
 	/// Its number for the PC.
