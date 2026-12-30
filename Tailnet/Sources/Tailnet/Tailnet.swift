@@ -28,8 +28,7 @@ public actor Tailnet {
 	/// Where each step on the way to the PC is told, with how long it took.
 	private let note: (@Sendable (String) -> Void)?
 	private var node: TailscaleNode?
-	/// A start under way, and how many tries wait for it: it is given up only once none waits any more.
-	private var starting: (task: Task<URLSessionConfiguration, any Error>, waiters: Int)?
+	private var starting: Start?
 	/// The page the user was asked to open and has not finished.
 	private var page: URL?
 	/// The node started anew for tries that went unanswered, and no try came through since: another start would not
@@ -68,21 +67,23 @@ public actor Tailnet {
 	/// tries in a row that got no answer. After a miss the way to the PC is mended, unless the PC answered or is offline;
 	/// when a repair before brought no answer either, the node starts anew, once until a try with no miss before it.
 	public func configuration(misses: Int = 0) async throws -> URLSessionConfiguration {
-		// A start under way is joined, whatever it is for.
-		let task = starting?.task ?? Task { try await join(misses: misses) }
-		starting = (task, (starting?.waiters ?? 0) + 1)
-		defer { if starting?.task == task { starting = nil } }
-		// A try is cancelled when another one came through: what it started must not undo that one's way.
-		return try await withTaskCancellationHandler { try await task.value } onCancel: {
-			Task { await self.giveUp(task) }
+		while let start = starting {
+			// A start under way is joined, whatever it is for.
+			if start.arrive() { return try await wait(for: start) }
+			// Every try that waited gave it up: it settles before anything starts anew.
+			_ = try? await start.task.value
+			if starting === start { starting = nil }
+			try Task.checkCancellation()
 		}
+		let start = Start(Task { try await join(misses: misses) })
+		starting = start
+		return try await wait(for: start)
 	}
 
-	/// A try that waited for `task` was cancelled: the start goes on for the others, and stops once none waits.
-	private func giveUp(_ task: Task<URLSessionConfiguration, any Error>) {
-		guard let start = starting, start.task == task else { return }
-		starting = (task, start.waiters - 1)
-		if start.waiters == 1 { task.cancel() }
+	private func wait(for start: Start) async throws -> URLSessionConfiguration {
+		defer { if starting === start { starting = nil } }
+		// A try is cancelled when another one came through: what it started must not undo that one's way.
+		return try await withTaskCancellationHandler { try await start.task.value } onCancel: { start.depart() }
 	}
 
 	/// The app is in front again: a sign-in that is not through shows its page again.
@@ -129,13 +130,13 @@ public actor Tailnet {
 				exhausted = try await node.mend() == .repairedAgain && !restarted
 			}
 			if !running || exhausted {
+				await ask(nil)
 				// The node goes with every connection through it.
 				try Task.checkCancellation()
 				if exhausted {
 					restarted = true
 					log("restart misses=\(misses)")
 				}
-				await ask(nil)
 				try? await close()
 			}
 		}
@@ -177,6 +178,35 @@ public actor Tailnet {
 		return try TailscaleNode(
 			config: Configuration(hostName: name, path: folder.path(percentEncoded: false), authKey: nil, controlURL: kDefaultControlURL),
 			logger: note == nil && !Self.console ? nil : TailscaleLog(note: note, console: Self.console))
+	}
+}
+
+/// A start under way for the try that began it, and the tries that wait for it: it is given up for good the moment none
+/// waits any more.
+private final class Start: Sendable {
+	let task: Task<URLSessionConfiguration, any Error>
+	/// How many tries wait for it; none once they gave it up.
+	private let waiters = Mutex<Int?>(1)
+
+	init(_ task: Task<URLSessionConfiguration, any Error>) { self.task = task }
+
+	/// Another try waits for it; false when it was given up.
+	func arrive() -> Bool {
+		waiters.withLock { waiters in
+			guard let count = waiters else { return false }
+			waiters = count + 1
+			return true
+		}
+	}
+
+	/// A try that waited was cancelled.
+	func depart() {
+		let abandoned = waiters.withLock { waiters in
+			guard let count = waiters else { return false }
+			waiters = count > 1 ? count - 1 : nil
+			return waiters == nil
+		}
+		if abandoned { task.cancel() }
 	}
 }
 

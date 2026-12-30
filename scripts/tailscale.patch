@@ -20,10 +20,10 @@ index 0fa7286..6c6eb77 100644
  	golang.org/x/term v0.48.0 // indirect
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..f1f7bd6
+index 0000000..019776c
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,455 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -132,10 +132,55 @@ index 0000000..f1f7bd6
 +// peer answered since the dial began, and whether the way was repaired since
 +// the peer last answered.
 +type way struct {
-+	mu       sync.Mutex
-+	peer     netip.Addr
-+	answered bool
++	mu sync.Mutex
++	// dials is how many dials began, the newest last.
++	dials uint64
++	// peer is the one of the newest dial, which was dial number since.
++	peer  netip.Addr
++	since uint64
++	// heard is when each peer last answered, as the number of dials begun by
++	// then: also an answer to an older dial counts for a newer one to the same
++	// peer that began before it.
++	heard    map[netip.Addr]uint64
 +	repaired bool
++}
++
++// begin counts a dial that begins, and returns its number.
++func (w *way) begin() uint64 {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	w.dials++
++	return w.dials
++}
++
++// found records peer as the one of dial n, unless a newer dial began while
++// dial n looked up its peer.
++func (w *way) found(n uint64, peer netip.Addr) {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	if w.dials == n {
++		w.peer, w.since = peer, n
++	}
++}
++
++// hear records that peer answered.
++func (w *way) hear(peer netip.Addr) {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	if w.heard == nil {
++		w.heard = map[netip.Addr]uint64{}
++	}
++	w.heard[peer] = w.dials
++	if w.peer == peer {
++		w.repaired = false
++	}
++}
++
++// answered reports whether the peer of the newest dial answered since that
++// dial began. Call it with mu held.
++func (w *way) answered() bool {
++	at, ok := w.heard[w.peer]
++	return ok && at >= w.since
 +}
 +
 +// mending is what mend did, as tailscale_mend tells it.
@@ -188,7 +233,7 @@ index 0000000..f1f7bd6
 +	// An answer, or a dial of another peer, may have come while the control
 +	// server's word was asked: decide on what the way knows now.
 +	s.way.mu.Lock()
-+	if offline || s.way.peer != peer || s.way.answered {
++	if offline || s.way.peer != peer || s.way.answered() {
 +		s.way.mu.Unlock()
 +		if offline {
 +			s.logf("proxy: mend peer=%v offline", peer)
@@ -261,15 +306,14 @@ index 0000000..f1f7bd6
 +	began := time.Now()
 +	ctx, cancel := context.WithTimeout(ctx, dialPatience)
 +	defer cancel()
++	n := s.way.begin()
 +	to, err := s.peerAddr(ctx, addr)
 +	if err != nil {
 +		return nil, err
 +	}
 +	if to.IsValid() {
 +		addr = to.String()
-+		s.way.mu.Lock()
-+		s.way.peer, s.way.answered = to.Addr(), false
-+		s.way.mu.Unlock()
++		s.way.found(n, to.Addr())
 +		s.reach(ctx, to.Addr())
 +	}
 +	c, err := s.s.Dial(ctx, network, addr)
@@ -355,11 +399,7 @@ index 0000000..f1f7bd6
 +		}()
 +		select {
 +		case path := <-answered:
-+			s.way.mu.Lock()
-+			if s.way.peer == ip {
-+				s.way.answered, s.way.repaired = true, false
-+			}
-+			s.way.mu.Unlock()
++			s.way.hear(ip)
 +			s.logf("proxy: ping peer=%v ms=%d via=%s", ip, time.Since(began).Milliseconds(), path)
 +			return
 +		case <-ctx.Done():
@@ -441,10 +481,10 @@ index 0000000..f1f7bd6
 +}
 diff --git a/proxy_test.go b/proxy_test.go
 new file mode 100644
-index 0000000..a2b28d5
+index 0000000..4b0f7d9
 --- /dev/null
 +++ b/proxy_test.go
-@@ -0,0 +1,550 @@
+@@ -0,0 +1,597 @@
 +package main
 +
 +import (
@@ -744,7 +784,7 @@ index 0000000..a2b28d5
 +	peer := to.Addr()
 +	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 +		s.way.mu.Lock()
-+		began := s.way.peer == peer && !s.way.answered
++		began := s.way.peer == peer && !s.way.answered()
 +		s.way.mu.Unlock()
 +		if began {
 +			return
@@ -958,6 +998,53 @@ index 0000000..a2b28d5
 +	}
 +	if _, err := reused.Stat(); err != nil {
 +		t.Errorf("a descriptor of another owner was closed: %v", err)
++	}
++}
++
++// The way follows the newest dial: an answer counts for it when it came after
++// that dial began, also while it looked up its peer by name, whatever other
++// peers answer later; and a dial that looked up its peer after a newer one
++// began does not take the newer one's place.
++func TestWayFollowsTheNewestDial(t *testing.T) {
++	pc, other := netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("100.64.0.2")
++	answered := func(w *way) bool {
++		w.mu.Lock()
++		defer w.mu.Unlock()
++		return w.answered()
++	}
++
++	var during way
++	during.found(during.begin(), pc)
++	looking := during.begin()
++	during.hear(pc)
++	during.found(looking, pc)
++	if !answered(&during) {
++		t.Error("an answer while the newest dial looked up its peer was forgotten")
++	}
++
++	var before way
++	before.found(before.begin(), pc)
++	before.hear(pc)
++	before.found(before.begin(), pc)
++	if answered(&before) {
++		t.Error("an answer from before the newest dial counts for it")
++	}
++
++	var crossed way
++	crossed.found(crossed.begin(), pc)
++	crossed.found(crossed.begin(), other)
++	crossed.hear(other)
++	crossed.hear(pc)
++	if !answered(&crossed) {
++		t.Error("a late answer of an older dial's peer hid the newest dial's")
++	}
++
++	var late way
++	older := late.begin()
++	late.found(late.begin(), other)
++	late.found(older, pc)
++	if late.peer != other {
++		t.Errorf("the way follows %v, not the newest dial's %v", late.peer, other)
 +	}
 +}
 +
