@@ -540,21 +540,24 @@ public final class Session {
 		let change = Pending.Edit(text: text, images: images)
 		outbox[index].editing = change
 		save()
-		// Each way it ends for sure takes the change off again; only a lost answer leaves it, until the entry tells.
-		func settled(_ edited: Bool) {
-			guard let at = outbox.firstIndex(where: { $0.submission == submission }) else { return }
+		// A change is settled once, by whichever tells first: its answer, its message's entry, or the message's withdrawal
+		// at the terminal; only a lost answer leaves it to the other two. One settled already is not settled again, so its
+		// words come back once, and only while the message is still here, in whatever conversation it is now.
+		func settled(_ edited: Bool, givesBack: Bool) {
+			guard let at = outbox.firstIndex(where: { $0.submission == submission }), outbox[at].editing != nil else { return }
 			if edited {
 				outbox[at].text = text
 				if let images { outbox[at].images = images }
 			}
 			outbox[at].editing = nil
+			if givesBack { notTaken(submission, change) }
 			save()
 		}
 		do {
 			if let sessionId { try await copy.flush(sessionId) }
 		} catch {
-			// Not written down: it does not go.
-			settled(false)
+			// Not written down: it does not go, and the words are still in the field they were changed in.
+			settled(false, givesBack: false)
 			throw error
 		}
 		let pictures = images.map { $0.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") } }
@@ -563,12 +566,10 @@ public final class Session {
 			edited = try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures)).edited
 		} catch LinkError.refused(let reason) {
 			// The PC said no: nothing changed.
-			settled(false)
-			notTaken(submission, change)
+			settled(false, givesBack: true)
 			throw LinkError.refused(reason)
 		}
-		settled(edited)
-		if !edited { notTaken(submission, change) }
+		settled(edited, givesBack: !edited)
 		return edited
 	}
 
@@ -660,7 +661,7 @@ public final class Session {
 		for entry in received {
 			if let number = entry.submitted {
 				// A change whose answer never came: the entry tells whether it took. One that did not is offered again.
-				if let change = outbox.first(where: { $0.submission == number })?.editing, entry.text != change.text { notTaken(number, change) }
+				if let change = outbox.first(where: { $0.submission == number })?.editing, !Pending.says(change.text, entry) { notTaken(number, change) }
 				outbox.removeAll { $0.submission == number }
 				continue
 			}

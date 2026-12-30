@@ -18,8 +18,9 @@ private final class NumberedPC: Sendable {
 		var reading: Set<String> = []
 		/// The answer to the last removal, the test's to give.
 		var removal: String?
-		/// Changes are made and their answers lost on the way.
-		var losesEditAnswers = false
+		/// Answers to changes are held, until the test gives them or never.
+		var holdsEditAnswers = false
+		var editAnswer: String?
 	}
 
 	/// What the break before the answer takes away.
@@ -60,15 +61,17 @@ private final class NumberedPC: Sendable {
 		case "edit_queued_message":
 			let submission = command["submission"] as? String ?? ""
 			let text = command["message"] as? String ?? ""
-			let (edited, loses) = state.withLock { state in
-				guard !state.reading.contains(submission), let at = state.taken.firstIndex(where: { $0.submission == submission }) else {
-					return (false, state.losesEditAnswers)
-				}
+			let edited = state.withLock { state in
+				guard !state.reading.contains(submission), let at = state.taken.firstIndex(where: { $0.submission == submission }) else { return false }
 				state.taken[at].text = text
-				return (true, state.losesEditAnswers)
+				return true
 			}
-			if loses { return [] }
-			return [#"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"edit_queued_message","success":true,"data":{"edited":\#(edited)}}}"#]
+			let answer = #"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"edit_queued_message","success":true,"data":{"edited":\#(edited)}}}"#
+			return state.withLock { state in
+				guard state.holdsEditAnswers else { return [answer] }
+				state.editAnswer = answer
+				return []
+			}
 		case "remove_waiting_message":
 			let submission = command["submission"] as? String ?? ""
 			let (removed, taken) = state.withLock { state in
@@ -84,8 +87,11 @@ private final class NumberedPC: Sendable {
 		}
 	}
 
-	/// The answers to changes are lost on the way.
-	func losesEditAnswers() { state.withLock { $0.losesEditAnswers = true } }
+	/// The answers to changes are held: lost, unless the test gives them.
+	func holdsEditAnswers() { state.withLock { $0.holdsEditAnswers = true } }
+
+	/// The answer to the last change, held.
+	func editAnswer() -> [String] { state.withLock { $0.editAnswer.map { [$0] } ?? [] } }
 
 	/// The agent has begun on it: it cannot be taken out any more.
 	func reads(_ submission: String) { state.withLock { _ = $0.reading.insert(submission) } }
@@ -93,12 +99,15 @@ private final class NumberedPC: Sendable {
 	/// The answer to the last removal.
 	func removalAnswer() -> [String] { state.withLock { $0.removal.map { [$0] } ?? [] } }
 
-	/// The session writes it down: its entry first, then the status without it.
-	func writes(_ submission: String, as text: String, entry id: String) -> [String] {
+	/// The session writes it down: its entry first, then the status without it. A long one comes cut after `cut` units,
+	/// with how much was left out, as the PC sends it.
+	func writes(_ submission: String, as text: String, entry id: String, cut: Int? = nil) -> [String] {
 		let (entry, taken) = state.withLock { state in
 			state.taken.removeAll { $0.submission == submission }
 			state.inConversation.insert(submission)
-			let entry = #"{"type":"message","id":"\#(id)","message":{"role":"user","content":[{"type":"text","text":"\#(text)"}],"submission":"\#(submission)"}}"#
+			let shown = cut.map { String(decoding: Array(text.utf16.prefix($0)), as: UTF16.self) } ?? text
+			let left = cut.map { #","elided":\#(text.utf16.count - $0)"# } ?? ""
+			let entry = #"{"type":"message","id":"\#(id)","message":{"role":"user","content":[{"type":"text","text":"\#(shown)"\#(left)}],"submission":"\#(submission)"}}"#
 			state.entries.append(entry)
 			return (entry, state.taken)
 		}
@@ -329,7 +338,7 @@ private final class Links: Sendable {
 	#expect(session.canEdit(number))
 	// The agent has it already, and the answer that says so is lost.
 	pc.reads(number)
-	pc.losesEditAnswers()
+	pc.holdsEditAnswers()
 	let change = Task { try await session.edit(number, to: "new words") }
 	try await until("the change on its way") { session.outbox.first?.editing?.text == "new words" }
 	#expect(!session.canEdit(number))
@@ -436,5 +445,88 @@ private final class Links: Sendable {
 	await LocalCopy(id: name).flush()
 	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.isEmpty == true)
 	#expect(pc.prompts.count == 3 && Set(pc.prompts.map(\.submission)) == Set(numbers))
+	await remote.forget()
+}
+
+@MainActor private func numberedSession(_ pc: NumberedPC) async throws -> (Remote, Session, HandLink, String) {
+	let link = HandLink(first: [ready, listed]) { data in
+		let answer = pc.respond(data)
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let command = frame["f"] as? [String: Any],
+			command["type"] as? String == "follow"
+		else { return answer }
+		return answer + [#"{"s":7,"f":{"type":"ready","supportsEditQueuedMessage":true,"supportsRemoveWaitingMessage":true}}"#]
+	}
+	let name = "test-\(UUID().uuidString)"
+	let remote = computer(link, copy: name)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let session = remote.session(7)
+	try await until("the follow and its ready") { session.isCurrent && session.canEditWaiting }
+	return (remote, session, link, name)
+}
+
+/// A change whose answer is lost, of a message then taken back at the terminal: the bubble shows the new words, and Send
+/// Again sends those; the answer that comes after settles nothing again.
+@Test @MainActor func aChangedMessageTakenBackAtTheTerminalGoesAgainAsShown() async throws {
+	let pc = NumberedPC()
+	let (remote, session, link, _) = try await numberedSession(pc)
+	session.send("old words")
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].submission
+	pc.holdsEditAnswers()
+	let change = Task { try await session.edit(number, to: "new words") }
+	try await until("the change asked") { !pc.editAnswer().isEmpty }
+	link.give(pc.takesBack(number))
+	try await until("taken back") { session.outbox.first?.isTakenBack == true }
+	#expect(session.outbox.first?.text == "new words" && session.outbox.first?.editing == nil && session.editsNotTaken.isEmpty)
+	session.retry(session.outbox[0].id)
+	try await until("sent again") { pc.prompts.count == 2 }
+	#expect(pc.prompts.last?.text == "new words" && pc.prompts.last?.submission == number)
+	link.give(pc.editAnswer())
+	_ = await change.result
+	#expect(session.outbox.first?.text == "new words" && session.editsNotTaken.isEmpty)
+	await remote.forget()
+}
+
+/// The entry tells first that a change did not take, and the view gives the words back; the answer that comes after
+/// does not give them again.
+@Test @MainActor func aChangeIsSettledOnce() async throws {
+	let pc = NumberedPC()
+	let (remote, session, link, _) = try await numberedSession(pc)
+	session.send("old words")
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].submission
+	pc.reads(number)
+	pc.holdsEditAnswers()
+	let change = Task { try await session.edit(number, to: "new words") }
+	try await until("the change asked") { !pc.editAnswer().isEmpty }
+	link.give(pc.writes(number, as: "old words", entry: "u1"))
+	try await until("its entry") { session.outbox.isEmpty }
+	#expect(session.editsNotTaken.map(\.submission) == [number])
+	session.forgetEditNotTaken(number)
+	link.give(pc.editAnswer())
+	#expect(try await change.value == false)
+	#expect(session.editsNotTaken.isEmpty)
+	await remote.forget()
+}
+
+/// A long message comes into the conversation cut, as the PC sends it: its start and how much was left out. A change
+/// that took is not taken for one that did not.
+@Test @MainActor func aLongChangeThatTookIsNotGivenBack() async throws {
+	let pc = NumberedPC()
+	let (remote, session, link, _) = try await numberedSession(pc)
+	session.send("old words")
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].submission
+	let long = String(repeating: "new words, many of them ", count: 40)
+	pc.holdsEditAnswers()
+	let change = Task { try await session.edit(number, to: long) }
+	try await until("the change asked") { !pc.editAnswer().isEmpty }
+	link.give(pc.writes(number, as: long, entry: "u1", cut: 100))
+	try await until("its entry") { session.outbox.isEmpty }
+	#expect(session.editsNotTaken.isEmpty)
+	link.give(pc.editAnswer())
+	#expect(try await change.value)
+	#expect(session.editsNotTaken.isEmpty)
 	await remote.forget()
 }
