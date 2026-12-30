@@ -37,7 +37,7 @@ import SwiftUI
 			let (cpu, start) = (cpuSeconds(), CACurrentMediaTime())
 			handEvents(for: 10)
 			let share = (cpuSeconds() - cpu) / (CACurrentMediaTime() - start) * 100
-			let failed = !window.occlusionState.contains(.visible) ? "FAILED: the window is not on the screen, so nothing moves in it; " : !window.isKeyWindow ? "FAILED: the window is not key, so nothing moves in it; " : share > limit ? String(format: "FAILED: over the limit of %.0f %%; ", limit) : ""
+			let failed = !window.occlusionState.contains(.visible) ? "FAILED: the window is not on the screen, so nothing moves in it; " : share > limit ? String(format: "FAILED: over the limit of %.0f %%; ", limit) : ""
 			print(String(format: "measure rest: %@%.1f %% of one core over 10 s, %@", failed, share, working ? "3 sessions and 7 agents working" : "nothing working"))
 			// Where that time goes, apart from the numbers: sampling slows what it samples.
 			sample(working ? "rest-working" : "rest-ready", seconds: 4)
@@ -55,9 +55,15 @@ import SwiftUI
 		let computer = Computer(.here, remote: remote)
 		let workspace = Workspace()
 		workspace.open(.session(computer: computer.id, conversation: remote.sessions.first { $0.pid == 2 }?.sessionId, pid: 2))
-		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		let window = Looked(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 		window.contentView = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
 		return (window, remote)
+	}
+
+	/// The window the owner looks at: things move only in a key window, and a tool on the runner cannot be made the
+	/// active app (macOS takes activation only as a wish), so its window says it is key.
+	private final class Looked: NSWindow {
+		override var isKeyWindow: Bool { true }
 	}
 
 	/// The app's own events, as its run loop would hand them: the window server tells through them that a window is on the
@@ -198,7 +204,7 @@ import SwiftUI
 		let workspace = Workspace()
 		workspace.open(.session(computer: computer.id, conversation: nil, pid: 11))
 		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
-		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		let window = Looked(contentRect: CGRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 		window.contentView = host
 		for _ in 0..<(settles ? 8 : 0) {
 			window.displayIfNeeded()
