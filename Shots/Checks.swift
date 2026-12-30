@@ -572,12 +572,13 @@ import SwiftUI
 			return fail("still", "a page above moved the text under the eye by \(place(of: key, in: window).map { Int($0 - top) } ?? 9999) points")
 		}
 		guard let (row, rowTop) = underTheEye(in: window, scroll, firstOfRow: true) else { return fail("still", "no row in sight") }
-		let before = (top: scroll.contentView.bounds.minY, height: paper.frame.height)
+		let before = (top: scroll.contentView.bounds.minY, height: paper.frame.height, rows: (scroll as? TranscriptView)?.sightRows ?? "")
 		window.setContentSize(NSSize(width: 980, height: 800))
 		settle(window)
 		guard let after = place(of: row, in: window), abs(after - rowTop) < 2 else {
 			let moved = place(of: row, in: window).map { Int($0 - rowTop) } ?? 9999
-			return fail("still", "a narrower window moved the row under the eye by \(moved) points (\(row.row); sight from \(Int(before.top)) to \(Int(scroll.contentView.bounds.minY)), list from \(Int(before.height)) to \(Int(paper.frame.height)) high)")
+			let views = window.contentView?.descendants(PieceView.self).filter { $0.key == row } ?? []
+			return fail("still", "a narrower window moved the row under the eye by \(moved) points (\(row.row); sight from \(Int(before.top)) to \(Int(scroll.contentView.bounds.minY)), list from \(Int(before.height)) to \(Int(paper.frame.height)) high; \(views.count) views of it, \(views.count { $0.isHiddenOrHasHiddenAncestor }) hidden; rows before: \(before.rows); after: \((scroll as? TranscriptView)?.sightRows ?? ""))")
 		}
 		print("check still: ok")
 		return true
