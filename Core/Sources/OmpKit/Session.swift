@@ -124,9 +124,9 @@ public final class Session {
 	@ObservationIgnored private var early: (entries: [Entry], reset: Bool, hasMore: Bool, leaf: String?)?
 	/// Whether a follow's work is under way: one at a time.
 	@ObservationIgnored private var isDelivering = false
-	/// Changes of our waiting messages that did not take: the agent had the message already, or it came into the
-	/// conversation in its old words. Kept on disk, by number, until the view gave the words back to the user, once: this
-	/// is the one place they come from.
+	/// Words that go back to the message field: a change of our waiting message that did not take (the agent had the
+	/// message already, or it came into the conversation in its old words), or our message the user took back. Kept on
+	/// disk, by number, until the view gave them back to the user, once: this is the one place they come from.
 	public private(set) var editsNotTaken: [EditNotTaken] = []
 
 	public struct EditNotTaken: Codable, Hashable, Sendable, Identifiable {
@@ -197,8 +197,8 @@ public final class Session {
 		// The snapshot is applied in its place among the frames: a frame sent after it is never undone by it. Early: a busy
 		// session opens at once from its file; a PC without it answers as before.
 		tellsAgentsByChange = false
-		// The session tells it again right after the answer, from the process it runs in now.
-		canEditWaiting = false
+		// The session tells them again right after the answer, from the process it runs in now.
+		(canEditWaiting, canRemoveWaiting) = (false, false)
 		early = nil
 		try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf, early: true), in: pid, opens: true) { [weak self] snapshot in
 			self?.apply(snapshot)
@@ -287,7 +287,9 @@ public final class Session {
 			tool.done = frame.done ?? false
 			tool.failed = frame.isError ?? false
 			tools[frame.toolCallId] = tool
-		case .ready(let ready): canEditWaiting = ready.supportsEditQueuedMessage == true
+		case .ready(let ready):
+			canEditWaiting = ready.supportsEditQueuedMessage == true
+			canRemoveWaiting = ready.supportsRemoveWaitingMessage == true
 		case .rpcAgentEvent(.notice(let frame)): notices = notices.suffix(4) + [Notice(isProblem: frame.level != .info, text: frame.message)]
 		default: break
 		}
@@ -557,7 +559,53 @@ public final class Session {
 	/// This waiting message can be changed here: the session takes edits, and the message is ours, whose whole text and
 	/// pictures the app has by its number. `status.waiting` tells only a label of the others.
 	public func canEdit(_ submission: String) -> Bool {
-		canEditWaiting && !isAsking && outbox.contains { $0.submission == submission && $0.editing == nil }
+		canEditWaiting && !isAsking && outbox.contains { $0.submission == submission && $0.editing == nil && !$0.isTakingBack }
+	}
+
+	/// The session's own process takes a waiting message out of its line by its number: its `ready` says
+	/// `supportsRemoveWaitingMessage`. False until it came; elsewhere nothing is taken back by number.
+	public private(set) var canRemoveWaiting = false
+
+	/// This message of ours waits in the PC's line and can be taken out of it here, by its number.
+	public func canTakeBack(_ submission: String) -> Bool {
+		canRemoveWaiting && !isAsking && outbox.contains { $0.submission == submission && $0.isTaken && $0.editing == nil && !$0.isTakingBack }
+	}
+
+	/// Takes a message of ours out of the PC's line by its number (CONTRACT 3e): text never decides which message goes.
+	/// True once it is out: its words and pictures go back to the message field through `editsNotTaken`. False when the
+	/// agent has it already: its entry comes.
+	/// - Throws: `LinkError.refused` when it cannot go now: not followed, the PC still asking, a session that does not take
+	///   it, not ours, not waiting, or a change of it still open.
+	public func takeBack(_ submission: String) async throws -> Bool {
+		guard isCurrent, !isAsking else { throw LinkError.refused("The session is not followed now.") }
+		guard canTakeBack(submission), let index = outbox.firstIndex(where: { $0.submission == submission }) else {
+			throw LinkError.refused("This message cannot be taken back here.")
+		}
+		outbox[index].isTakingBack = true
+		let removed: Bool
+		do {
+			removed = try await run(Wire.Command.RemoveWaitingMessage(submission: submission)).removed
+		} catch {
+			stopTakingBack(submission)
+			throw error
+		}
+		// Its entry may have come meanwhile: then it is not here any more.
+		guard removed, let at = outbox.firstIndex(where: { $0.submission == submission }) else {
+			stopTakingBack(submission)
+			return false
+		}
+		let message = outbox.remove(at: at)
+		editsNotTaken.removeAll { $0.submission == submission }
+		editsNotTaken.append(EditNotTaken(submission: submission, edit: Pending.Edit(text: message.text, images: message.images)))
+		save()
+		return true
+	}
+
+	private func stopTakingBack(_ submission: String) {
+		guard let index = outbox.firstIndex(where: { $0.submission == submission }) else { return }
+		outbox[index].isTakingBack = false
+		// A status that dropped it meanwhile, while the PC still had it, is read now.
+		listed(afterFollow: false)
 	}
 
 	/// The view gave the words of a change that did not take back to the user.
@@ -645,8 +693,9 @@ public final class Session {
 				(outbox[index].sent, outbox[index].isTaken, outbox[index].isListed) = (true, true, true)
 				(outbox[index].problem, outbox[index].isTakenBack, outbox[index].isInDoubt) = (nil, false, false)
 				changed = true
-			} else if message.id == inFlight?.id || gap != nil && message.isBeforeGap {
-				// On its way, or out before a break whose history is not all read: a status without it tells nothing yet.
+			} else if message.id == inFlight?.id || message.isTakingBack || gap != nil && message.isBeforeGap {
+				// On its way to the PC or back, or out before a break whose history is not all read: a status without it
+				// tells nothing yet.
 				continue
 			} else if message.isListed || afterFollow && message.isNumbered && message.isTaken {
 				// Its entry comes before the status that drops it: without one, it was taken back at the terminal.
