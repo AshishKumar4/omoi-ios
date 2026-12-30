@@ -438,8 +438,7 @@ private struct Nothing: View {
 					}
 				}
 				HStack(spacing: 10) {
-					Button("New Session…") { workspace.asking = .newSession(computer: workspace.focusedComputer(in: desk)) }.help("⌘N")
-					Button("New Terminal…") { workspace.asking = .newTerminal(computer: workspace.focusedComputer(in: desk)) }.help("⌘T")
+					Button("New…") { workspace.startNew(in: desk) }.help("⌘N: a session or a terminal")
 					Button("Go to…") { workspace.isFinding = true }.help("⌘K")
 				}
 				.controlSize(.large)

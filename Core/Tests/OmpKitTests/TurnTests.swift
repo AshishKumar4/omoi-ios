@@ -22,8 +22,8 @@ private func turns(_ lines: String) throws -> [Turn] { Turn.turns(of: try JSONDe
 		{"type":"message","id":"11","timestamp":"2026-12-28T05:02:00.000Z","message":{"role":"user","content":[{"type":"text","text":"Thanks"}]}}
 		"""#)
 	#expect(turns.count == 2 && turns[0].prompt == Turn.Prompt(text: "Fix it", images: 1))
-	#expect(turns[0].work[turns[0].answerStart...].last == .said(id: "10.0", text: "Done.") && turns[0].cost == 0.75 && turns[0].endedAt!.timeIntervalSince(turns[0].startedAt!) == 72)
-	#expect(turns[1].work.isEmpty && turns[1].answerStart == 0)
+	#expect(turns[0].work.last == .said(id: "10.0", text: "Done.") && turns[0].cost == 0.75 && turns[0].endedAt!.timeIntervalSince(turns[0].startedAt!) == 72)
+	#expect(turns[1].work.isEmpty)
 	guard case .thought(_, "Let me look", 40) = turns[0].work[0], case .said(_, "Looking.") = turns[0].work[1] else {
 		Issue.record("\(turns[0].work)")
 		return

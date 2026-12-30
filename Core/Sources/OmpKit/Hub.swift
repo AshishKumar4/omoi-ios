@@ -103,6 +103,8 @@ public struct HubRequest: Encodable, Sendable {
 	public var pid: Int?
 	public var response: JSONValue?
 	public var cwd: String?
+	/// A folder of the computer, as typed: `~` is its home.
+	public var path: String?
 	public var sessionId: String?
 	public var name: String?
 	public var setting: String?
@@ -130,6 +132,8 @@ public struct HubRequest: Encodable, Sendable {
 	public var to: Int?
 
 	public static let usage = HubRequest(op: "usage")
+	/// The computer's folders for what is typed: those that begin so, or, after a `/`, that folder and those in it.
+	public static func folders(_ path: String) -> Self { .init(op: "folders", path: path) }
 	public static let recent = HubRequest(op: "recent")
 	public static let settings = HubRequest(op: "settings")
 	public static let terminals = HubRequest(op: "terminals")
@@ -281,6 +285,9 @@ public struct RecentWork: Codable, Hashable, Sendable {
 }
 
 public struct Started: Decodable, Sendable { public var pid: Int }
+
+/// Folders of the computer, whole paths, at most 200.
+public struct Folders: Decodable, Sendable { public var folders: [String] }
 
 public struct StartedTerminal: Decodable, Sendable { public var terminal: Terminal }
 

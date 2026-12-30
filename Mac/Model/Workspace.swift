@@ -3,6 +3,11 @@ import Observation
 import OmpKit
 
 /// What a part shows.
+/// What "New" makes: a session of omp, or a terminal of its own.
+enum NewKind: String, Hashable {
+	case session, terminal
+}
+
 enum Item: Codable, Hashable {
 	/// A session, by its conversation where it has one: a session resumed in another process keeps it.
 	case session(computer: String, conversation: String?, pid: Int)
@@ -126,6 +131,15 @@ indirect enum Arrangement: Codable, Hashable {
 	var preview: Item?
 	/// Find and go to anything.
 	var isFinding = false { didSet { if !isFinding { giveKeyboard() } } }
+	/// The panel for what is new is open, for that computer.
+	var creating: Creating? { didSet { if creating == nil { giveKeyboard() } } }
+
+	/// What "New" was asked for: on which computer, which kind first, and a folder to begin with.
+	struct Creating: Hashable {
+		var computer: String
+		var kind: NewKind
+		var folder: String?
+	}
 	/// Each ask gives the keyboard back to the part that has it, after the sidebar or the palette had it: also when
 	/// nothing changed in that part, which therefore would not take it by itself.
 	private(set) var keyboardAsked = 0
@@ -148,7 +162,7 @@ indirect enum Arrangement: Codable, Hashable {
 	/// that point, alone at that point, with nothing over the window's content (the palette, a sheet). None elsewhere: a
 	/// swipe to the left is Forward there.
 	func swipeRow(at point: CGPoint, within list: CGRect) -> Item? {
-		guard !isFinding, asking == nil, list.contains(point) else { return nil }
+		guard !isFinding, creating == nil, asking == nil, list.contains(point) else { return nil }
 		let hits = rows.filter { $0.value.intersection(list).contains(point) }
 		return hits.count == 1 ? hits.first?.key : nil
 	}
@@ -179,8 +193,6 @@ indirect enum Arrangement: Codable, Hashable {
 	private(set) var restored: Set<UUID> = []
 
 	enum Asking: Identifiable, Hashable {
-		case newSession(computer: String)
-		case newTerminal(computer: String)
 		/// Of a session: its controls, what it changed, its todos.
 		case controls(computer: String, pid: Int)
 		case changes(computer: String, pid: Int)

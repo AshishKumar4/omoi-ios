@@ -1,13 +1,14 @@
 import AppKit
 import OmpKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What the hand does in the real window, offscreen, with synthetic events: input reaches only the pane with the
 /// keyboard, in the part the user is in. `OmoiShots <folder> checks` runs them, and fails when one does not hold.
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), switchingShowsItAsLeft()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -71,8 +72,6 @@ import SwiftUI
 		// Esc is the key of each sheet's own Done or Cancel button: pressing it runs that very button. (SwiftUI's buttons
 		// are drawn, not NSButtons, so an offscreen window has none to click.)
 		let sheets: [(String, () -> AnyView)] = [
-			("new session", { AnyView(NewSessionSheet(remote: computer.remote) { _ in }) }),
-			("new terminal", { AnyView(NewTerminalSheet(computer: computer) { _ in }) }),
 			("controls", { AnyView(ControlsSheet(remote: computer.remote, session: session)) }),
 			("changes", { AnyView(ChangesSheet(session: session)) }),
 			("to-dos", { AnyView(TodosSheet(session: session)) }),
@@ -845,6 +844,165 @@ import SwiftUI
 		guard moved.isEmpty else { return fail("switch", "\(moved.count) moves; \(moved.prefix(3).joined(separator: "; "))") }
 		print("check switch: ok")
 		return true
+	}
+
+	/// A drag selects from the letter it begins at to the one it is at: past the end of a line to the end of that line, not
+	/// of its paragraph; from beside the text as well; and over rows that scroll away under it.
+	private static func aDragSelectsWhatItCovers() -> Bool {
+		let (window, _, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let scroll else { return fail("select", "no conversation shows") }
+		func shown() -> [PieceView] {
+			(window.contentView?.descendants(PieceView.self) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.height == $0.bounds.height && $0.text.length > 300 }
+				.sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
+		}
+		guard let piece = shown().last, let selecting = piece.selecting else { return fail("select", "no whole paragraph shows") }
+		let whole = piece.text.string as NSString
+		let lines = piece.rects(of: NSRange(location: 0, length: whole.length))
+		guard lines.count > 3 else { return fail("select", "the paragraph has \(lines.count) lines, too few to tell") }
+		func at(_ x: CGFloat, line: Int) -> CGPoint { piece.convert(CGPoint(x: x, y: lines[line].midY), to: nil) }
+		func drag(_ points: [CGPoint]) {
+			for (index, point) in points.enumerated() {
+				let type: NSEvent.EventType = index == 0 ? .leftMouseDown : .leftMouseDragged
+				post(type, at: point, in: window)
+			}
+			post(.leftMouseUp, at: points[points.count - 1], in: window)
+			while let next = NSApp.nextEvent(matching: .any, until: .now + 0.2, inMode: .default, dequeue: true) { NSApp.sendEvent(next) }
+		}
+		let ends = lines.map { line in piece.index(at: CGPoint(x: line.maxX - 1, y: line.midY)) }
+		let from = piece.index(at: CGPoint(x: 60, y: lines[0].midY))
+		var failed: [String] = []
+		func expect(_ what: String, _ range: NSRange) {
+			let (found, wanted) = (selecting.selected, whole.substring(with: range))
+			if abs((found as NSString).length - range.length) > 1 || !wanted.hasPrefix(found.prefix(20)) {
+				failed.append("\(what): \((found as NSString).length) letters from “\(found.prefix(24))”, not \(range.length) from “\(wanted.prefix(24))”")
+			}
+			selecting.letGo()
+		}
+
+		// To the right of the text, at the height of its second line.
+		drag([at(60, line: 0), at(piece.bounds.width + 30, line: 1)])
+		expect("past the end of a line", NSRange(location: from, length: ends[1] - from))
+		// Back up, to the left of it.
+		drag([at(60, line: 2), at(-30, line: 1)])
+		let (begin, stop) = (piece.index(at: CGPoint(x: 0, y: lines[1].midY)), piece.index(at: CGPoint(x: 60, y: lines[2].midY)))
+		expect("before the start of a line", NSRange(location: begin, length: stop - begin))
+		// Begun beside the text.
+		drag([at(piece.bounds.width + 60, line: 0), at(piece.bounds.width + 50, line: 0), at(60, line: 2)])
+		expect("begun beside the text", NSRange(location: ends[0], length: stop - ends[0]))
+
+		// What the drag began in scrolls away, and stays selected.
+		guard let first = shown().first else { return fail("select", "nothing shows to scroll from") }
+		let start = first.convert(CGPoint(x: 60, y: 8), to: nil)
+		let begun = (first.text.string as NSString).substring(from: first.index(at: CGPoint(x: 60, y: 8)))
+		selecting.begin(at: start, in: scroll)
+		let clip = scroll.contentView
+		for _ in 0..<12 {
+			clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 200)))
+			scroll.reflectScrolledClipView(clip)
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.03)
+			selecting.drag(to: clip.convert(CGPoint(x: clip.bounds.midX, y: clip.bounds.minY + 40), to: nil), in: scroll)
+		}
+		let all = selecting.selected
+		if !all.contains("Message") || all.count < 4000 { failed.append("over rows that scrolled away: \(all.count) letters") }
+		let before = (first.text.string as NSString).length - (begun as NSString).length
+		if before == 0 { failed.append("the drag did not begin inside a paragraph") }
+		selecting.letGo()
+		guard failed.isEmpty else { return fail("select", failed.joined(separator: "; ")) }
+		print("check select: ok")
+		return true
+	}
+
+	private static func post(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) {
+		guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
+		NSApp.postEvent(event, atStart: false)
+	}
+
+	/// A picture dropped on the message field itself is a picture of the message, not its path in the text: as a file
+	/// from Finder, and as a file promised, as the screenshot thumbnail and Photos give one. The field with the keyboard
+	/// takes no files; the drop goes to the view AppKit would give it, found as AppKit does, up from the field.
+	private static func aDropOnTheFieldIsAPicture() -> Bool {
+		let (window, remote, _, _) = longConversation()
+		defer { window.close() }
+		let session = remote.session(11)
+		let key = Drafts.key(computer: Place.here.id, session: session)
+		Drafts.shared[key] = Drafts.Draft()
+		settle(window)
+		guard let field = window.firstResponder as? NSTextView else { return fail("drop", "the message field does not have the keyboard: \(String(describing: window.firstResponder))") }
+		let files: [NSPasteboard.PasteboardType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+		guard !field.registeredDraggedTypes.contains(where: files.contains) else { return fail("drop", "the message field takes files: \(field.registeredDraggedTypes.map(\.rawValue))") }
+		var target: NSView? = field
+		while let view = target, !view.registeredDraggedTypes.contains(.fileURL) { target = view.superview }
+		guard let target else { return fail("drop", "nothing above the field takes a file") }
+		let png = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .png, properties: [:])
+		let file = FileManager.default.temporaryDirectory.appending(path: "drop-\(UUID().uuidString).png")
+		guard let png, (try? png.write(to: file)) != nil else { return fail("drop", "no picture to drop") }
+		let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+		let destination: any NSDraggingDestination = target
+		func drop(_ objects: [any NSPasteboardWriting]) -> Bool {
+			let pasteboard = NSPasteboard(name: .drag)
+			pasteboard.clearContents()
+			pasteboard.writeObjects(objects)
+			let info = Dragging(pasteboard: pasteboard, at: point, in: window)
+			_ = destination.draggingEntered?(info)
+			_ = destination.draggingUpdated?(info)
+			let taken = destination.prepareForDragOperation?(info) != false && destination.performDragOperation?(info) == true
+			destination.concludeDragOperation?(info)
+			return taken
+		}
+		guard drop([file as NSURL]) else { return fail("drop", "\(type(of: target)) did not take a dropped file") }
+		guard waits(window, until: { Drafts.shared[key].pictures.count == 1 }) else {
+			return fail("drop", "a dropped picture file left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
+		}
+		let writer = PromiseWriter(png)
+		guard drop([NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: writer)]) else { return fail("drop", "\(type(of: target)) did not take a promised file") }
+		guard waits(window, until: { Drafts.shared[key].pictures.count == 2 }) else {
+			return fail("drop", "a promised picture left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
+		}
+		guard Drafts.shared[key].text.isEmpty, field.string.isEmpty else { return fail("drop", "the text holds \"\(Drafts.shared[key].text)\", the field \"\(field.string)\"") }
+		print("check drop on the field: ok")
+		return true
+	}
+
+	/// A drag as AppKit hands it to its target: its pasteboard, where it is, and what may be done with it.
+	private final class Dragging: NSObject, NSDraggingInfo {
+		let draggingPasteboard: NSPasteboard
+		let draggingLocation: NSPoint
+		let draggingDestinationWindow: NSWindow?
+		var draggingFormation = NSDraggingFormation.default
+		var animatesToDestination = false
+		var numberOfValidItemsForDrop = 1
+
+		init(pasteboard: NSPasteboard, at point: NSPoint, in window: NSWindow) {
+			(draggingPasteboard, draggingLocation, draggingDestinationWindow) = (pasteboard, point, window)
+		}
+
+		var draggingSourceOperationMask: NSDragOperation { .copy }
+		var draggedImageLocation: NSPoint { draggingLocation }
+		var draggedImage: NSImage? { nil }
+		var draggingSource: Any? { nil }
+		var draggingSequenceNumber: Int { 1 }
+		var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+		func slideDraggedImage(to _: NSPoint) {}
+		func resetSpringLoading() {}
+		func enumerateDraggingItems(
+			options _: NSDraggingItemEnumerationOptions, for _: NSView?, classes _: [AnyClass], searchOptions _: [NSPasteboard.ReadingOptionKey: Any],
+			using _: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+		) {}
+	}
+
+	/// Writes the promised picture where the drop asks for it.
+	private nonisolated final class PromiseWriter: NSObject, NSFilePromiseProviderDelegate, Sendable {
+		private let picture: Data
+		init(_ picture: Data) { self.picture = picture }
+		func filePromiseProvider(_: NSFilePromiseProvider, fileNameForType _: String) -> String { "promised.png" }
+		func filePromiseProvider(_: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping ((any Error)?) -> Void) {
+			do {
+				try picture.write(to: url)
+				completionHandler(nil)
+			} catch { completionHandler(error) }
+		}
 	}
 
 	private static func longConversation() -> (NSWindow, Remote, NSScrollView?, String) {

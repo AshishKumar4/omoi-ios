@@ -71,7 +71,6 @@ private struct AgentTranscript: View {
 	let agent: Wire.FollowAgent?
 	@State private var entries: [Entry] = []
 	@State private var read = 0
-	@State private var closed: Set<String> = []
 	@State private var message = ""
 	@State private var problem: String?
 	/// Each ask reads the transcript again.
@@ -85,8 +84,8 @@ private struct AgentTranscript: View {
 
 	var body: some View {
 		let turns = Turn.turns(of: entries)
-		let rows = Row.rows(of: turns, isWorking: isRunning) { !closed.contains($0.id) }
-		let context = RowContext(whole: { [session] in try await session.whole($0) }, toggle: { turn in _ = closed.remove(turn.id) ?? closed.insert(turn.id).memberAfterInsert })
+		let rows = Row.rows(of: turns, isWorking: isRunning)
+		let context = RowContext(whole: { [session] in try await session.whole($0) })
 		VStack(spacing: 0) {
 			ScrollView {
 				VStack(alignment: .leading, spacing: 13) {

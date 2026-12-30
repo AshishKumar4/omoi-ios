@@ -55,7 +55,7 @@ struct Theme: Decodable, Identifiable {
 
 	/// How much of a session's work the conversation shows.
 	enum Detail: String, CaseIterable {
-		case everything, steps, answers
+		case everything, steps
 	}
 
 	/// Nil follows the PC.

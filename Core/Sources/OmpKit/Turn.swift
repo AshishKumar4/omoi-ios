@@ -59,12 +59,6 @@ public struct Turn: Identifiable, Hashable, Sendable {
 	public var endedAt: Date?
 	public var cost = 0.0
 
-	/// Where the text after the last step starts: what is left to read once the turn is over. Notices can follow it.
-	public var answerStart: Int {
-		let done = (work.lastIndex { if case .step = $0 { true } else if case .thought = $0 { true } else { false } } ?? -1) + 1
-		let isSaid = { (item: Work) in if case .said = item { true } else { false } }
-		return work[done...].contains(where: isSaid) ? done : work.lastIndex(where: isSaid) ?? done
-	}
 	public var steps: [Step] { work.compactMap { if case .step(let step) = $0 { step } else { nil } } }
 
 	public static func turns(of entries: [Entry]) -> [Turn] {

@@ -180,11 +180,12 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 		return rects
 	}
 
-	/// The letter at `point`, or the start or the end where it is above or below them.
+	/// The letter at `point`, on its line where it is beside it, or the start or the end where it is above or below all.
 	func index(at point: CGPoint) -> Int {
 		if point.y < 0 { return 0 }
 		if point.y > bounds.height { return text.length }
 		layNow()
+		let point = CGPoint(x: min(max(point.x, 0), max(bounds.width - 0.5, 0)), y: point.y)
 		let found = lines.textSelectionNavigation.textSelections(interactingAt: point, inContainerAt: lines.documentRange.location, anchors: [], modifiers: [], selecting: false, bounds: bounds)
 		guard let location = found.first?.textRanges.first?.location else { return 0 }
 		return content.offset(from: content.documentRange.location, to: location)

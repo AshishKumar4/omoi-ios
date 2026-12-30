@@ -37,13 +37,12 @@ struct Transcript: NSViewRepresentable {
 	static func dismantleNSView(_ view: TranscriptView, coordinator _: ()) { view.keep() }
 }
 
-/// What the list of each conversation was when it last showed: its rows and their numbers, their heights, what the reader
-/// opened, and where they read. Kept while the app runs.
+/// What the list of each conversation was when it last showed: its rows and their numbers, their heights, and where the
+/// reader read. Kept while the app runs.
 @MainActor private enum Kept {
 	struct List {
 		var rows: [String: (row: Row, version: Int)]
 		var heights: [String: (version: Int, width: CGFloat, height: CGFloat)]
-		var turned: Set<String>
 		/// Nil at the end; else the row the reader saw begin, and how far below the top of the sight.
 		var place: TranscriptView.Anchor?
 	}
@@ -73,8 +72,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	typealias Anchor = (id: String, offset: CGFloat)
 	/// The width the rows are measured for.
 	private var width: CGFloat = 0
-	/// Turns whose work shows although the look folds them, or the other way round.
-	private var turned: Set<String> = []
 	/// The reader reads the end: what comes is followed. Only the reader's own scrolling changes it: growth, shrinking,
 	/// a new size or a reload never do.
 	private var isFollowing = true
@@ -162,7 +159,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			stopGlide()
 			// As it was left, if it showed before: its rows keep their numbers and heights, and the reader their place.
 			let list = Kept.lists[kept]
-			(self.session, self.kept, items, heights, turned) = (session, kept, [], list?.heights ?? [:], list?.turned ?? [])
+			(self.session, self.kept, items, heights) = (session, kept, [], list?.heights ?? [:])
 			(remembered, restored, isFollowing) = (list?.rows ?? [:], list?.place, list.map { $0.place == nil } ?? true)
 			loadingOlder?.cancel()
 			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
@@ -207,10 +204,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
-	private func rows(of session: Session) -> [Row] {
-		let look = Look.shared
-		return Row.rows(of: session.turns, isWorking: session.status.working == true, foldsAll: look.detail == .answers) { (look.detail == .everything) != turned.contains($0.id) }
-	}
+	private func rows(of session: Session) -> [Row] { Row.rows(of: session.turns, isWorking: session.status.working == true) }
 
 	/// What the end of the list shows now, as a number that changes with it.
 	private func tail(of session: Session) -> Int {
@@ -324,11 +318,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 				guard let session else { throw CancellationError() }
 				return try await session.whole($0)
 			},
-			toggle: { [weak self] turn in
-				guard let self else { return }
-				_ = self.turned.remove(turn.id) ?? self.turned.insert(turn.id).memberAfterInsert
-				self.refresh()
-			},
 			openAgent: openAgent)
 	}
 
@@ -395,8 +384,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		case .row(.prompt(_, let prompt), _): text = prompt.text
 		case .row(.text(_, let said), _): text = said
 		case .row(.thoughts, _): return 52
-		case .row(.work(_, let work), _): return CGFloat(work.count) * 30
-		case .row(.past, _): return 44
+		case .row(.work, _): return Look.shared.detail == .everything ? 200 : 26
 		}
 		let column = max(120, min(width, Transcript.column) - Transcript.side(for: width) * 2)
 		let lines = text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, Int(ceil(CGFloat($1.count) * 8.5 / column))) }
@@ -700,7 +688,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard let kept, !items.isEmpty else { return }
 		var rows: [String: (row: Row, version: Int)] = [:]
 		for case .row(let row, let version) in items { rows[row.id] = (row, version) }
-		Kept.lists[kept] = Kept.List(rows: rows, heights: heights, turned: turned, place: isFollowing ? nil : top())
+		Kept.lists[kept] = Kept.List(rows: rows, heights: heights, place: isFollowing ? nil : top())
 	}
 
 	private func resized() {

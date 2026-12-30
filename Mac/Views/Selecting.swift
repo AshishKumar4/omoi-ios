@@ -39,6 +39,13 @@ extension EnvironmentValues {
 	@ObservationIgnored let source: String
 
 	@ObservationIgnored private var known: [ObjectIdentifier: Weak] = [:]
+	/// The texts seen since the selection began: what is selected in a row stays selected when the row scrolls away, and
+	/// its view goes to another.
+	@ObservationIgnored private var texts: [PieceKey: Passage] = [:]
+	/// How far down the conversation was read when `order` was made.
+	@ObservationIgnored private var top: CGFloat = 0
+	/// A press beside the texts, which selects once it is dragged.
+	@ObservationIgnored private var beside: (NSEvent, NSScrollView)?
 	@ObservationIgnored private var anchor: Spot?
 	@ObservationIgnored private var focus: Spot?
 	/// The word or line the selection began in, which it keeps whole.
@@ -55,6 +62,11 @@ extension EnvironmentValues {
 
 	private enum Unit { case letter, word, line }
 
+	private struct Passage {
+		var text: NSAttributedString
+		var source: String?
+	}
+
 	private final class Weak {
 		weak var piece: PieceView?
 		init(_ piece: PieceView) { self.piece = piece }
@@ -66,18 +78,62 @@ extension EnvironmentValues {
 
 	private init(remarks: Remarks, source: String) {
 		(self.remarks, self.source) = (remarks, source)
-		// A click beside the texts lets go of what is selected, as in any document; a comment being written is kept.
-		monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-			MainActor.assumeIsolated { self?.pressed(event) }
+		// A click beside the texts lets go of what is selected, as in any document; a comment being written is kept. A drag
+		// from there selects like one that begins on a letter. Each event goes on to what lies there.
+		monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+			MainActor.assumeIsolated {
+				switch event.type {
+				case .leftMouseDown: self?.pressed(event)
+				case .leftMouseDragged: self?.dragged(event)
+				default: self?.released()
+				}
+			}
 			return event
 		}
 	}
 
 	private func pressed(_ event: NSEvent) {
-		guard hasSelection || !whole.isEmpty || bubble != nil, !isOverBubble, let frame = event.window?.contentView?.superview else { return }
-		guard !(frame.hitTest(event.locationInWindow) is PieceView) else { return }
-		keepWriting()
-		letGo()
+		beside = nil
+		guard !isOverBubble, let window = event.window, let hit = window.contentView?.superview?.hitTest(event.locationInWindow), !(hit is PieceView) else { return }
+		if hasSelection || !whole.isEmpty || bubble != nil {
+			keepWriting()
+			letGo()
+		}
+		guard !(hit is NSControl), !(hit is NSText) else { return }
+		let scrollers = Set(mounted().filter { $0.window === window }.compactMap(\.outermostScrollView))
+		beside = scrollers.first { $0.contentView.convert($0.contentView.bounds, to: nil).contains(event.locationInWindow) }.map { (event, $0) }
+	}
+
+	private func dragged(_ event: NSEvent) {
+		guard let (press, scroller) = beside, event.window === press.window else { return }
+		let (from, to) = (press.locationInWindow, event.locationInWindow)
+		if anchor == nil {
+			guard hypot(to.x - from.x, to.y - from.y) > 3 else { return }
+			begin(at: from, in: scroller)
+		}
+		_ = scroller.contentView.autoscroll(with: event)
+		drag(to: to, in: scroller)
+	}
+
+	/// A selection begins at the letter nearest a point of the window.
+	func begin(at point: CGPoint, in scroller: NSScrollView) {
+		texts = [:]
+		let pieces = ordered(in: scroller)
+		guard let start = spot(at: point, in: pieces) else { return }
+		(anchor, anchorUnit, unit) = (start, NSRange(location: start.index, length: 0), .letter)
+		scroller.window?.makeFirstResponder(pieces.first { $0.key == start.piece })
+	}
+
+	/// It goes on to the letter nearest `point`, among the rows that show now.
+	func drag(to point: CGPoint, in scroller: NSScrollView?) {
+		let pieces = ordered(in: scroller)
+		focus = spot(at: point, in: pieces)
+		select(in: pieces)
+	}
+
+	private func released() {
+		if beside != nil, anchor != nil { hasSelection ? offer() : letGo() }
+		beside = nil
 	}
 
 	private static var conversations: [String: Selecting] = [:]
@@ -112,9 +168,11 @@ extension EnvironmentValues {
 		guard let window = piece.window else { return }
 		keepWriting()
 		window.makeFirstResponder(piece)
-		let pieces = ordered()
-		let start = Spot(piece: piece.key, index: piece.index(at: piece.convert(event.locationInWindow, from: nil)))
+		let scroller = piece.outermostScrollView
 		let extends = event.modifierFlags.contains(.shift) && anchor != nil
+		if !extends { texts = [:] }
+		let pieces = ordered(in: scroller)
+		let start = Spot(piece: piece.key, index: piece.index(at: piece.convert(event.locationInWindow, from: nil)))
 		unit = event.clickCount >= 3 ? .line : event.clickCount == 2 ? .word : .letter
 		if !extends {
 			anchor = start
@@ -125,7 +183,6 @@ extension EnvironmentValues {
 		select(in: pieces)
 		var moved = false
 		var last = event
-		let scroller = piece.outermostScrollView
 		NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.05)
 		defer { NSEvent.stopPeriodicEvents() }
 		tracking: while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
@@ -136,8 +193,7 @@ extension EnvironmentValues {
 			}
 			// Held beyond the edge, the conversation scrolls on.
 			_ = scroller?.contentView.autoscroll(with: last)
-			focus = spot(at: last.locationInWindow, in: pieces)
-			select(in: pieces)
+			drag(to: last.locationInWindow, in: scroller)
 		}
 		guard moved || unit != .letter || extends else { return click(at: start, in: piece) }
 		offer()
@@ -150,15 +206,14 @@ extension EnvironmentValues {
 		if let link = piece.link(at: spot.index) { NSWorkspace.shared.open(link) } else { piece.clicked?() }
 	}
 
-	/// The piece and letter at a point of the window: on a piece, beside the pieces of its line, or after the last one
-	/// above it.
+	/// The letter at a point of the window: in the text there or nearest beside it, on the line at that height; between
+	/// texts, where the one above ends.
 	private func spot(at point: CGPoint, in pieces: [PieceView]) -> Spot? {
 		let frames = pieces.map { ($0, $0.convert($0.bounds, to: nil)) }
-		func inside(_ piece: PieceView) -> Spot { Spot(piece: piece.key, index: piece.index(at: piece.convert(point, from: nil))) }
-		if let (piece, _) = frames.first(where: { $0.1.contains(point) }) { return inside(piece) }
+		func away(_ frame: NSRect) -> CGFloat { max(frame.minX - point.x, point.x - frame.maxX, 0) }
 		let level = frames.filter { $0.1.minY <= point.y && point.y <= $0.1.maxY }
-		if let (piece, frame) = level.min(by: { abs($0.1.midX - point.x) < abs($1.1.midX - point.x) }) {
-			return Spot(piece: piece.key, index: point.x < frame.minX ? 0 : piece.text.length)
+		if let (piece, _) = level.min(by: { away($0.1) < away($1.1) }) {
+			return Spot(piece: piece.key, index: piece.index(at: piece.convert(point, from: nil)))
 		}
 		if let (piece, _) = frames.last(where: { $0.1.minY > point.y }) { return Spot(piece: piece.key, index: piece.text.length) }
 		return frames.first.map { Spot(piece: $0.0.key, index: 0) }
@@ -169,20 +224,34 @@ extension EnvironmentValues {
 		return piece.unit(at: spot.index, lines: unit == .line)
 	}
 
-	/// The pieces that are there, in the order of the conversation: top to bottom, and left to right on a line.
-	private func ordered() -> [PieceView] {
-		let pieces = known.values.compactMap(\.piece).filter { $0.window != nil }
+	/// The views of texts that show: a list keeps the cells it will use again in its window, hidden.
+	private func mounted() -> [PieceView] { known.values.compactMap(\.piece).filter { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } }
+
+	/// The pieces that show, in `scroller` alone where one conversation shows in two, from top to bottom and left to right
+	/// on a line. What they hold is kept, and `order` is theirs, with what scrolled away above and below them.
+	@discardableResult private func ordered(in scroller: NSScrollView? = nil) -> [PieceView] {
+		let pieces = mounted().filter { scroller == nil || $0.outermostScrollView === scroller }
 		let frames = Dictionary(uniqueKeysWithValues: pieces.map { (ObjectIdentifier($0), $0.convert($0.bounds, to: nil)) })
 		let sorted = pieces.sorted { a, b in
 			let (one, two) = (frames[ObjectIdentifier(a)] ?? .zero, frames[ObjectIdentifier(b)] ?? .zero)
 			return abs(one.maxY - two.maxY) > 0.5 ? one.maxY > two.maxY : one.minX < two.minX
 		}
-		order = sorted.map(\.key)
+		for piece in sorted { texts[piece.key] = Passage(text: piece.text, source: piece.source) }
+		let keys = sorted.map(\.key)
+		let shown = Set(keys)
+		let kept = order.filter { texts[$0] != nil }
+		let now = (scroller ?? sorted.first?.outermostScrollView)?.contentView.bounds.minY ?? 0
+		if let first = kept.firstIndex(where: shown.contains), let last = kept.lastIndex(where: shown.contains) {
+			order = Array(kept[..<first]) + keys + Array(kept[(last + 1)...])
+		} else {
+			order = now < top ? keys + kept : kept + keys
+		}
+		top = now
 		return sorted
 	}
 
-	/// The piece of `key` in the window: one measured for a list's rows outside it has the same key.
-	private func piece(_ key: PieceKey) -> PieceView? { known.values.lazy.compactMap(\.piece).first { $0.key == key && $0.window != nil } }
+	/// The piece of `key` that shows: one measured for a list's rows outside it has the same key.
+	private func piece(_ key: PieceKey) -> PieceView? { mounted().first { $0.key == key } }
 
 	/// From the anchor to the focus, each piece between them whole.
 	private func select(in pieces: [PieceView]) {
@@ -195,7 +264,7 @@ extension EnvironmentValues {
 			let end = backwards ? NSMaxRange(anchorUnit) : NSMaxRange(focusUnit)
 			for index in first...last {
 				let key = order[index]
-				let length = pieces.first { $0.key == key }?.text.length ?? 0
+				let length = texts[key]?.text.length ?? 0
 				let lower = index == first ? start : 0
 				let upper = index == last ? end : length
 				if upper > lower { next[key] = NSRange(location: lower, length: upper - lower) }
@@ -255,7 +324,7 @@ extension EnvironmentValues {
 	/// Nothing is selected any more, and nothing is being written.
 	func letGo() {
 		(anchor, focus, bubble) = (nil, nil, nil)
-		whole = [:]
+		(whole, texts) = ([:], [:])
 		select(in: ordered())
 		repaint()
 	}
@@ -272,7 +341,7 @@ extension EnvironmentValues {
 	/// Below the last line of `ranges`, in the window from its top left. The bubble moves with it while the conversation
 	/// scrolls.
 	private func end(of ranges: [PieceKey: NSRange]) -> CGPoint? {
-		guard let key = order.last(where: { (ranges[$0]?.length ?? 0) > 0 }), let range = ranges[key], let piece = piece(key),
+		guard let key = order.last(where: { (ranges[$0]?.length ?? 0) > 0 && piece($0) != nil }), let range = ranges[key], let piece = piece(key),
 			let line = piece.rects(of: range).last, let root = piece.window?.contentView
 		else { return nil }
 		follow(piece.outermostScrollView?.contentView)
@@ -333,7 +402,7 @@ extension EnvironmentValues {
 	/// What is selected now, by value: what a comment that begins now is on.
 	private func hold() -> Held {
 		let marks = selection.isEmpty ? whole : selection
-		let source = order.first { marks[$0] != nil }.flatMap { piece($0)?.source } ?? self.source
+		let source = order.first { marks[$0] != nil }.flatMap { texts[$0]?.source } ?? self.source
 		return Held(quote: text(of: marks), marks: marks, source: source)
 	}
 
@@ -343,7 +412,7 @@ extension EnvironmentValues {
 	/// A comment opens again where it is.
 	func open(_ remark: Remarks.Remark) {
 		(anchor, focus, selection, whole) = (nil, nil, [:], [:])
-		_ = ordered()
+		ordered()
 		anchored = remark.marks
 		guard let place = end(of: remark.marks) else { return }
 		bubble = Bubble(place: place, writing: remark.comment, remark: remark.id)
@@ -354,9 +423,9 @@ extension EnvironmentValues {
 		var result = ""
 		var previous: PieceKey?
 		for key in order {
-			guard let range = ranges[key], range.length > 0, let piece = piece(key), NSMaxRange(range) <= piece.text.length else { continue }
+			guard let range = ranges[key], range.length > 0, let text = texts[key]?.text, NSMaxRange(range) <= text.length else { continue }
 			if let previous { result += key.isBeside(previous) ? "\t" : key.isBelow(previous) ? "\n" : "\n\n" }
-			result += (piece.text.string as NSString).substring(with: range)
+			result += (text.string as NSString).substring(with: range)
 			previous = key
 		}
 		return result
