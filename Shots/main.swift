@@ -10,7 +10,7 @@ import SwiftUI
 //   OmoiShots <folder> checks
 //   OmoiShots road <pairing link> <log file>
 
-NSApplication.shared.setActivationPolicy(.prohibited)
+NSApplication.shared.setActivationPolicy(ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" && CommandLine.arguments.contains("measure") ? .accessory : .prohibited)
 // Each line out at once: a run that is stopped still says how far it got.
 setvbuf(stdout, nil, _IONBF, 0)
 
