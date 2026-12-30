@@ -12,6 +12,8 @@ import SwiftUI
 //   OmoiShots road <pairing link> <log file>
 
 NSApplication.shared.setActivationPolicy(.prohibited)
+// Each line out at once: a run that is stopped still says how far it got.
+setvbuf(stdout, nil, _IONBF, 0)
 
 // The paired road in an app bundle: `road <pairing link> <log file>`.
 if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "road" {

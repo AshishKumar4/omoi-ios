@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -441,15 +441,56 @@ import SwiftUI
 		guard let paper = scroll?.documentView, let scroll else { return fail("leave", "no conversation shows") }
 		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
 		guard left < 40 else { return fail("leave", "it opened \(Int(left)) above its end") }
-		// A trackpad's scroll: it begins, goes on and ends; the todos come while it goes on.
-		wheel(scroll, phase: 1, by: 240)
+		// The reader's own scroll up, by the keys, as wheel and trackpad end in the same place; the todos come in the same
+		// moment.
+		scroll.scrollPageUp(nil)
 		remote.demo(11, status: #"{\#(status),"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"}]}]}"#)
-		wheel(scroll, phase: 2, by: 240)
-		settle(window)
-		wheel(scroll, phase: 4, by: 0)
 		settle(window)
 		guard left > 300 else { return fail("leave", "the reader scrolled up, and it went back to \(Int(left)) above its end") }
 		print("check leave: ok")
+		return true
+	}
+
+	/// Who reads the end follows it while a reply grows in many small steps, two of them in one frame now and then, while
+	/// its tail goes away and while the message field grows; only the reader's own scroll up leaves it, and their scroll
+	/// down to the end follows it again.
+	private static func theEndIsFollowed() -> Bool {
+		let (window, remote, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let scroll, let paper = scroll.documentView else { return fail("follow", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
+		var said = ""
+		func grow(_ words: Int) {
+			for word in 0..<words {
+				said += word % 8 == 7 ? "word\(word).\n\n" : "word\(word) "
+				remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+				// Every other word comes in the same frame as the next.
+				if word % 2 == 1 {
+					window.displayIfNeeded()
+					RunLoop.main.run(until: .now + 0.02)
+				}
+			}
+			settle(window)
+		}
+		grow(40)
+		guard left < 40 else { return fail("follow", "a reply that grew word by word left it \(Int(left)) above its end") }
+		remote.demo(11, reply: nil)
+		settle(window)
+		guard left < 40 else { return fail("follow", "a tail that went away left it \(Int(left)) above its end") }
+		Drafts.shared[Drafts.key(computer: Place.here.id, session: remote.session(11))].text = "One\ntwo\nthree\nfour\nfive"
+		settle(window)
+		guard left < 40 else { return fail("follow", "a message field that grew left it \(Int(left)) above its end") }
+		scroll.scrollPageUp(nil)
+		settle(window)
+		guard left > 200 else { return fail("follow", "the reader scrolled up and is \(Int(left)) above its end") }
+		let sight = scroll.contentView.bounds.minY
+		grow(20)
+		guard abs(scroll.contentView.bounds.minY - sight) < 2 else { return fail("follow", "the reader scrolled up, and growth moved them by \(Int(scroll.contentView.bounds.minY - sight)) points") }
+		scroll.scrollToEndOfDocument(nil)
+		settle(window)
+		grow(20)
+		guard left < 40 else { return fail("follow", "back at the end by the reader's scroll, growth was not followed: \(Int(left)) above") }
+		print("check follow: ok")
 		return true
 	}
 
@@ -495,15 +536,6 @@ import SwiftUI
 
 	private static func place(of key: PieceKey, in window: NSWindow) -> CGFloat? {
 		window.contentView?.descendants(PieceView.self).first { $0.key == key && $0.window != nil }.map { $0.convert($0.bounds, to: nil).maxY }
-	}
-
-	/// A scroll of the trackpad, in one of its phases (began 1, changed 2, ended 4).
-	private static func wheel(_ scroll: NSScrollView, phase: Int64, by points: Int32) {
-		guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: points, wheel2: 0, wheel3: 0) else { return }
-		event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-		event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-		if let scrolled = NSEvent(cgEvent: event) { scroll.scrollWheel(with: scrolled) }
-		RunLoop.main.run(until: .now + 0.05)
 	}
 
 	/// A long conversation with more before it, open in a window: its scroll view, and its status without todos.

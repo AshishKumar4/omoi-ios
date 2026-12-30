@@ -41,10 +41,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var heights: [String: (version: Int, width: CGFloat, height: CGFloat)] = [:]
 	/// Turns whose work shows although the look folds them, or the other way round.
 	private var turned: Set<String> = []
-	/// The reader reads the end: what comes is followed.
+	/// The reader reads the end: what comes is followed. Only the reader's own scrolling changes it: growth, shrinking,
+	/// a new size or a reload never do.
 	private var isFollowing = true
-	/// The list moves itself now, not the reader.
-	private var isAdjusting = false
 	private var jumped = 0
 	private var isObserving = false
 	private var loadingOlder: Task<Void, Never>?
@@ -93,6 +92,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		contentInsets = NSEdgeInsets(top: 22, left: 0, bottom: 12, right: 0)
 		contentView.postsBoundsChangedNotifications = true
 		NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
+		// The scroller, dragged by the reader.
+		NotificationCenter.default.addObserver(self, selector: #selector(readerMoved), name: NSScrollView.didLiveScrollNotification, object: self)
 	}
 
 	required init?(coder: NSCoder) { nil }
@@ -279,14 +280,12 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		table.layoutSubtreeIfNeeded()
 		let end = max(-contentInsets.top, table.bounds.height + contentInsets.bottom - contentView.bounds.height)
 		if animated, !environment.accessibilityReduceMotion {
-			isAdjusting = true
 			NSAnimationContext.runAnimationGroup { group in
 				group.duration = 0.25
 				contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: end))
 			} completionHandler: { [weak self] in
 				MainActor.assumeIsolated {
 					guard let self else { return }
-					self.isAdjusting = false
 					self.reflectScrolledClipView(self.contentView)
 				}
 			}
@@ -304,20 +303,54 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	private func move(to y: CGFloat) {
-		isAdjusting = true
 		contentView.scroll(to: NSPoint(x: 0, y: y))
 		reflectScrolledClipView(contentView)
-		isAdjusting = false
 	}
 
-	/// The reader moved it, by wheel, keys or scroller: where they are now says whether they follow the end.
-	@objc private func scrolled() {
-		loadOlderInSight()
-		guard !isAdjusting else { return }
-		if isFollowing != isNearEnd {
-			isFollowing = isNearEnd
-			tellsEnd(isFollowing)
-		}
+	/// The sight moved, by the reader or by the list: an earlier page may be in sight now.
+	@objc private func scrolled() { loadOlderInSight() }
+
+	/// The reader moved it, by wheel, trackpad, keys or scroller: away from the end they read on where they are, at the
+	/// end they follow it again.
+	@objc private func readerMoved() {
+		guard isFollowing != isNearEnd else { return }
+		isFollowing = isNearEnd
+		tellsEnd(isFollowing)
+	}
+
+	override func scrollWheel(with event: NSEvent) {
+		super.scrollWheel(with: event)
+		readerMoved()
+	}
+
+	override func scrollPageUp(_ sender: Any?) {
+		super.scrollPageUp(sender)
+		readerMoved()
+	}
+
+	override func scrollPageDown(_ sender: Any?) {
+		super.scrollPageDown(sender)
+		readerMoved()
+	}
+
+	override func scrollLineUp(_ sender: Any?) {
+		super.scrollLineUp(sender)
+		readerMoved()
+	}
+
+	override func scrollLineDown(_ sender: Any?) {
+		super.scrollLineDown(sender)
+		readerMoved()
+	}
+
+	override func scrollToBeginningOfDocument(_ sender: Any?) {
+		super.scrollToBeginningOfDocument(sender)
+		readerMoved()
+	}
+
+	override func scrollToEndOfDocument(_ sender: Any?) {
+		super.scrollToEndOfDocument(sender)
+		readerMoved()
 	}
 
 	/// Who follows the end goes on following it when the list gets less room; a new width measures the rows again, and the

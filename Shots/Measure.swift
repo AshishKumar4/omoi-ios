@@ -18,12 +18,12 @@ import SwiftUI
 		for _ in 0..<3 {
 			let start = CACurrentMediaTime()
 			let (window, _, _) = conversation(pairs: 80, settles: false)
-			var scroll: NSScrollView?
 			while CACurrentMediaTime() - start < 20 {
 				window.displayIfNeeded()
 				CATransaction.flush()
 				RunLoop.main.run(mode: .default, before: .now)
-				scroll = scroll ?? window.contentView?.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width }
+				// The conversation's scroll view, once it is there: others come first.
+				let scroll = window.contentView?.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width }
 				if (scroll?.documentView?.frame.height ?? 0) > 2000 { break }
 			}
 			times.append((CACurrentMediaTime() - start) * 1000)
