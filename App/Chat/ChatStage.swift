@@ -64,6 +64,13 @@ struct ChatStage: View {
 			.overlay(alignment: .bottom) { footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 } }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 			.environment(\.keepsInField, keepsHere)
+			// A change whose answer never came, and that the message's entry shows did not take: its words go into the field.
+			.onChange(of: session.editsNotTaken, initial: true) { _, changes in
+				for change in changes {
+					keepsHere()(change.text)
+					session.forgetEditNotTaken(change)
+				}
+			}
 			.ownHead()
 			// A conversation has the whole screen; the way back is at its top.
 			.toolbarVisibility(.hidden, for: .tabBar)

@@ -258,7 +258,8 @@ struct PendingView: View {
 			if edit.text != nil {
 				WaitingField(edit: edit) { edit.save(message.submission, from: message.text, in: session) }
 			} else {
-				PromptBubble(prompt: Turn.Prompt(text: message.text, images: message.images.count), isPlain: true).opacity(0.6)
+				// A change on its way shows as it will be.
+				PromptBubble(prompt: Turn.Prompt(text: message.editing?.text ?? message.text, images: message.images.count), isPlain: true).opacity(0.6)
 					.contentShape(.rect)
 					.onTapGesture(count: 2) { if canChange { change() } }
 					.contextMenu { if canChange { Button("Edit", systemImage: "pencil", action: change) } }
@@ -289,7 +290,7 @@ struct PendingView: View {
 				// Not sent while it cannot be noted: after a restart it would be lost, or go out a second time.
 				Text("Not sent yet: \(waits.sentence)").font(.meta).foregroundStyle(waits == .starting ? Color.quiet : Color.bad)
 			} else {
-				Label(message.isTaken ? "On your PC, waits for the agent" : session.isCurrent ? "Sending" : "Waits for your PC", systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
+				Label(message.editing != nil ? "Changing…" : message.isTaken ? "On your PC, waits for the agent" : session.isCurrent ? "Sending" : "Waits for your PC", systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
 			}
 		}
 		.frame(maxWidth: .infinity, alignment: .trailing)
