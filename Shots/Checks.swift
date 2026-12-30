@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -722,6 +722,96 @@ import SwiftUI
 		}
 		print("check time: ok")
 		return true
+	}
+
+	/// The same words wait three times, numbered: one opens as a field in its place, another is taken back by its number;
+	/// its words come back to the message field once, the others wait on, and nothing goes again.
+	private static func theSameWordsWaitApart() -> Bool {
+		let (window, session, hub, computer) = numbered(changes: true)
+		defer { window.close() }
+		let words = "Run the payment tests again"
+		guard waits(window, until: { session.canEditWaiting && session.canRemoveWaiting }) else { return fail("same words", "the session never said it changes and takes back by number") }
+		let key = Drafts.key(computer: computer, session: session)
+		for _ in 0..<3 { session.send(words) }
+		guard waits(window, until: { session.outbox.count == 3 && session.outbox.allSatisfy(\.isTaken) }) else {
+			return fail("same words", "\(session.outbox.count) messages wait, \(session.outbox.count { $0.isTaken }) of them on the PC")
+		}
+		let (first, second, third) = (session.outbox[0], session.outbox[1], session.outbox[2])
+		WaitingEdits.shared.asked = second.id
+		Task { _ = try? await session.takeBack(third.submission) }
+		guard waits(window, until: { session.outbox.count == 2 && Drafts.shared[key].text.contains(words) }) else {
+			return fail("same words", "taken back by its number, the third left \(session.outbox.count) waiting and the field holds \"\(Drafts.shared[key].text)\"")
+		}
+		settle(window)
+		let field = (window.firstResponder as? NSTextView)?.string
+		guard session.outbox.map(\.id) == [first.id, second.id], field == words else {
+			return fail("same words", "the others wait on and the second is open: \(session.outbox.map(\.id) == [first.id, second.id]), its field holds \(field.map { "\"\($0)\"" } ?? "nothing")")
+		}
+		guard Drafts.shared[key].text.components(separatedBy: words).count == 2, hub.prompts.count == 3 else {
+			return fail("same words", "the message field holds \"\(Drafts.shared[key].text)\", and \(hub.prompts.count) messages went out")
+		}
+		picture(window, "same-words")
+		print("check same words: ok")
+		return true
+	}
+
+	/// A change the agent had taken already: the PC says so, the line under the message says so, and the new words are
+	/// in the message field once; nothing goes again by itself.
+	private static func aLateChangeComesBackOnce() -> Bool {
+		let (window, session, hub, computer) = numbered(changes: false)
+		defer { window.close() }
+		let (words, changed) = ("Run the payment tests again", "Run only the refund tests")
+		guard waits(window, until: { session.canEditWaiting }) else { return fail("late change", "the session never said it changes by number") }
+		let key = Drafts.key(computer: computer, session: session)
+		session.send(words)
+		guard waits(window, until: { session.outbox.first?.isTaken == true }) else { return fail("late change", "the message never reached the PC's line") }
+		WaitingEdits.shared.asked = session.outbox[0].id
+		settle(window)
+		guard let field = window.firstResponder as? NSTextView else { return fail("late change", "the field did not take the keyboard") }
+		// Typed as the owner types: all of it replaced, then Return.
+		field.selectAll(nil)
+		field.insertText(changed, replacementRange: field.selectedRange())
+		field.insertNewline(nil)
+		guard waits(window, until: { Drafts.shared[key].text.contains(changed) }) else { return fail("late change", "the new words never came back to the message field") }
+		settle(window)
+		settle(window)
+		guard Drafts.shared[key].text.components(separatedBy: changed).count == 2, hub.prompts == [words], session.outbox.map(\.text) == [words] else {
+			return fail("late change", "the message field holds \"\(Drafts.shared[key].text)\", went out: \(hub.prompts), waiting: \(session.outbox.map(\.text))")
+		}
+		picture(window, "late-change")
+		print("check late change: ok")
+		return true
+	}
+
+	/// A conversation of the numbered PC, open in a window: its session, the PC, and its computer.
+	private static func numbered(changes: Bool) -> (NSWindow, Session, NumberedHub, String) {
+		let hub = NumberedHub(changes: changes)
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { hub })
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: "a", pid: NumberedHub.pid))
+		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.isReleasedWhenClosed = false
+		window.contentView = host
+		settle(window)
+		return (window, remote.session(NumberedHub.pid), hub, computer.id)
+	}
+
+	/// Up to ten seconds for what the PC and the app do in turn.
+	private static func waits(_ window: NSWindow, until done: () -> Bool) -> Bool {
+		for _ in 0..<40 where !done() {
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.25)
+		}
+		return done()
+	}
+
+	/// The window as it is now, next to the checks' output. Its layers are taken out of it: the window is done with.
+	private static func picture(_ window: NSWindow, _ name: String) {
+		guard let folder = Run.folder, let view = window.contentView, let picture = composited(view, scale: 1), let data = picture.representation(using: .png, properties: [:]) else { return }
+		do { try data.write(to: folder.appending(path: "\(name).png")) } catch { print("check \(name): no picture, \(error)") }
 	}
 
 	private static func settle(_ window: NSWindow) {
