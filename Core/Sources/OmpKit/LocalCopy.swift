@@ -172,7 +172,7 @@ struct LocalCopy: Sendable {
 	}
 }
 
-/// A message the PC has not confirmed yet.
+/// A message the conversation does not show yet.
 public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	public var id = UUID()
 	public var text: String
@@ -183,6 +183,9 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	public var problem: String?
 	/// Why it waits: the app could not write down that it goes out. It goes by itself once that works.
 	public internal(set) var unwritten: String?
+	/// The PC took it, and has not told of it yet: a session that has to compact first, or is slow to begin, writes it
+	/// down much later.
+	public internal(set) var isTaken = false
 
 	/// Why it waits is only true while the app runs.
 	private enum CodingKeys: String, CodingKey { case id, text, images, sent, problem }
