@@ -46,7 +46,7 @@ private final class NumberedPC: Sendable {
 		switch command["type"] as? String {
 		case "follow":
 			let (taken, entries) = state.withLock { ($0.taken, $0.entries) }
-			let snapshot = #"{"entries":[\#(entries.joined(separator: ","))],"reset":true,"hasMore":false,"status":{"sessionId":"a","taken":\#(list(taken))}}"#
+			let snapshot = #"{"entries":[\#(entries.joined(separator: ","))],"reset":true,"hasMore":false,"status":{"sessionId":"a","taken":\#(list(taken)),"waiting":\#(line(taken))}}"#
 			return [#"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"follow","success":true,"data":\#(snapshot)}}"#]
 		case "prompt":
 			let text = command["message"] as? String ?? ""
@@ -114,7 +114,8 @@ private final class NumberedPC: Sendable {
 	/// The held answers to changes, in their order.
 	var editAnswers: [String] { state.withLock { $0.editAnswers } }
 
-	/// The agent has begun on it: it cannot be taken out any more.
+	/// The agent has begun on it: it cannot be taken out any more. Its line, without it, is told only with the next
+	/// status, as the PC tells it once it took the message out.
 	func reads(_ submission: String) { state.withLock { _ = $0.reading.insert(submission) } }
 
 	/// The answer to the last removal.
@@ -146,7 +147,14 @@ private final class NumberedPC: Sendable {
 	}
 
 	private func status(_ taken: [(submission: String, text: String)]) -> String {
-		#"{"s":\#(pid),"f":{"type":"status","status":{"taken":\#(list(taken))}}}"#
+		#"{"s":\#(pid),"f":{"type":"status","status":{"taken":\#(list(taken)),"waiting":\#(line(taken))}}}"#
+	}
+
+	/// The line: what was taken and the agent has not begun on.
+	private func line(_ taken: [(submission: String, text: String)]) -> String {
+		let reading = state.withLock { $0.reading }
+		let waiting = taken.filter { !reading.contains($0.submission) }
+		return waiting.isEmpty ? "null" : "[" + waiting.map { #"{"text":"\#($0.text)","kind":"steering","submission":"\#($0.submission)"}"# }.joined(separator: ",") + "]"
 	}
 
 	private func list(_ taken: [(submission: String, text: String)]) -> String {
