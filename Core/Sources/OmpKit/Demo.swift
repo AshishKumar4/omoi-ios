@@ -43,8 +43,9 @@
 
 		/// An open session as its follow brings it: its entries and status (JSON as the computer writes them), the reply
 		/// being written, and the output of tools that run.
-		public func demo(_ pid: Int, entries: String, status: String, reply: [(BlockKind, String)]?, tools: [String: String], hasMore: Bool = false) {
-			let session = Session(pid: pid, sessionId: nil, connection: Connection(watching: []) { throw LinkError.disconnected }, copy: LocalCopy(id: "demo-\(name)"))
+		/// - Parameter conversation: its id, where the made-up computer's list tells one.
+		public func demo(_ pid: Int, conversation: String? = nil, entries: String, status: String, reply: [(BlockKind, String)]?, tools: [String: String], hasMore: Bool = false) {
+			let session = Session(pid: pid, sessionId: conversation, connection: Connection(watching: []) { throw LinkError.disconnected }, copy: LocalCopy(id: "demo-\(name)"))
 			open[pid] = session
 			Self.statuses[ObjectIdentifier(self), default: [:]][pid] = status
 			demo(pid, #"{"type":"snapshot","snapshot":{"entries":\#(entries),"reset":true,"hasMore":\#(hasMore),"status":\#(status)}}"#)

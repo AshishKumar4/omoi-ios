@@ -13,6 +13,7 @@ import SwiftUI
 		scrollingSampled()
 		rowsByKind()
 		growing()
+		growing(isSampled: true)
 		sending()
 		resting()
 	}
@@ -153,28 +154,30 @@ import SwiftUI
 			print("measure sample: \(error)")
 			return nil
 		}
+		// It takes a moment to begin: what is of interest starts after that.
+		RunLoop.main.run(until: .now + 1.2)
 		return sample
 	}
 
 	/// Where a wheel step's time goes: another conversation, scrolled the same way while the system samples the process;
 	/// apart from the numbers, which sampling would slow.
 	private static func scrollingSampled() {
-		let (window, _, scroll) = conversation(pairs: 80)
-		defer { window.close() }
-		guard let scroll else { return }
-		scroll.scrollPageUp(nil)
-		guard let sample = sampling("scroll", seconds: 6) else { return }
-		var top = scroll.contentView.bounds.minY
-		while top > 0, sample.isRunning {
-			top = max(0, top - 120)
-			scroll.contentView.scroll(to: CGPoint(x: 0, y: top))
-			scroll.reflectScrolledClipView(scroll.contentView)
-			window.displayIfNeeded()
-			CATransaction.flush()
-			RunLoop.main.run(mode: .default, before: .now)
-			RunLoop.main.run(until: .now + 0.012)
+		guard let sample = sampling("scroll", seconds: 8) else { return }
+		// One conversation after the other, each read up for the first time, for as long as the system samples.
+		while sample.isRunning {
+			let (window, _, scroll) = conversation(pairs: 80)
+			defer { window.close() }
+			guard let scroll else { return }
+			scroll.scrollPageUp(nil)
+			var top = scroll.contentView.bounds.minY
+			while top > 0, sample.isRunning {
+				top = max(0, top - 120)
+				_ = frame(window) {
+					scroll.contentView.scroll(to: CGPoint(x: 0, y: top))
+					scroll.reflectScrolledClipView(scroll.contentView)
+				}
+			}
 		}
-		while sample.isRunning { RunLoop.main.run(until: .now + 0.1) }
 	}
 
 	private static func cpuSeconds() -> Double {
@@ -233,9 +236,10 @@ import SwiftUI
 
 	/// A reply that grows at the end of the long conversation a word at a time, as one streams in: how long each word
 	/// takes, from the change to what Core Animation is handed.
-	private static func growing() {
+	private static func growing(isSampled: Bool = false) {
 		let (window, remote, _) = conversation(pairs: 80)
 		defer { window.close() }
+		let sample = isSampled ? sampling("grow", seconds: 4) : nil
 		var said = ""
 		var steps: [Double] = []
 		for word in 0..<120 {
@@ -248,7 +252,11 @@ import SwiftUI
 			steps.append((CACurrentMediaTime() - start) * 1000)
 			RunLoop.main.run(until: .now + 0.012)
 		}
-		report("grow", steps, over: "120 words of a reply")
+		if let sample {
+			while sample.isRunning { RunLoop.main.run(until: .now + 0.1) }
+		} else {
+			report("grow", steps, over: "120 words of a reply")
+		}
 	}
 
 	/// Up and down apart, over a stretch of turns that fold, each with its steps, a table and code. Up, rows above get
@@ -321,7 +329,7 @@ import SwiftUI
 				RunLoop.main.run(until: .now + 0.25)
 			}
 			guard let list = window.contentView?.descendants(TranscriptView.self).first, session.turns.count == 11 else { return print("measure send: FAILED: the conversation did not open") }
-			let sample = isSampled ? sampling("send", seconds: 3) : nil
+			let sample = isSampled ? sampling("send", seconds: 4) : nil
 			var frames: [Double] = []
 			var inSight: Double?
 			let start = CACurrentMediaTime()

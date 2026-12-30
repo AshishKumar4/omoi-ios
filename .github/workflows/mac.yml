@@ -186,6 +186,7 @@ jobs:
             { grep -E "error:" build-app.log | sort -u | head -60; exit 1; }
 
       - name: The iPhone app, for the simulator
+        id: phone
         # Also after a check failed: what does not compile for it is told in the same run.
         if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
         run: |
@@ -238,14 +239,45 @@ jobs:
           tail -n 3 pictures-*.log
           ls out/pictures | wc -l
 
+      - name: Pictures of the iPhone app
+        # In the simulator, each state of the demo, dark and light.
+        if: (success() || failure()) && steps.phone.outcome == 'success' && inputs.version == ''
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          mkdir -p out/pictures
+          phone=$(xcrun simctl list devices available | grep -E "iPhone .*Pro Max" | tail -1 | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$phone" && xcrun simctl bootstatus "$phone" >/dev/null
+          xcrun simctl install "$phone" derived/Build/Products/Debug-iphonesimulator/OMP.app
+          # The first start of a new simulator is slow.
+          SIMCTL_CHILD_OMP_DEMO=home xcrun simctl launch "$phone" dev.omp-remote.app && sleep 12
+          for look in dark light; do
+            xcrun simctl ui "$phone" appearance $look
+            for state in home chat text think done open agents controls usage settings terminals terminal terminal-wide terminal-panes terminal-top; do
+              SIMCTL_CHILD_OMP_DEMO=$state xcrun simctl launch --terminate-running-process "$phone" dev.omp-remote.app >/dev/null
+              sleep 4
+              xcrun simctl io "$phone" screenshot "out/pictures/phone-$state-$look.png" >/dev/null 2>&1
+            done
+          done
+          ls out/pictures/phone-* | wc -l
+          xcrun simctl shutdown "$phone"
+
+      - name: The measuring tool, optimized as the app is
+        id: fast
+        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme OmoiShots -configuration Release -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-measure.log 2>&1 ||
+            { grep -E "error:" build-measure.log | sort -u | head -40; exit 1; }
+
       - name: How a long conversation opens, scrolls and grows, and what the app takes at rest
         # Also after a check failed: a red check costs neither the pictures nor the numbers. A limit that does not hold
         # fails the run.
-        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
+        if: (success() || failure()) && steps.fast.outcome == 'success' && inputs.version == ''
         timeout-minutes: 10
         run: |
           set -o pipefail
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure"
+          CFFIXED_USER_HOME=$PWD/home derived/Build/Products/Release/OmoiShots.app/Contents/MacOS/OmoiShots "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure"
           ! grep -q "^measure .*FAILED" measure.log
 
       # Also after a build that failed: what it did build shortens the next one.

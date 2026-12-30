@@ -59,6 +59,9 @@ public final class Remote {
 	@ObservationIgnored var screens: [String: Screen] = [:]
 	private var list: [Int: HubSession] = [:]
 	var open: [Int: Session] = [:]
+	/// Sessions let go lately, with all they hold, the newest last: one opened again shows at once as it was left, and is
+	/// followed from there on, as after a break.
+	@ObservationIgnored private var rested: [Session] = []
 	/// The session that opens with its agents, when one is on its way there.
 	@ObservationIgnored public var opensAgents: Int?
 	#if DEBUG
@@ -250,7 +253,10 @@ public final class Remote {
 					if let opened = open[session.pid] { follow(opened) }
 					continue
 				}
-				if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[session.pid] = kept } else { await connection.close(session.pid) }
+				if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[session.pid] = kept } else {
+					await rest(kept)
+					await connection.close(session.pid)
+				}
 			}
 		}
 	}
@@ -282,10 +288,30 @@ public final class Remote {
 	private func letGo(_ session: Session) async {
 		guard !session.isOnScreen, session.conversation.state.isSettled, open[session.pid] === session else { return }
 		open[session.pid] = nil
+		await rest(session)
 		await connection.close(session.pid)
 	}
 
+	/// Keeps a session let go, once the core has heard it is not followed any more: opened again, it is followed anew.
+	private func rest(_ session: Session) async {
+		session.conversation.lostConnection()
+		await session.conversation.caughtUp()
+		guard session.sessionId != nil else { return }
+		rested.removeAll { $0.sessionId == session.sessionId }
+		rested = rested.suffix(11) + [session]
+	}
+
+	/// The session of a conversation: as it was let go, or anew from its kept copy.
 	private func made(_ pid: Int, _ sessionId: String?) -> Session {
+		if let sessionId, let at = rested.firstIndex(where: { $0.sessionId == sessionId }) {
+			let session = rested.remove(at: at)
+			session.goesOn(in: pid)
+			session.folder = list[pid]?.project
+			session.conversation.setTakesMessages(list[pid]?.controllable == true)
+			// One whose kept copy could not be read reads it now, as the core does for a phone unlocked.
+			session.conversation.unlocked()
+			return session
+		}
 		let session = Session(pid: pid, sessionId: sessionId, connection: connection, copy: copy)
 		session.folder = list[pid]?.project
 		session.conversation.setTakesMessages(list[pid]?.controllable == true)
@@ -395,6 +421,7 @@ public final class Remote {
 	/// Removes everything this phone kept of the PC.
 	public func forget() async {
 		await connection.stop()
+		rested = []
 		copy.remove()
 	}
 

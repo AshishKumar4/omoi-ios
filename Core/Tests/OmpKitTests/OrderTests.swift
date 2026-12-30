@@ -94,7 +94,7 @@ final class HandLink: Link, Sendable {
 	/// What was sent to the sessions as messages.
 	var prompts: [String] { sessionFrames.filter { $0["type"] as? String == "prompt" }.compactMap { $0["message"] as? String } }
 
-	private var sessionFrames: [[String: Any]] {
+	var sessionFrames: [[String: Any]] {
 		state.withLock { $0.sent }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.compactMap { $0["f"] as? [String: Any] }
 	}
 }

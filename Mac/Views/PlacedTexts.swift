@@ -1,18 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// Where the texts of a table or a code block stand, with the lines between them: worked out from the words alone, before
-/// there is a view.
+/// Where the texts of a reply, a table or a block of code stand, with the marks and lines between them: worked out from
+/// the words alone, before there is a view.
 final class Placement {
 	struct Cell {
 		let key: PieceKey
 		let text: NSAttributedString
 		/// What it is, to the one who gets a comment on it.
-		var source = "the table"
-		let frame: CGRect
+		var source: String? = "the table"
+		var frame: CGRect
+	}
+
+	/// What is drawn beside the texts and is none: the dot or number of an item, the bar of a quote, a rule.
+	enum Mark {
+		case dot(CGRect, Color)
+		case bar(CGRect, Color)
+		case label(NSAttributedString, CGPoint)
 	}
 
 	let cells: [Cell]
+	let marks: [Mark]
 	/// The tops of its hairlines.
 	let lines: [CGFloat]
 	/// How high the ground of its first line is.
@@ -21,26 +29,31 @@ final class Placement {
 	/// What is too wide for the room scrolls: from where, and what. Beside the first column, or all of a block of code.
 	let rest: (from: CGFloat, layout: Placement)?
 
-	init(cells: [Cell], lines: [CGFloat] = [], head: CGFloat = 0, size: CGSize, rest: (from: CGFloat, layout: Placement)? = nil) {
-		(self.cells, self.lines, self.head, self.size, self.rest) = (cells, lines, head, size, rest)
+	init(cells: [Cell], marks: [Mark] = [], lines: [CGFloat] = [], head: CGFloat = 0, size: CGSize, rest: (from: CGFloat, layout: Placement)? = nil) {
+		(self.cells, self.marks, self.lines, self.head, self.size, self.rest) = (cells, marks, lines, head, size, rest)
 	}
 }
 
-/// A table or a block of code as one view, which places its texts and draws its lines itself. Stacks of a view for each
+/// Texts as one view, which places them and draws their marks and lines itself. Stacks of a view for each
 /// cell, line and ground took a table 54 ms to measure and 24 to show (run 52827270596), three frames each.
 struct PlacedTexts: NSViewRepresentable {
 	/// Where all stands in the room it gets.
 	let layout: (CGFloat) -> Placement
+	/// A click on a text that selects nothing.
+	var clicked: (@MainActor () -> Void)?
 	@Environment(\.selecting) private var selecting
 
+	init(clicked: (@MainActor () -> Void)? = nil, layout: @escaping (CGFloat) -> Placement) { (self.clicked, self.layout) = (clicked, layout) }
+
 	func makeNSView(context _: Context) -> PlacedTextsView { PlacedTextsView() }
-	func updateNSView(_ view: PlacedTextsView, context _: Context) { view.show(layout, in: selecting) }
+	func updateNSView(_ view: PlacedTextsView, context _: Context) { view.show(layout, clicked: clicked, in: selecting) }
 	func sizeThatFits(_ proposal: ProposedViewSize, nsView view: PlacedTextsView, context _: Context) -> CGSize? { view.fit(proposal.width) }
 	static func dismantleNSView(_ view: PlacedTextsView, coordinator _: ()) { view.leave() }
 }
 
 final class PlacedTextsView: NSView {
 	private var make: ((CGFloat) -> Placement)?
+	private var clicked: (@MainActor () -> Void)?
 	private weak var selecting: Selecting?
 	/// What it told SwiftUI last.
 	private var fitted: Placement?
@@ -50,8 +63,8 @@ final class PlacedTextsView: NSView {
 
 	override var isFlipped: Bool { true }
 
-	func show(_ make: @escaping (CGFloat) -> Placement, in selecting: Selecting?) {
-		(self.make, self.selecting, fitted, placed) = (make, selecting, nil, nil)
+	func show(_ make: @escaping (CGFloat) -> Placement, clicked: (@MainActor () -> Void)?, in selecting: Selecting?) {
+		(self.make, self.clicked, self.selecting, fitted, placed) = (make, clicked, selecting, nil, nil)
 		needsLayout = true
 	}
 
@@ -93,6 +106,7 @@ final class PlacedTextsView: NSView {
 		}
 		for (piece, cell) in zip(pieces, layout.cells) {
 			piece.show(key: cell.key, text: cell.text, source: cell.source, wraps: true, lineLimit: nil, in: selecting)
+			piece.clicked = clicked
 			if piece.frame != cell.frame { piece.frame = cell.frame }
 		}
 		if let (from, rest) = layout.rest {
@@ -113,10 +127,25 @@ final class PlacedTextsView: NSView {
 
 	override func draw(_: NSRect) {
 		guard let placed else { return }
-		NSColor(Color.raised).setFill()
-		CGRect(x: 0, y: 0, width: bounds.width, height: placed.head).fill()
+		if placed.head > 0 {
+			NSColor(Color.raised).setFill()
+			CGRect(x: 0, y: 0, width: bounds.width, height: placed.head).fill()
+		}
 		NSColor(Color.hair).setFill()
 		for y in placed.lines { CGRect(x: 0, y: y, width: bounds.width, height: 0.7).fill(using: .sourceOver) }
+		for mark in placed.marks {
+			switch mark {
+			case .dot(let rect, let color):
+				NSColor(color).setFill()
+				NSBezierPath(ovalIn: rect).fill()
+			case .bar(let rect, let color):
+				NSColor(color).setFill()
+				let round = min(rect.width, rect.height) / 2
+				NSBezierPath(roundedRect: rect, xRadius: round, yRadius: round).fill()
+			case .label(let text, let point): text.draw(at: point)
+			}
+		}
+		NSColor(Color.hair).setFill()
 		if let rest = placed.rest { CGRect(x: rest.from - 1, y: 0, width: 1, height: bounds.height).fill(using: .sourceOver) }
 	}
 }

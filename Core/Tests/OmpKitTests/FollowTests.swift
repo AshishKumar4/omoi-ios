@@ -28,3 +28,34 @@ private func listed(_ pid: Int) -> String {
 	#expect(link.requests("follow").count <= 3)
 	await remote.forget()
 }
+
+/// Left and opened again, a session is there at once with all it held, also what the kept copy has no room for, and asks
+/// for what came since: the user goes back and forth between two conversations, and neither is built anew.
+@Test @MainActor func aSessionOpenedAgainIsThereAtOnceAsItWasLeft() async throws {
+	let entries = (1...100).map { #"{"type":"message","id":"e\#($0)","message":{"role":"user","content":[{"type":"text","text":"\#($0)"}]}}"# }.joined(separator: ",")
+	let link = HandLink(first: [ready, listed(7)]) { data in
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let pid = frame["s"] as? Int,
+			let command = frame["f"] as? [String: Any], command["type"] as? String == "follow", let id = command["id"] as? String
+		else { return [] }
+		let isNew = command["after"] == nil
+		let snapshot = #"{"entries":[\#(isNew ? entries : "")],"reset":\#(isNew),"hasMore":false,"leaf":"e100","status":{"sessionId":"a"}}"#
+		return [#"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"follow","success":true,"data":\#(snapshot)}}"#]
+	}
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let session = remote.session(7)
+	try await until("the conversation") { session.isCurrent && session.entries.count == 100 }
+	await remote.close(session)
+	#expect(!session.isCurrent)
+	let asked = link.requests("follow").count
+
+	let again = remote.session(7)
+	#expect(again.entries.count == 100)
+	#expect(again.turns.count == 100)
+	try await until("what came since") { again.isCurrent }
+	#expect(again.entries.count == 100)
+	#expect(link.requests("follow").count == asked + 1)
+	#expect(link.sessionFrames.last { $0["type"] as? String == "follow" }?["after"] as? String == "e100")
+	await remote.forget()
+}

@@ -701,6 +701,15 @@ import UniformTypeIdentifiers
 		return true
 	}
 
+	/// What the list noted of its end's row, in the build that notes it.
+	private static func notes(of list: TranscriptView) -> String {
+		#if DEBUG
+			list.tailNotes.joined(separator: ", ")
+		#else
+			""
+		#endif
+	}
+
 	/// "Live" never shows, and the newest line is always in sight, while the reader stays at the end of a long stretch of
 	/// an agent's work (Stretch: made up, in the shape of a real one), each reply streamed in many steps, tools between.
 	/// Meanwhile the to-dos come and grow, the message field grows and shrinks, the window goes to the background and
@@ -761,7 +770,7 @@ import UniformTypeIdentifiers
 			// What the end's row shows, as it was laid out in the row itself: more than the row is cut off. Beside it, what a
 			// sizer of the check's own makes of it, told only, as its surroundings are not the window's.
 			let has = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).height : 0
-			if list.tailLaidOut > has + 1 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(list.tailLaidOut)) laid out in it (a sizer of its own: \(Int(tailFits().needs))) \(at): \(list.tailNotes.joined(separator: ", "))") }
+			if list.tailLaidOut > has + 1 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(list.tailLaidOut)) laid out in it (a sizer of its own: \(Int(tailFits().needs))) \(at): \(notes(of: list))") }
 		}
 		/// The trackpad touched and let go where the reader is, as a resting hand does.
 		func touch() {
@@ -838,7 +847,7 @@ import UniformTypeIdentifiers
 	/// one read at its end at its end, the other with the row under the eye where it was; the computer sending a
 	/// conversation again with the same rows, as its snapshot does after the kept copy showed, moves nothing.
 	private static func switchingShowsItAsLeft() -> Bool {
-		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link(conversations: true) })
 		func said(_ prefix: String) -> String {
 			let all = (1...24).flatMap { number in
 				["user", "assistant"].map { role in
@@ -849,8 +858,8 @@ import UniformTypeIdentifiers
 		}
 		let (one, two) = (said("a"), said("b"))
 		let status = #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#
-		remote.demo(11, entries: one, status: status, reply: nil, tools: [:], hasMore: false)
-		remote.demo(12, entries: two, status: status, reply: nil, tools: [:], hasMore: false)
+		remote.demo(11, conversation: "s11", entries: one, status: status, reply: nil, tools: [:], hasMore: false)
+		remote.demo(12, conversation: "s12", entries: two, status: status, reply: nil, tools: [:], hasMore: false)
 		let computer = Computer(.here, remote: remote)
 		Task { await remote.start() }
 		let workspace = Workspace()
@@ -883,6 +892,7 @@ import UniformTypeIdentifiers
 		for round in 1...10 {
 			turn(to: first, 11)
 			let drawn = left
+			if (list?.documentView?.frame.height ?? 0) < 3000 { moved.append("round \(round): the first drew only \(Int(list?.documentView?.frame.height ?? 0)) points of itself") }
 			if drawn > 12 { moved.append("round \(round): the first drew \(Int(drawn)) points above its end") }
 			settle(window)
 			remote.demo(11, snapshot: one)

@@ -18,58 +18,69 @@ struct MarkdownView: View, Equatable {
 	/// A click on its text that selects nothing.
 	var clicked: (@MainActor () -> Void)?
 
-	var body: some View {
-		let blocks = MarkdownBlock.blocks(of: text)
-		VStack(alignment: .leading, spacing: 12) {
-			ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-				#if os(macOS)
-					MacBlock(block: block, index: index, isWet: isWet && index == blocks.count - 1, size: size, source: source, clicked: clicked)
-				#else
-					view(of: block, isWet: isWet && index == blocks.count - 1).opensToRead(whole ?? text, block: index, from: source)
-				#endif
-			}
-		}
-		.font(.text(size))
-		.foregroundStyle(Color.ink)
-		.frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
-		#if os(macOS)
-			.commentsOnWhole(blocks.enumerated().flatMap { MacBlock.paths(of: $1, at: $0) }, behind: true)
-		#endif
-	}
-
-	@ViewBuilder private func view(of block: MarkdownBlock, isWet: Bool) -> some View {
-		switch block {
-		case .paragraph(let text): Text(isWet ? Self.drying(Self.inline(text)) : Self.inline(text)).lineSpacing(4.5)
-		case .heading(let level, let text):
-			Text(Self.inline(text)).font(.text(level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5, .bold)).foregroundStyle(Self.heading(level)).padding(.top, 7)
-		case .item(let depth, let marker, let text):
-			HStack(alignment: .firstTextBaseline, spacing: 9) {
-				if marker == "•" { Circle().fill(Color.accent.opacity(depth > 0 ? 0.55 : 1)).frame(width: 5.5, height: 5.5).offset(y: -3) } else {
-					Text(marker).font(.mono(size - 2.5, .semibold)).foregroundStyle(Color.accent).frame(minWidth: 19, alignment: .leading)
+	#if os(macOS)
+		var body: some View {
+			let parts = MacText.parts(of: text, isWet: isWet)
+			VStack(alignment: .leading, spacing: 12) {
+				ForEach(parts) { part in
+					switch part {
+					case .words(let blocks): MacText(blocks: blocks, isWet: isWet && part.id == parts.last?.id, size: size, fills: fills, source: source, clicked: clicked)
+					case .block(let index, let block): MacBlock(block: block, index: index, size: size)
+					}
 				}
-				Text(Self.inline(text)).lineSpacing(3.5)
 			}
-			.padding(.leading, CGFloat(depth) * 18 + 2)
-		case .quote(let text):
-			Text(Self.inline(text)).italic().lineSpacing(3.5).foregroundStyle(Color.quiet).padding(.leading, 13)
-				.overlay(alignment: .leading) { Capsule().fill(Color.accent.opacity(0.7)).frame(width: 3) }
-		case .code(let language, let code, let isNested): CodeBlock(language: language, code: code).padding(.leading, isNested ? 20 : 0)
-		case .table(let rows, let trailing): TableView(rows: rows, trailing: trailing, size: size)
-		case .rule: Rectangle().fill(Color.hair).frame(height: 1).padding(.vertical, 4)
+			.frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
+			.commentsOnWhole(parts.flatMap(\.paths), behind: true)
 		}
-	}
+	#else
+		var body: some View {
+			let blocks = MarkdownBlock.blocks(of: text)
+			VStack(alignment: .leading, spacing: 12) {
+				ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+					view(of: block, isWet: isWet && index == blocks.count - 1).opensToRead(whole ?? text, block: index, from: source)
+				}
+			}
+			.font(.text(size))
+			.foregroundStyle(Color.ink)
+			.frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
+		}
+	#endif
 
-	private static func drying(_ text: AttributedString) -> AttributedString {
-		var text = text
-		let steps = 5
-		var end = text.endIndex
-		for step in 0..<steps {
-			guard let start = text.characters.index(end, offsetBy: -7, limitedBy: text.startIndex) else { break }
-			text[start..<end].foregroundColor = .ink.opacity(0.22 + 0.15 * Double(step))
-			end = start
+	#if os(iOS)
+		@ViewBuilder private func view(of block: MarkdownBlock, isWet: Bool) -> some View {
+			switch block {
+			case .paragraph(let text): Text(isWet ? Self.drying(Self.inline(text)) : Self.inline(text)).lineSpacing(4.5)
+			case .heading(let level, let text):
+				Text(Self.inline(text)).font(.text(level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5, .bold)).foregroundStyle(Self.heading(level)).padding(.top, 7)
+			case .item(let depth, let marker, let text):
+				HStack(alignment: .firstTextBaseline, spacing: 9) {
+					if marker == "•" { Circle().fill(Color.accent.opacity(depth > 0 ? 0.55 : 1)).frame(width: 5.5, height: 5.5).offset(y: -3) } else {
+						Text(marker).font(.mono(size - 2.5, .semibold)).foregroundStyle(Color.accent).frame(minWidth: 19, alignment: .leading)
+					}
+					Text(Self.inline(text)).lineSpacing(3.5)
+				}
+				.padding(.leading, CGFloat(depth) * 18 + 2)
+			case .quote(let text):
+				Text(Self.inline(text)).italic().lineSpacing(3.5).foregroundStyle(Color.quiet).padding(.leading, 13)
+					.overlay(alignment: .leading) { Capsule().fill(Color.accent.opacity(0.7)).frame(width: 3) }
+			case .code(let language, let code, let isNested): CodeBlock(language: language, code: code).padding(.leading, isNested ? 20 : 0)
+			case .table(let rows, let trailing): TableView(rows: rows, trailing: trailing, size: size)
+			case .rule: Rectangle().fill(Color.hair).frame(height: 1).padding(.vertical, 4)
+			}
 		}
-		return text
-	}
+
+		private static func drying(_ text: AttributedString) -> AttributedString {
+			var text = text
+			let steps = 5
+			var end = text.endIndex
+			for step in 0..<steps {
+				guard let start = text.characters.index(end, offsetBy: -7, limitedBy: text.startIndex) else { break }
+				text[start..<end].foregroundColor = .ink.opacity(0.22 + 0.15 * Double(step))
+				end = start
+			}
+			return text
+		}
+	#endif
 
 	/// As in OMP's terminal: a hue for each depth.
 	static func heading(_ level: Int) -> Color { .of(level < 2 ? .magenta : level == 2 ? .yellow : .blue2) }
@@ -215,54 +226,137 @@ private struct CodeBlock: View {
 }
 
 #if os(macOS)
-	/// A block of the conversation as the Mac shows it: its texts are pieces, selected as one with all the others.
-	private struct MacBlock: View {
-		let block: MarkdownBlock
-		let index: Int
+	/// The words of a text between its tables and code, as the Mac shows them: one view that places every paragraph,
+	/// heading, item and quote, each a piece selected with all the others.
+	private struct MacText: View {
+		/// A stretch of words, or a block with a view of its own.
+		enum Part: Identifiable {
+			case words([(index: Int, block: MarkdownBlock)])
+			case block(Int, MarkdownBlock)
+
+			var id: Int {
+				switch self {
+				case .words(let blocks): blocks[0].index
+				case .block(let index, _): index
+				}
+			}
+
+			/// Where its texts stand in their row: each block, or each cell of a table.
+			var paths: [[Int]] {
+				switch self {
+				case .words(let blocks): blocks.map { [$0.index] }
+				case .block(let index, .table(let rows, _)): rows.enumerated().flatMap { line, cells in cells.indices.map { [index, line, $0] } }
+				case .block(let index, _): [[index]]
+				}
+			}
+		}
+
+		let blocks: [(index: Int, block: MarkdownBlock)]
 		let isWet: Bool
 		let size: CGFloat
+		let fills: Bool
 		let source: String?
 		let clicked: (@MainActor () -> Void)?
 		@Environment(\.row) private var row
 
-		private var key: PieceKey { PieceKey(row: row ?? "", path: [index]) }
+		private static let kept = Remembered<[Part]>()
+		private static let letters = Remembered<NSAttributedString>()
 
-		/// Where the texts of a block stand in its row: the block, or each cell of a table.
-		static func paths(of block: MarkdownBlock, at index: Int) -> [[Int]] {
-			guard case .table(let rows, _) = block else { return [[index]] }
-			return rows.enumerated().flatMap { line, cells in cells.indices.map { [index, line, $0] } }
+		/// What is written now changes with every word, and is not kept.
+		static func parts(of text: String, isWet: Bool) -> [Part] { isWet ? split(text) : kept(text) { split(text) } }
+
+		private static func split(_ text: String) -> [Part] {
+			var parts: [Part] = []
+			for (index, block) in MarkdownBlock.blocks(of: text).enumerated() {
+				switch block {
+				case .code, .table: parts.append(.block(index, block))
+				default:
+					if case .words(let blocks)? = parts.last { parts[parts.count - 1] = .words(blocks + [(index, block)]) } else { parts.append(.words([(index, block)])) }
+				}
+			}
+			return parts
 		}
 
 		var body: some View {
-			switch block {
-			case .paragraph(let text): piece(MarkdownView.inline(text), Lettering.text(size), spacing: 4.5, dries: isWet)
-			case .heading(let level, let text):
-				piece(MarkdownView.inline(text), Lettering.text(level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5, .bold), color: MarkdownView.heading(level), spacing: 4.5).padding(.top, 7)
-			case .item(let depth, let marker, let text):
-				// The mark stands on the first line: SwiftUI does not learn the baseline of a view of the platform.
-				let line = Lettering.text(size).ascender - Lettering.text(size).descender
-				HStack(alignment: .top, spacing: 9) {
-					if marker == "•" { Circle().fill(Color.accent.opacity(depth > 0 ? 0.55 : 1)).frame(width: 5.5, height: 5.5).padding(.top, (line - 5.5) / 2) } else {
-						Text(marker).font(.mono(size - 2.5, .semibold)).foregroundStyle(Color.accent).frame(minWidth: 19, alignment: .leading).padding(.top, 2)
-					}
-					piece(MarkdownView.inline(text), Lettering.text(size), spacing: 3.5)
-				}
-				.padding(.leading, CGFloat(depth) * 18 + 2)
-			case .quote(let text):
-				piece(MarkdownView.inline(text), Lettering.text(size).italic, color: .quiet, spacing: 3.5).padding(.leading, 13)
-					.overlay(alignment: .leading) { Capsule().fill(Color.accent.opacity(0.7)).frame(width: 3) }
-			case .code(let language, let code, let isNested):
-				CodeBlock(language: language, code: code, key: key).padding(.leading, isNested ? 20 : 0).commentsOnWhole([[index]])
-			case .table(let rows, let trailing): TableView(rows: rows, trailing: trailing, size: size, block: index).commentsOnWhole(Self.paths(of: block, at: index))
-			case .rule: Rectangle().fill(Color.hair).frame(height: 1).padding(.vertical, 4)
-			}
+			// Read here, so that another size or theme sets the words anew.
+			let look = "\(size)\u{0}\(Look.shared.size)\u{0}\(Look.shared.themes)"
+			PlacedTexts(clicked: clicked) { place(in: $0, look: look) }
 		}
 
-		private func piece(_ styled: AttributedString, _ font: NSFont, color: Color = .ink, spacing: CGFloat, dries: Bool = false) -> some View {
-			let text = Lettering.letters(styled, font: font, color: color)
-			text.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: spacing), range: NSRange(location: 0, length: text.length))
-			if dries { Lettering.drying(text, color: color) }
-			return TextPiece(key: key, text: text, source: source, clicked: clicked)
+		private func place(in room: CGFloat, look: String) -> Placement {
+			var (cells, marks): ([Placement.Cell], [Placement.Mark]) = ([], [])
+			var (y, widest): (CGFloat, CGFloat) = (0, 0)
+			/// A text from `x` on, set as its `kind` of block is; it is as high as it says.
+			func set(_ index: Int, _ kind: String, _ styled: String, _ font: NSFont, color: Color = .ink, spacing: CGFloat, x: CGFloat = 0) -> CGFloat {
+				func made() -> NSMutableAttributedString {
+					let letters = Lettering.letters(MarkdownView.inline(styled), font: font, color: color)
+					letters.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: spacing), range: NSRange(location: 0, length: letters.length))
+					return letters
+				}
+				let letters: NSAttributedString
+				if isWet, index == blocks.last?.index {
+					// The only one that changes with every word.
+					let wet = made()
+					Lettering.drying(wet, color: color)
+					letters = wet
+				} else {
+					letters = Self.letters("\(kind)\u{0}\(look)\u{0}\(styled)", make: made)
+				}
+				let needs = Measurer.room(of: letters, width: max(40, room - x)).size
+				cells.append(.init(key: PieceKey(row: row ?? "", path: [index]), text: letters, source: source, frame: CGRect(x: x, y: y, width: max(40, room - x), height: needs.height)))
+				widest = max(widest, x + needs.width)
+				return needs.height
+			}
+			for (position, (index, block)) in blocks.enumerated() {
+				if position > 0 { y += 12 }
+				switch block {
+				case .paragraph(let text): y += set(index, "paragraph", text, Lettering.text(size), spacing: 4.5)
+				case .heading(let level, let text):
+					y += 7
+					y += set(index, "heading \(level)", text, Lettering.text(level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5, .bold), color: MarkdownView.heading(level), spacing: 4.5)
+				case .item(let depth, let marker, let text):
+					let left = CGFloat(depth) * 18 + 2
+					let line = Lettering.text(size).ascender - Lettering.text(size).descender
+					var x = left + 5.5
+					if marker == "•" { marks.append(.dot(CGRect(x: left, y: y + (line - 5.5) / 2, width: 5.5, height: 5.5), .accent.opacity(depth > 0 ? 0.55 : 1))) } else {
+						let label = NSAttributedString(string: marker, attributes: [.font: Lettering.mono(size - 2.5, .semibold), .foregroundColor: NSColor(Color.accent)])
+						marks.append(.label(label, CGPoint(x: left, y: y + 2)))
+						x = left + max(19, ceil(label.size().width))
+					}
+					y += max(line, set(index, "item", text, Lettering.text(size), spacing: 3.5, x: x + 9))
+				case .quote(let text):
+					let height = set(index, "quote", text, Lettering.text(size).italic, color: .quiet, spacing: 3.5, x: 13)
+					marks.append(.bar(CGRect(x: 0, y: y, width: 3, height: height), .accent.opacity(0.7)))
+					y += height
+				case .rule:
+					marks.append(.bar(CGRect(x: 0, y: y + 4, width: room, height: 1), .hair))
+					y += 9
+				// They have views of their own.
+				case .code, .table: break
+				}
+			}
+			guard !fills else { return Placement(cells: cells, marks: marks, size: CGSize(width: room, height: y)) }
+			// As wide as its longest line: a short message hugs its words.
+			for index in cells.indices { cells[index].frame.size.width = widest - cells[index].frame.minX }
+			return Placement(cells: cells, marks: marks, size: CGSize(width: widest, height: y))
+		}
+	}
+
+	/// A block of the conversation with more than words to it.
+	private struct MacBlock: View {
+		let block: MarkdownBlock
+		let index: Int
+		let size: CGFloat
+		@Environment(\.row) private var row
+
+		var body: some View {
+			switch block {
+			case .code(let language, let code, let isNested):
+				CodeBlock(language: language, code: code, key: PieceKey(row: row ?? "", path: [index])).padding(.leading, isNested ? 20 : 0).commentsOnWhole([[index]])
+			case .table(let rows, let trailing):
+				TableView(rows: rows, trailing: trailing, size: size, block: index).commentsOnWhole(MacText.Part.block(index, block).paths)
+			default: EmptyView()
+			}
 		}
 	}
 #endif

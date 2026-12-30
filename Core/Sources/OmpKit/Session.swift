@@ -65,6 +65,9 @@ public final class Session {
 		return turns
 	}
 
+	/// Opened again after it was let go, in the process that has its conversation now: what the last one refused is over.
+	func goesOn(in pid: Int) { conversation.goesOn(in: Int64(pid)) }
+
 	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
 		platform = SessionPlatform(connection: connection, copy: copy)
 		conversation = Conversation(pid: Int64(pid), sessionId: sessionId, found: sessionId.map(copy.found) ?? .nothing, platform: platform)

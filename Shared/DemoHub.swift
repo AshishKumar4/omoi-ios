@@ -130,8 +130,10 @@
 			return Data("{}".utf8)
 		}
 
-		/// - Parameter phone: with a window started on a phone as well, which takes the phone's size.
-		static func link(phone: Bool = false) -> ScriptedLink {
+		/// - Parameters:
+		///   - phone: with a window started on a phone as well, which takes the phone's size.
+		///   - conversations: its sessions tell their conversations, "s" and their process each: one let go is known again.
+		static func link(phone: Bool = false, conversations: Bool = false) -> ScriptedLink {
 			let now = Date.now.timeIntervalSince1970 * 1000
 			let sessions = """
 				{"t":"sessions","sessions":[{"pid":11,"name":"checkout","tty":"/dev/pts/11","title":"💳 checkout: Fix the retry bug","project":"/home/a/shop","status":"working","doing":"bash","line":"bun test payments","since":\(now - 120_000),"runningAgents":0,"controllable":true,"model":"Opus 5.6"},{"pid":12,"name":"docs","tty":"/dev/pts/12","title":"📚 docs: Read the old pages","project":"/home/a/docs","status":"idle","since":\(now - 3_600_000),"runningAgents":0,"controllable":true}],"theme":{"dark":"titanium","light":"light"}}
@@ -144,7 +146,8 @@
 				\(phone ? #",{"id":"@4","server":"default.100","group":"shop","index":0,"cwd":"/home/a/shop","activeAt":\#(now - 20_000),"layout":"a0a0,44x30,0,0,4","panes":[{"id":"%4","pid":104,"tty":"/dev/pts/4","active":true}]}"# : "")]}
 				"""
 			let ready = #"{"t":"ready","name":"studio","v":1,"features":["terminals"],"home":"/home/a"}"#
-			return ScriptedLink(first: [ready, sessions, terminals], screens: ["%1": log(), "%2": shell(), "%3": top(), "%11": shell(), "%4": phoneShell()])
+			let listed = conversations ? sessions.replacing(/"pid":(\d+)/) { "\($0.output.0),\"sessionId\":\"s\($0.output.1)\"" } : sessions
+			return ScriptedLink(first: [ready, listed, terminals], screens: ["%1": log(), "%2": shell(), "%3": top(), "%11": shell(), "%4": phoneShell()])
 		}
 
 		/// A log as journalctl writes it: times, a service in its color, and what went wrong in yellow.
