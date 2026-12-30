@@ -41,6 +41,65 @@ struct TextPiece: NSViewRepresentable {
 	static func dismantleNSView(_ view: PieceView, coordinator: ()) { view.leave() }
 }
 
+/// Tells how much room a text takes, by one layout for all of them: a layout of its own for each text only to measure it
+/// was half of what a table cost. What it told is kept by the text and the width while memory allows.
+@MainActor enum Measurer {
+	final class Room {
+		let size: CGSize
+		/// Where its first line stands, from its top.
+		let baseline: CGFloat
+		fileprivate init(size: CGSize, baseline: CGFloat) { (self.size, self.baseline) = (size, baseline) }
+	}
+
+	private nonisolated final class Key: NSObject {
+		let text: NSAttributedString
+		let width: CGFloat
+		let lineLimit: Int
+
+		init(_ text: NSAttributedString, _ width: CGFloat, _ lineLimit: Int) { (self.text, self.width, self.lineLimit) = (text, width, lineLimit) }
+
+		override var hash: Int { text.string.hash ^ width.hashValue ^ lineLimit }
+		override func isEqual(_ other: Any?) -> Bool { (other as? Key).map { $0.width == width && $0.lineLimit == lineLimit && $0.text.isEqual(to: text) } ?? false }
+	}
+
+	private static let kept: NSCache<Key, Room> = {
+		let kept = NSCache<Key, Room>()
+		kept.countLimit = 20_000
+		return kept
+	}()
+	private static let content = NSTextContentStorage()
+	private static let box = NSTextContainer(size: .zero)
+	private static let lines: NSTextLayoutManager = {
+		let lines = NSTextLayoutManager()
+		box.lineFragmentPadding = 0
+		lines.textContainer = box
+		content.addTextLayoutManager(lines)
+		return lines
+	}()
+
+	/// - Parameter width: nil for all it wants.
+	static func room(of text: NSAttributedString, width: CGFloat?, lineLimit: Int? = nil) -> Room {
+		let key = Key(text, width ?? -1, lineLimit ?? 0)
+		if let room = kept.object(forKey: key) { return room }
+		let lines = lines
+		box.maximumNumberOfLines = lineLimit ?? 0
+		box.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
+		box.size = CGSize(width: width ?? .greatestFiniteMagnitude, height: 0)
+		content.attributedString = text
+		lines.ensureLayout(for: lines.documentRange)
+		let used = lines.usageBoundsForTextContainer
+		var baseline: CGFloat = 0
+		lines.enumerateTextLayoutFragments(from: lines.documentRange.location, options: [.ensuresLayout]) { fragment in
+			guard let line = fragment.textLineFragments.first else { return true }
+			baseline = fragment.layoutFragmentFrame.minY + line.typographicBounds.minY + line.glyphOrigin.y
+			return false
+		}
+		let room = Room(size: CGSize(width: min(width ?? .greatestFiniteMagnitude, ceil(used.width)), height: ceil(max(used.height, 1))), baseline: baseline)
+		kept.setObject(room, forKey: key)
+		return room
+	}
+}
+
 /// The view of a piece: TextKit lays it out and draws it, with what is selected and what has comments behind the letters.
 final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	private(set) var key = PieceKey(row: "", path: [])
@@ -55,19 +114,12 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	private let container = NSTextContainer(size: .zero)
 	/// The width it was laid out for.
 	private var laid: CGFloat = -1
-	/// Measured for SwiftUI apart from what is drawn: SwiftUI asks for other widths than the one it then gives.
-	private let measuring = NSTextContentStorage()
-	private let measurer = NSTextLayoutManager()
-	private let measured = NSTextContainer(size: .zero)
-	private var sizes: [CGFloat: CGSize] = [:]
 
 	override init(frame: NSRect) {
 		super.init(frame: frame)
-		for (storage, layout, box) in [(content, lines, container), (measuring, measurer, measured)] {
-			box.lineFragmentPadding = 0
-			layout.textContainer = box
-			storage.addTextLayoutManager(layout)
-		}
+		container.lineFragmentPadding = 0
+		lines.textContainer = container
+		content.addTextLayoutManager(lines)
 		setAccessibilityRole(.staticText)
 	}
 
@@ -84,13 +136,10 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 		}
 		self.source = source
 		guard wraps != self.wraps || lineLimit != self.lineLimit || !text.isEqual(to: self.text) else { return }
-		(self.text, self.wraps, self.lineLimit, laid, sizes) = (text, wraps, lineLimit, -1, [:])
-		for box in [container, measured] {
-			box.maximumNumberOfLines = lineLimit ?? 0
-			box.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
-		}
+		(self.text, self.wraps, self.lineLimit, laid) = (text, wraps, lineLimit, -1)
+		container.maximumNumberOfLines = lineLimit ?? 0
+		container.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
 		content.attributedString = text
-		measuring.attributedString = text
 		setAccessibilityValue(text.string)
 		needsDisplay = true
 		window?.invalidateCursorRects(for: self)
@@ -105,18 +154,8 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	// MARK: Layout
 
 	/// Its size for `width`: as wide as its longest line there, so that a text that does not fill the room hugs it, as
-	/// SwiftUI's text does.
-	func fit(width: CGFloat?) -> CGSize {
-		let room = width.flatMap { $0.isFinite && wraps ? $0 : nil }
-		let key = room ?? -1
-		if let size = sizes[key] { return size }
-		measured.size = CGSize(width: room ?? .greatestFiniteMagnitude, height: 0)
-		measurer.ensureLayout(for: measurer.documentRange)
-		let used = measurer.usageBoundsForTextContainer
-		let size = CGSize(width: min(room ?? .greatestFiniteMagnitude, ceil(used.width)), height: ceil(max(used.height, 1)))
-		sizes[key] = size
-		return size
-	}
+	/// SwiftUI's text does. SwiftUI asks for other widths than the one it then gives, so what is drawn is laid out apart.
+	func fit(width: CGFloat?) -> CGSize { Measurer.room(of: text, width: width.flatMap { $0.isFinite && wraps ? $0 : nil }, lineLimit: lineLimit).size }
 
 	/// Laid out for the width it has, before anything is drawn or found in it.
 	private func layNow() { lay(wraps ? bounds.width : .greatestFiniteMagnitude) }
@@ -126,11 +165,6 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 		laid = width
 		container.size = CGSize(width: width, height: 0)
 		lines.ensureLayout(for: lines.documentRange)
-	}
-
-	override func setFrameSize(_ size: NSSize) {
-		super.setFrameSize(size)
-		lay(wraps ? size.width : .greatestFiniteMagnitude)
 	}
 
 	/// Its baselines, for the marks of a list and the cells of a line to stand on.

@@ -170,11 +170,12 @@ private struct CodeBlock: View {
 			.background(Color.raised.opacity(0.6))
 			let spacing = shape.spacing
 			#if os(macOS)
-				let text = TextPiece(key: key ?? PieceKey(row: "", path: []), text: Self.letters(shown, language: language, spacing: spacing), source: "the code", wraps: shape.breaks).padding(12)
+				let letters = Self.letters(shown, language: language, spacing: spacing)
+				PlacedTexts { [key = key ?? PieceKey(row: "", path: [])] in Self.placed(letters, key: key, breaks: shape.breaks, in: $0) }
 			#else
 				let text = Text(Self.paint(shown, language: language)).font(.code).lineSpacing(spacing).padding(12)
+				if shape.breaks { text.frame(maxWidth: .infinity, alignment: .leading) } else { ScrollView(.horizontal) { text.fixedSize() }.scrollIndicators(.hidden).fadesAtSide() }
 			#endif
-			if shape.breaks { text.frame(maxWidth: .infinity, alignment: .leading) } else { ScrollView(.horizontal) { text.fixedSize() }.scrollIndicators(.hidden).fadesAtSide() }
 			if shown.count < code.count {
 				Button("Show all \(lines) lines") { reveal { isOpen = true } }.font(.text(13, .semibold)).foregroundStyle(Color.accent).buttonStyle(.plain).padding([.horizontal, .bottom], 12)
 			}
@@ -187,11 +188,21 @@ private struct CodeBlock: View {
 
 		/// The code painted and set, once for its words, language and spacing.
 		@MainActor static func letters(_ code: String, language: String, spacing: CGFloat) -> NSAttributedString {
-			lettered("\(language)\u{0}\(spacing)\u{0}\(code)") {
+			lettered("\(language)\u{0}\(spacing)\u{0}\(Look.shared.themes)\u{0}\(Look.shared.size)\u{0}\(code)") {
 				let text = Lettering.letters(code.painted(as: Language(language)), font: Lettering.mono(12.5), color: .ink, codeSize: 12.5)
 				text.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: spacing, breaks: .byCharWrapping), range: NSRange(location: 0, length: text.length))
 				return text
 			}
+		}
+
+		/// The code in the room it has: all of a line that does not break scrolls into sight.
+		@MainActor private static func placed(_ letters: NSAttributedString, key: PieceKey, breaks: Bool, in room: CGFloat) -> Placement {
+			let set = Measurer.room(of: letters, width: breaks ? room - 24 : nil).size
+			// A line set in exactly its own width can break by a rounding.
+			let frame = CGRect(x: 12, y: 12, width: breaks ? room - 24 : set.width + 2, height: set.height)
+			let cell = Placement.Cell(key: key, text: letters, source: "the code", frame: frame)
+			let (size, whole) = (CGSize(width: room, height: set.height + 24), CGSize(width: frame.maxX + 12, height: set.height + 24))
+			return whole.width <= room ? Placement(cells: [cell], size: size) : Placement(cells: [], size: size, rest: (0, Placement(cells: [cell], size: whole)))
 		}
 	#else
 		@MainActor private static let paints = Remembered<AttributedString>()
