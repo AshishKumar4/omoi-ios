@@ -171,12 +171,6 @@ jobs:
           CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/pictures" 2>&1 | tail -60
           ls -la out/pictures | head -60
 
-      - name: The window on the runner's screen, with its real toolbar
-        continue-on-error: true
-        run: |
-          system_profiler SPDisplaysDataType | grep -E "Resolution|Display Type" || true
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/shots" screen 2>&1 | grep -E "wrote|screencapture" | tail -20
-
       - name: How a long conversation scrolls
         if: inputs.version == ''
         timeout-minutes: 10
