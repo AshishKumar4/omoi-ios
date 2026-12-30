@@ -36,13 +36,13 @@ struct DeskCommands: Commands {
 			Button("Reopen Closed Part") { workspace?.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(workspace?.canReopen != true)
 			Divider()
 			// What the part with the keyboard shows ends on the computer, with Undo for a while.
-			Button(focus?.terminal != nil ? "Close Terminal" : "End Session") { closeShown() }.disabled(shownEntry == nil)
+			Button(focus?.terminal != nil ? "Close Terminal" : "End Session") { closeShown() }.disabled(focus?.entry == nil)
 		}
 		CommandGroup(after: .pasteboard) {
 			Divider()
-			Button("Find…") { workspace?.ask(.open) }.keyboardShortcut("f").disabled(workspace?.focused?.item == nil)
-			Button("Find Next") { workspace?.ask(.next) }.keyboardShortcut("g").disabled(workspace?.focused?.item == nil)
-			Button("Find Previous") { workspace?.ask(.previous) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(workspace?.focused?.item == nil)
+			Button("Find…") { workspace?.ask(.open) }.keyboardShortcut("f").disabled(workspace?.showing?.item == nil)
+			Button("Find Next") { workspace?.ask(.next) }.keyboardShortcut("g").disabled(workspace?.showing?.item == nil)
+			Button("Find Previous") { workspace?.ask(.previous) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(workspace?.showing?.item == nil)
 		}
 		CommandGroup(replacing: .sidebar) {
 			Button(workspace?.sidebar == .hidden ? "Show Sidebar" : "Hide Sidebar") { workspace?.toggleSidebar() }.keyboardShortcut("b").disabled(workspace == nil)
@@ -106,19 +106,8 @@ struct DeskCommands: Commands {
 
 	private var focus: Focus? { workspace.map { Focus(desk: desk, workspace: $0) } }
 
-	/// What the part with the keyboard shows, exactly: the session it follows, or its terminal.
-	private var shownEntry: Lineup.Entry? {
-		guard let focus, let computer = focus.computer else { return nil }
-		// Only the very one the part was opened for: a conversation that is gone is not replaced by another in its process.
-		if let session = focus.session, case .session(_, let conversation, let pid)? = focus.item, conversation.map({ $0 == session.sessionId }) ?? (session.pid == pid) {
-			return Lineup.Entry(computer: computer, kind: .session(session))
-		}
-		if let terminal = focus.terminal { return Lineup.Entry(computer: computer, kind: .terminal(terminal)) }
-		return nil
-	}
-
 	private func closeShown() {
-		guard let entry = shownEntry else { return }
+		guard let entry = focus?.entry else { return }
 		desk.closing.close(entry, undo: NSApp.keyWindow?.undoManager)
 	}
 
@@ -140,7 +129,7 @@ struct DeskCommands: Commands {
 	private var hasLive: Bool { desk.computers.contains { $0.remote.isCurrent } }
 	private var hasTerminals: Bool { desk.computers.contains { $0.remote.isCurrent && $0.remote.features.contains("terminals") } }
 
-	private var showsTerminal: Bool { workspace?.focused?.showsTerminal == true }
+	private var showsTerminal: Bool { workspace?.showing?.showsTerminal == true }
 
 	private var canShowTerminal: Bool {
 		guard let focus, let session = focus.session else { return false }
@@ -202,7 +191,7 @@ struct DeskCommands: Commands {
 	private func nextNeedingYou() {
 		let needs = Lineup(desk.computers).needsYou
 		guard !needs.isEmpty, let workspace else { return }
-		let here = workspace.focused?.item.flatMap { item in needs.firstIndex { $0.matches(item) } }
+		let here = workspace.showing?.item.flatMap { item in needs.firstIndex { $0.matches(item) } }
 		workspace.open(needs[here.map { ($0 + 1) % needs.count } ?? 0].item)
 	}
 }

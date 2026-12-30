@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes(), closingIsExact()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -262,6 +262,59 @@ import SwiftUI
 		if sent("end", nil) != 0 { failed.append("\(sent("end", nil)) ends went out") }
 		guard failed.isEmpty else { return fail("exact", failed.joined(separator: "; ")) }
 		print("check exact: ok")
+		return true
+	}
+
+	/// What a part shows is one thing for all: with terminal A open and B only looked at through the sidebar's keys, the
+	/// title and File > Close are B's. A part dragged away whose place shows something else by the drop stays; one that
+	/// still shows it leaves. A close sent and not answered yet refuses a second one.
+	private static func oneThingShows() -> Bool {
+		let (window, workspace, link) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("shows", "no desk") }
+		Closing.seconds = (quiet: 30, busy: 30)
+		defer { Closing.seconds = (quiet: 6, busy: 10) }
+		var failed: [String] = []
+		let a = Item.terminal(computer: computer.id, id: "@1")
+		guard let b = Lineup([computer]).terminals.first(where: { $0.item != a }) else { return fail("shows", "no second terminal") }
+
+		workspace.preview = b.item
+		settle(window)
+		let focus = Focus(desk: desk, workspace: workspace)
+		if focus.item != b.item || focus.title != b.name { failed.append("the menus show \(focus.title) while the part shows \(b.name)") }
+		if let entry = focus.entry { desk.closing.close(entry, undo: nil) }
+		if desk.closing.pending.map(\.item) != [b.item] { failed.append("File > Close closed \(desk.closing.pending.map(\.name)) in place of \(b.name)") }
+		desk.closing.cancelAll()
+		workspace.preview = nil
+		settle(window)
+
+		// The source shows another terminal by the drop: it stays where it is.
+		workspace.split(.across)
+		guard let source = workspace.parts.first(where: { $0.item == a }), let target = workspace.parts.first(where: { $0.id != source.id }) else { return fail("shows", "no two parts") }
+		let dragged = source.visit
+		workspace.open(b.item, in: source.id, replacing: a)
+		workspace.move(dragged, from: (workspace, source.id), to: target.id, on: nil)
+		if !workspace.parts.contains(where: { $0.id == source.id && $0.item == b.item }) { failed.append("a part that showed another by the drop left") }
+		if !workspace.parts.contains(where: { $0.id == target.id && $0.item == a }) { failed.append("the drop did not show it") }
+		// It still shows it: it leaves.
+		let again = workspace.parts.first { $0.id == source.id }?.visit ?? dragged
+		workspace.move(again, from: (workspace, source.id), to: target.id, on: .right)
+		if workspace.parts.contains(where: { $0.id == source.id }) { failed.append("a moved part stayed in its place") }
+		settle(window)
+
+		// Sent and not answered: a second close is refused.
+		Closing.seconds = (quiet: 0.3, busy: 0.3)
+		link.hold("terminal")
+		guard let logs = Lineup([computer]).terminals.first(where: { $0.item == a }) else { return fail("shows", "no terminal logs") }
+		desk.closing.close(logs, undo: nil)
+		settle(window)
+		settle(window)
+		desk.closing.close(logs, undo: nil)
+		if !desk.closing.pending.isEmpty { failed.append("a second close went in before the computer answered the first") }
+		link.letGo()
+		settle(window)
+		guard failed.isEmpty else { return fail("shows", failed.joined(separator: "; ")) }
+		print("check shows: ok")
 		return true
 	}
 

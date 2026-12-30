@@ -56,6 +56,8 @@ import OmpKit
 	static var seconds = (quiet: 6.0, busy: 10.0)
 
 	private(set) var pending: [Pending] = []
+	/// Sent to the computer and not answered yet: a second close of the same is refused meanwhile too.
+	private var ending: [Pending] = []
 	private(set) var ended: [Ended] = []
 	/// Why the last end, or a resume, did not come about, until it is read.
 	var problem: String?
@@ -85,7 +87,7 @@ import OmpKit
 			busy = terminal.command != nil
 		}
 		// Once is enough: a second close of the same would end it twice, and Undo one of them only.
-		guard !pending.contains(where: { $0.computer === computer && $0.isSame(as: what) }) else { return }
+		guard !(pending + ending).contains(where: { $0.computer === computer && $0.isSame(as: what) }) else { return }
 		let closed = Pending(
 			computer: computer, item: entry.item, name: entry.name, wasBusy: busy, what: what,
 			until: .now + .seconds(busy ? Self.seconds.busy : Self.seconds.quiet), connection: computer.remote.connections, undo: undo)
@@ -139,7 +141,11 @@ import OmpKit
 		let closed = pending.remove(at: index)
 		timers[id] = nil
 		forget(closed)
-		defer { closed.computer.hidden.remove(closed.item) }
+		ending.append(closed)
+		defer {
+			ending.removeAll { $0.id == closed.id }
+			closed.computer.hidden.remove(closed.item)
+		}
 		let remote = closed.computer.remote
 		guard remote.isCurrent, remote.connections == closed.connection, isStill(closed) else {
 			problem = "\(closed.name) has changed meanwhile and was left running."

@@ -180,6 +180,13 @@ indirect enum Arrangement: Codable, Hashable {
 	var parts: [Part] { layout.parts }
 	var focused: Part? { parts.first { $0.id == focus } }
 
+	/// What a part shows now: in the part with the keyboard, what the sidebar's keys look at, without it being opened.
+	/// The part, the title, the toolbar, the menus and closing all read it here, so they never act on another.
+	func showing(_ part: Part) -> Visit { part.id == focus && preview != nil ? Visit(item: preview) : part.visit }
+
+	/// What the part with the keyboard shows now.
+	var showing: Visit? { focused.map { showing($0) } }
+
 	/// The user went into the part: what it shows is theirs to size and type into.
 	func enter(_ part: UUID) {
 		if restored.contains(part) { restored.remove(part) }
@@ -320,6 +327,15 @@ indirect enum Arrangement: Codable, Hashable {
 		return true
 	}
 
+	/// A part dragged here from its place, in this window or another: it shows here, and leaves its old place only once
+	/// it is here and if it still shows what was dragged.
+	func move(_ visit: Visit, from source: (workspace: Workspace, id: UUID), to id: UUID, on side: Side?) {
+		// Onto itself: nothing moves.
+		guard source.workspace !== self || source.id != id else { return }
+		let stillShows = source.workspace.parts.first { $0.id == source.id }.map { $0.item == visit.item && $0.showsTerminal == visit.showsTerminal } ?? false
+		if place(visit, at: id, on: side), stillShows { source.workspace.remove(source.id) }
+	}
+
 	/// The pane of a terminal the user gave the keyboard in a part: kept with it, also when it moves.
 	func choose(_ pane: Terminal.Pane.Named?, in id: UUID) {
 		guard let part = parts.first(where: { $0.id == id }), part.pane != pane else { return }
@@ -395,9 +411,11 @@ indirect enum Arrangement: Codable, Hashable {
 	func toggleZoom() { zoomed = zoomed == nil && parts.count > 1 ? focus : nil }
 
 	/// The session in the part with the keyboard shows its terminal, or its conversation again.
+	/// Of what the part shows: a previewed session opens with it.
 	func toggleTerminal() {
-		guard let part = focused, case .session = part.item else { return }
-		show(Visit(item: part.item, showsTerminal: !part.showsTerminal), in: part.id)
+		guard let part = focused, let visit = showing, case .session = visit.item else { return }
+		preview = nil
+		show(Visit(item: visit.item, showsTerminal: !visit.showsTerminal), in: part.id)
 	}
 
 	func setShare(_ path: [Bool], _ share: Double) { layout = layout.sharing(path, min(max(share, 0.15), 0.85)) }
@@ -415,7 +433,7 @@ indirect enum Arrangement: Codable, Hashable {
 	/// The entry after or before the one in the part with the keyboard, in the order of the sidebar.
 	func step(_ by: Int, in all: [Lineup.Entry]) {
 		guard !all.isEmpty else { return }
-		let here = focused?.item.flatMap { item in all.firstIndex { $0.matches(item) } }
+		let here = showing?.item.flatMap { item in all.firstIndex { $0.matches(item) } }
 		open(all[here.map { ($0 + by + all.count) % all.count } ?? (by > 0 ? 0 : all.count - 1)].item)
 	}
 	func toggleSlimSidebar() { sidebar = sidebar == .slim ? .full : .slim }

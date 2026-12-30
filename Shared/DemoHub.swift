@@ -32,6 +32,19 @@
 		/// A frame of the computer, as it changes: for the checks of the Mac app.
 		func push(_ frame: String) { yield(Data(frame.utf8)) }
 
+		/// The answers to these ops wait until they are let go: what the app does before the computer answered.
+		private let held = Mutex<(ops: Set<String>, answers: [Data])>((ops: [], answers: []))
+
+		func hold(_ op: String) { _ = held.withLock { $0.ops.insert(op) } }
+
+		func letGo() {
+			let answers = held.withLock { held in
+				defer { held = (ops: [], answers: []) }
+				return held.answers
+			}
+			for answer in answers { yield(answer) }
+		}
+
 		private func yield(_ frame: Data) {
 			let waiting = queue.withLock { queue in
 				defer { queue.waiting = nil }
@@ -54,7 +67,13 @@
 				}
 			} else if let id = frame["id"] as? String {
 				let data = frame["op"] as? String == "terminal" && frame["do"] as? String == "bindings" ? Scripted.bindings : "{}"
-				yield(Data(#"{"t":"result","id":"\#(id)","data":\#(data)}"#.utf8))
+				let answer = Data(#"{"t":"result","id":"\#(id)","data":\#(data)}"#.utf8)
+				let isHeld = held.withLock { held in
+					guard let op = frame["op"] as? String, held.ops.contains(op) else { return false }
+					held.answers.append(answer)
+					return true
+				}
+				if !isHeld { yield(answer) }
 			}
 		}
 

@@ -52,7 +52,7 @@ struct Sidebar: View {
 			.onKeyPress(.delete, phases: .down) { _ in closeCursor(in: lineup) }
 			.onKeyPress(.deleteForward, phases: .down) { _ in closeCursor(in: lineup) }
 			.onChange(of: hasKeyboard) {
-				if hasKeyboard, cursor == nil { cursor = workspace.focused?.item ?? lineup.all.first?.item }
+				if hasKeyboard, cursor == nil { cursor = workspace.showing?.item ?? lineup.all.first?.item }
 				if !hasKeyboard { workspace.preview = nil }
 			}
 			.onChange(of: workspace.sidebarAsked) { hasKeyboard = true }
@@ -184,7 +184,7 @@ struct Sidebar: View {
 
 	/// Where the row's item is open: in the part with the keyboard, in another part, or nowhere.
 	private func place(of entry: Lineup.Entry) -> EntryRow.Place {
-		let parts = workspace.parts.filter { $0.item.map(entry.matches) == true }
+		let parts = workspace.parts.filter { workspace.showing($0).item.map(entry.matches) == true }
 		if parts.contains(where: { $0.id == workspace.focus }) { return .focused }
 		return parts.isEmpty ? .closed : .open
 	}
@@ -452,6 +452,6 @@ private struct UsageFooter: View {
 extension Workspace {
 	/// The computer of what has the keyboard, or the first one that is live.
 	func focusedComputer(in desk: Desk) -> String {
-		focused?.item?.computer ?? desk.computers.first { $0.remote.isCurrent }?.id ?? desk.computers.first?.id ?? Place.here.id
+		showing?.item?.computer ?? desk.computers.first { $0.remote.isCurrent }?.id ?? desk.computers.first?.id ?? Place.here.id
 	}
 }

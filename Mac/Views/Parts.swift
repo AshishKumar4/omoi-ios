@@ -91,7 +91,7 @@ struct PartPane: View {
 	private var isRestored: Bool { workspace.restored.contains(part.id) }
 	/// What the sidebar's keys look at shows here, in the part with the keyboard, without being opened.
 	private var preview: Item? { isFocused ? workspace.preview : nil }
-	private var item: Item? { preview ?? part.item }
+	private var item: Item? { workspace.showing(part).item }
 	private var computer: Computer? { item.flatMap { desk.computer($0.computer) } }
 
 	/// The pointer is over the part: a part alone shows its header then.
@@ -268,9 +268,7 @@ private struct EdgeDrop: ViewModifier {
 			.onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
 			.onDrop(of: [.plainText], delegate: Delegate(size: size, desk: desk, side: $side) { dragged, side in
 				if let moving = dragged.part {
-					// Onto itself: nothing moves. The part leaves its place only once it is in the new one.
-					guard moving.workspace !== workspace || moving.id != part, moving.workspace.parts.contains(where: { $0.id == moving.id }) else { return }
-					if workspace.place(dragged.visit, at: part, on: side) { moving.workspace.remove(moving.id) }
+					workspace.move(dragged.visit, from: moving, to: part, on: side)
 				} else {
 					workspace.place(dragged.visit, at: part, on: side)
 				}
