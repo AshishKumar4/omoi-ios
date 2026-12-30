@@ -406,8 +406,11 @@ public final class Remote {
 	/// one follow at a time. Each change of the list applies it to every open session, so one that comes back in the
 	/// list is followed again whenever that is.
 	///
-	/// A follow the computer refused or closed is tried again after a wait that doubles each time, up to half a minute:
-	/// a computer that has as many sessions open for this app as it allows is not asked again and again.
+	/// A follow that did not take is tried again after a wait that doubles each time, up to half a minute: refused or
+	/// closed by the computer (one that has as many sessions open for this app as it allows), broken while this
+	/// connection still counts as live, or answered and closed before the session told anything. A follow counts as taken
+	/// once the session tells something after its answer (`Session.receive`), and only then does the wait start over:
+	/// following again at once went round and round, at the speed of the link, after a follow that kept ending.
 	private func follow(_ session: Session) {
 		guard open[session.pid] === session, isCurrent, list[session.pid] != nil, !session.isCurrent, !session.isFollowed else { return }
 		session.isFollowed = true
@@ -416,9 +419,11 @@ public final class Remote {
 			if open[session.pid] === session, isCurrent, list[session.pid] != nil, !session.isCurrent {
 				do {
 					try await session.follow()
-					(session.refusals, session.notBefore) = (0, nil)
+					// Answered, and not followed any more already.
+					if !session.isCurrent { session.refused() }
 				} catch LinkError.disconnected {
-					// The next connection's list follows it again.
+					// The next connection's list follows it again; while this one still counts as live, after a wait.
+					if isCurrent { session.refused() }
 				} catch { session.refused() }
 			}
 			session.isFollowed = false
@@ -482,7 +487,9 @@ public final class Remote {
 		case .closed(let pid):
 			guard let session = open[pid] else { return }
 			session.interrupted()
-			// A follow on its way hears it too; after a refusal the next one waits.
+			// The computer stopped following it: the next follow waits, longer each time unless the session told something
+			// in between. A follow on its way hears it too.
+			session.refused()
 			follow(session)
 		}
 	}
