@@ -463,29 +463,36 @@ import SwiftUI
 		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
 		guard paper.frame.height > 2000 else { return fail("end", "the conversation is \(Int(paper.frame.height)) high, too short to tell") }
 		guard left < 40 else { return fail("end", "it opened \(Int(left)) above its end") }
-		// A reply that grows in small steps, two of them now and then within one frame; the to-dos coming above the message
-		// field halfway; a tail that shrinks as the thinking folds: the end is followed throughout, the button never shows.
+		// What the owner sees, not a flag: after every step the last line of the live reply is inside the visible rect.
+		// A reply that grows in small steps, two of them now and then within one frame, with a table and code that take
+		// their height after layout; the status of seven working agents twice a second; the to-dos coming halfway; the
+		// thinking folding at step 20. The position says the bottom edge from the start: asking for it again moves nothing.
 		var text = ""
+		let agents = (1...7).map { #"{"id":"Agent\#($0)","name":"task","status":"running","task":"Part \#($0)","doing":"bash"}"# }.joined(separator: ",")
 		func grow(_ step: Int) {
-			text += "Line \(step) of a reply that grows while it is read.\n\n"
+			text += step % 6 == 0
+				? "| file | before | after |\n|---|---|---|\n| resize.test.ts | \(step) s | 0.4 s |\n\n```swift\nlet pool = try await sharedPool()\n```\n\n"
+				: "Line \(step) of a reply that grows while it is read.\n\n"
 			let thinking = String(repeating: "It weighs the pool against a fresh one per test. ", count: 12)
 			remote.demo(11, reply: step < 20 ? [(.thinking, thinking), (.text, text)] : [(.text, text)])
 		}
-		for step in 1...30 {
+		func working(todos: Bool) {
+			let list = todos ? #","todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]"# : ""
+			remote.demo(11, status: #"{\#(status),"working":true,"agents":[\#(agents)]\#(list)}"#)
+		}
+		for step in 1...36 {
 			grow(step)
-			if step == 10 {
-				remote.demo(11, status: #"{\#(status),"working":true,"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]}"#)
-			}
+			if step % 2 == 0 { working(todos: step >= 10) }
 			// Every third step comes in the same frame as the one before.
 			guard step % 3 != 2 else { continue }
 			for _ in 0..<3 {
 				window.displayIfNeeded()
 				RunLoop.main.run(until: .now + 0.05)
 			}
-			guard left < 40 else { return fail("end", "at step \(step) of the reply it is \(Int(left)) above its end") }
+			guard left < 12 else { return fail("end", "at step \(step) the last line is \(Int(left)) below the visible rect") }
 		}
 		settle(window)
-		guard left < 40 else { return fail("end", "after the reply it is \(Int(left)) above its end") }
+		guard left < 12 else { return fail("end", "after the reply the last line is \(Int(left)) below the visible rect") }
 
 		// One real scroll up: the reader leaves the end, and stays where they are while more comes.
 		let clip = scroll.contentView
@@ -494,8 +501,9 @@ import SwiftUI
 		settle(window)
 		let read = clip.bounds.minY
 		guard left > 300 else { return fail("end", "a scroll up did not leave the end (\(Int(left)) above it)") }
-		for step in 31...45 {
+		for step in 37...50 {
 			grow(step)
+			if step % 2 == 0 { working(todos: true) }
 			window.displayIfNeeded()
 			RunLoop.main.run(until: .now + 0.05)
 		}

@@ -94,6 +94,8 @@ struct Transcript: View {
 	let jump: Int
 	let openAgent: (String) -> Void
 	@State private var position = ScrollPosition(edge: .bottom)
+	/// Where it is read, as the scroll view told last.
+	@State private var place: Place?
 	@State private var turned: Set<String> = []
 	@State private var isLoading = false
 	@Environment(\.accessibilityReduceMotion) private var still
@@ -109,6 +111,8 @@ struct Transcript: View {
 		var room: CGFloat
 		/// How far down it is read.
 		var offset: CGFloat
+		/// How far down the end shows at the bottom of the room.
+		var end: CGFloat
 		var isAtEnd: Bool
 	}
 
@@ -134,8 +138,10 @@ struct Transcript: View {
 		.scrollIndicators(.automatic)
 		.environment(\.reveal, still ? Reveal(run: { _, change in change() }) : Reveal())
 		.onScrollGeometryChange(for: Place.self) { @Sendable geometry in
-			Place(height: geometry.contentSize.height, room: geometry.containerSize.height, offset: geometry.contentOffset.y, isAtEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40)
+			let end = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+			return Place(height: geometry.contentSize.height, room: geometry.containerSize.height, offset: geometry.contentOffset.y, end: end, isAtEnd: geometry.contentOffset.y >= end - 40)
 		} action: { old, new in
+			place = new
 			// Only the reader leaves the end: by scrolling up while nothing grows and the room stays. The end in sight is the
 			// end, however it got there. Anything else changes nothing: a reply that grows in steps is behind its end in
 			// between, while the way there is under way, as after a tail that folds or a message field that grows.
@@ -150,9 +156,13 @@ struct Transcript: View {
 		.onChange(of: jump) { goToEnd(animated: true) }
 	}
 
+	/// To the point where the end shows, not to the edge: the bottom edge asked for again, while the position still says
+	/// it, is no change for SwiftUI, and nothing moved.
 	private func goToEnd(animated: Bool) {
 		isAtEnd = true
-		withAnimation(animated && !still ? .smooth(duration: 0.25) : nil) { position.scrollTo(edge: .bottom) }
+		withAnimation(animated && !still ? .smooth(duration: 0.25) : nil) {
+			if let place { position.scrollTo(y: max(place.end, 0)) } else { position.scrollTo(edge: .bottom) }
+		}
 	}
 
 	/// Earlier entries come above the first one once the reader is there; the one that was first stays in its place, and
