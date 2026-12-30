@@ -659,6 +659,22 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The row the reader sees begin, and how far below the top of the sight: what holds the place.
 	var readerRow: Anchor? { top() }
 
+	/// What the table shows that is not one view for each row, where the row stands and as high as it is: rows drawn over
+	/// each other. For the checks.
+	var piled: [String] {
+		var seen: Set<Int> = []
+		return table.subviews.compactMap { view in
+			guard view is NSTableRowView, !view.isHidden else { return nil }
+			let row = table.row(for: view)
+			guard row >= 0, row < items.count else { return "a view of no row at \(Int(view.frame.minY)), \(Int(view.frame.height)) high" }
+			guard seen.insert(row).inserted else { return "row \(row) has two views" }
+			let place = table.rect(ofRow: row)
+			if abs(place.minY - view.frame.minY) > 1 || abs(place.height - view.frame.height) > 1 { return "row \(row) is drawn at \(Int(view.frame.minY)), \(Int(view.frame.height)) high, and stands at \(Int(place.minY)), \(Int(place.height)) high" }
+			if place.intersects(contentView.bounds), !isMeasured(row) { return "row \(row) in sight has a guessed height" }
+			return nil
+		}
+	}
+
 	/// How far below the top of the sight a row begins.
 	func offset(of id: String) -> CGFloat? { items.firstIndex { $0.id == id }.map { table.rect(ofRow: $0).minY - contentView.bounds.minY } }
 
