@@ -58,6 +58,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The reader reads the end: what comes is followed. Only the reader's own scrolling changes it: growth, shrinking,
 	/// a new size or a reload never do.
 	private var isFollowing = true
+	/// Whether it follows the end: when it does not, the conversation shows "Live" or "Latest".
+	var followsEnd: Bool { isFollowing }
+	/// A jump to the end under way: where it began, and when. Each of its frames aims at where the end is then.
+	private var glide: (from: CGFloat, start: ContinuousClock.Instant, timer: Timer)?
 	private var jumped = 0
 	private var isObserving = false
 	/// From the session given to the rows in sight measured and laid out.
@@ -111,7 +115,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		contentView.postsBoundsChangedNotifications = true
 		NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
 		// The scroller, dragged by the reader.
-		NotificationCenter.default.addObserver(self, selector: #selector(readerMoved), name: NSScrollView.didLiveScrollNotification, object: self)
+		NotificationCenter.default.addObserver(self, selector: #selector(readerDragged), name: NSScrollView.didLiveScrollNotification, object: self)
 		table.postsFrameChangedNotifications = true
 		NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: table)
 		NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSTableView.columnDidResizeNotification, object: table)
@@ -124,6 +128,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	func show(_ session: Session, in environment: EnvironmentValues, openAgent: @escaping (String) -> Void, tellsEnd: @escaping (Bool) -> Void) {
 		if self.session !== session {
+			stopGlide()
 			(self.session, items, heights, turned, isFollowing) = (session, [], [:], [], true)
 			loadingOlder?.cancel()
 			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
@@ -203,7 +208,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			let changed = IndexSet(next.indices.filter { before[$0].version != next[$0].version })
 			guard !changed.isEmpty else { return }
 			for row in changed {
-				(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? Cell)?.show(content(of: next[row]))
+				(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? Cell)?.show(content(of: next[row], shown: true))
 			}
 			still { table.noteHeightOfRows(withIndexesChanged: changed) }
 		} else {
@@ -221,18 +226,22 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private func showAgain() {
 		table.enumerateAvailableRowViews { rowView, row in
 			guard row < items.count else { return }
-			(rowView.view(atColumn: 0) as? Cell)?.show(content(of: items[row]))
+			(rowView.view(atColumn: 0) as? Cell)?.show(content(of: items[row], shown: true))
 		}
 	}
 
-	private func content(of item: Item) -> AnyView {
+	/// - Parameter shown: in a row of the list, not in the sizer: the end's row tells its height from there.
+	private func content(of item: Item, shown isInRow: Bool = false) -> AnyView {
 		let shown: AnyView
 		switch item {
 		case .older: shown = AnyView(ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 8))
 		case .row(let row): shown = AnyView(RowView(row: row, context: context))
 		case .tail:
 			guard let session else { return AnyView(EmptyView()) }
-			shown = AnyView(VStack(alignment: .leading, spacing: 13) { LiveTail(session: session, isAtEnd: isFollowing) })
+			// What LiveTail shows changes with more than the end's version tells ("Thinking" after a tool's result, where a
+			// waiting message stands): its own height says when the row must take another.
+			let tail = VStack(alignment: .leading, spacing: 13) { LiveTail(session: session, isAtEnd: isFollowing) }.fixedSize(horizontal: false, vertical: true)
+			shown = isInRow ? AnyView(tail.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] in self?.tailMeasured($0) }) : AnyView(tail)
 		}
 		return AnyView(
 			shown
@@ -264,7 +273,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		asked += 1
 		defer { asked -= 1 }
 		let cell = tableView.makeView(withIdentifier: Cell.name, owner: self) as? Cell ?? Cell()
-		cell.show(content(of: items[row]))
+		cell.show(content(of: items[row], shown: true))
 		return cell
 	}
 
@@ -278,6 +287,20 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if case .tail = item { return measure(row) }
 		refineSoon()
 		return guess(item, width: rowWidth)
+	}
+
+	/// The end's row as it is laid out shows something of another height than the row has: the row takes it, on the next
+	/// turn, outside any layout of the table or its rows.
+	private func tailMeasured(_ height: CGFloat) {
+		DispatchQueue.main.async { [weak self] in self?.fitTail(ceil(height)) }
+	}
+
+	private func fitTail(_ height: CGFloat) {
+		guard let last = items.indices.last, case .tail = items[last], height >= 1, abs(table.rect(ofRow: last).height - height) > 0.5 else { return }
+		let anchor = isFollowing ? nil : top()
+		heights[items[last].id] = (items[last].version, rowWidth, height)
+		still { table.noteHeightOfRows(withIndexesChanged: [last]) }
+		settle(anchor)
 	}
 
 	private func measure(_ row: Int) -> CGFloat {
@@ -417,22 +440,35 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		move(to: table.rect(ofRow: row).minY - anchor.offset)
 	}
 
+	/// Where the sight is at the end.
+	private var end: CGFloat { max(-contentInsets.top, table.bounds.height + contentInsets.bottom - contentView.bounds.height) }
+
+	/// At the end means pinned: growth goes there at once, never animated. A jump glides there in a quarter of a second,
+	/// each frame to where the end is then, not where it was when the jump began; growth meanwhile is the glide's.
 	private func toEnd(animated: Bool) {
 		table.layoutSubtreeIfNeeded()
-		let end = max(-contentInsets.top, table.bounds.height + contentInsets.bottom - contentView.bounds.height)
 		if animated, !environment.accessibilityReduceMotion {
-			NSAnimationContext.runAnimationGroup { group in
-				group.duration = 0.25
-				contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: end))
-			} completionHandler: { [weak self] in
-				MainActor.assumeIsolated {
-					guard let self else { return }
-					self.reflectScrolledClipView(self.contentView)
-				}
-			}
-		} else {
+			stopGlide()
+			let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.glideOn() } }
+			RunLoop.main.add(timer, forMode: .common)
+			glide = (contentView.bounds.minY, .now, timer)
+		} else if glide == nil {
 			move(to: end)
 		}
+	}
+
+	private func glideOn() {
+		guard let glide else { return }
+		let done = min(1, (ContinuousClock.now - glide.start) / .milliseconds(250))
+		table.layoutSubtreeIfNeeded()
+		move(to: glide.from + (end - glide.from) * (1 - pow(1 - done, 3)))
+		if done >= 1 { stopGlide() }
+	}
+
+	/// The glide ends: it reached the end, or the reader moved, or another session shows.
+	private func stopGlide() {
+		glide?.timer.invalidate()
+		glide = nil
 	}
 
 	/// A table moves its rows to their new heights; here they are there at once.
@@ -476,12 +512,21 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The reader moved it, by wheel, trackpad, keys or scroller: away from the end they read on where they are, at the
 	/// end they follow it again.
 	@objc private func readerMoved() {
-		guard isFollowing != isNearEnd else { return }
+		// A glide still under way: the reader did not move, only touched (their own move ends it first).
+		guard glide == nil, isFollowing != isNearEnd else { return }
 		isFollowing = isNearEnd
 		tellsEnd(isFollowing)
 	}
 
+	/// The scroller, or a gesture, moves the sight.
+	@objc private func readerDragged() {
+		stopGlide()
+		readerMoved()
+	}
+
 	override func scrollWheel(with event: NSEvent) {
+		// The reader's own move goes from where the sight is now; a resting hand moves nothing.
+		if event.scrollingDeltaY != 0 { stopGlide() }
 		super.scrollWheel(with: event)
 		readerMoved()
 	}
@@ -500,6 +545,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var page: CGFloat { contentView.bounds.height - verticalPageScroll }
 
 	private func keyScroll(by distance: CGFloat) {
+		stopGlide()
 		let top = -contentInsets.top
 		let end = max(top, table.bounds.height + contentInsets.bottom - contentView.bounds.height)
 		move(to: min(end, max(top, contentView.bounds.minY + distance)))

@@ -146,7 +146,7 @@ jobs:
 
       # A check that hangs is ended here, not after the job's 90 minutes.
       - name: Checks in an offscreen window
-        timeout-minutes: 6
+        timeout-minutes: 10
         run: |
           set -o pipefail
           mkdir -p home

@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -650,6 +650,137 @@ import SwiftUI
 		guard abs(clip.bounds.minY - read) < 2, left > 300 else { return fail("last line", "more pulled the reader from \(Int(read)) to \(Int(clip.bounds.minY)), \(Int(left)) above the end") }
 		remote.demo(11, reply: nil)
 		print("check last line: ok")
+		return true
+	}
+
+	/// "Live" never shows, and the newest line is always in sight, while the reader stays at the end of a long stretch of
+	/// an agent's work (Stretch: made up, in the shape of a real one), each reply streamed in many steps, tools between.
+	/// Meanwhile the to-dos come and grow, the message field grows and shrinks, the window goes to the background and
+	/// comes back, a page comes in above, the owner sends a message while the reply grows (the list glides to its end),
+	/// and the trackpad is touched at the end, also during that glide. After every step: the list follows the end, its
+	/// end is in sight, and the end's row holds all that it shows. Each fault is counted and the first told, with where.
+	private static func theLiveEndHolds() -> Bool {
+		let lines = Stretch.messages(250)
+		let (earlier, history, live) = (lines[0..<20], lines[20..<80], Array(lines[80...]))
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+		let status = #""title":"Review the Mac app","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"working":true"#
+		remote.demo(11, entries: "[\(history.joined(separator: ","))]", status: "{\(status)}", reply: nil, tools: [:], hasMore: true)
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: nil, pid: 11))
+		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.isReleasedWhenClosed = false
+		window.contentView = host
+		defer { window.close() }
+		settle(window)
+		settle(window)
+		guard let list = host.descendants(TranscriptView.self).first, let table = list.documentView as? NSTableView else { return fail("live", "no conversation shows") }
+		let session = remote.session(11)
+		let key = Drafts.key(computer: computer.id, session: session)
+		let sizer = NSHostingController(rootView: AnyView(EmptyView()))
+		sizer.safeAreaRegions = []
+
+		var faults: [String: (count: Int, first: String)] = [:]
+		var steps = 0
+		func fault(_ kind: String, _ what: String) {
+			let known = faults[kind]
+			faults[kind] = ((known?.count ?? 0) + 1, known?.first ?? what)
+		}
+		/// What the end's row shows needs this much: LiveTail, laid out as the list lays it out.
+		func tailFits() -> (needs: CGFloat, has: CGFloat) {
+			let last = table.numberOfRows - 1
+			let width = table.tableColumns.first?.width ?? table.bounds.width
+			sizer.rootView = AnyView(
+				VStack(alignment: .leading, spacing: 13) { LiveTail(session: session, isAtEnd: true) }
+					.frame(maxWidth: Transcript.column, alignment: .leading)
+					.padding(.horizontal, Transcript.side(for: width))
+					.frame(maxWidth: .infinity))
+			let needs = ceil(sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+			return (needs, last >= 0 ? table.rect(ofRow: last).height : 0)
+		}
+		/// A frame or more as the owner sees them, then what they would see.
+		func look(_ at: String, frames: Int = 1) {
+			for _ in 0..<frames {
+				window.displayIfNeeded()
+				RunLoop.main.run(until: .now + 0.016)
+			}
+			steps += 1
+			if !list.followsEnd { fault("live", "\"Live\" showed \(at)") }
+			let left = table.frame.height - list.contentView.bounds.maxY
+			if left > 12 { fault("end", "the end was \(Int(left)) points below the sight \(at)") }
+			let (needs, has) = tailFits()
+			if needs > has + 2 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(needs)) of what it shows \(at)") }
+		}
+		/// The trackpad touched and let go where the reader is, as a resting hand does.
+		func touch() {
+			for phase in [1, 4] {
+				guard let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 0, wheel2: 0, wheel3: 0) else { continue }
+				wheel.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))
+				if let event = NSEvent(cgEvent: wheel) { list.scrollWheel(with: event) }
+			}
+		}
+		func told(at index: Int) -> String {
+			let tasks = index < 40 ? 0 : index < 90 ? 2 : 5
+			let todos = tasks == 0 ? "" : #","todos":[{"name":"Review","tasks":[\#((0..<tasks).map { #"{"content":"Part \#($0 + 1) of the review","status":"\#($0 == 0 ? "in_progress" : "pending")"}"# }.joined(separator: ","))]}]"#
+			let agents = (0..<(index / 30 % 4)).map { #"{"id":"Agent\#($0)","name":"task","status":"running","task":"Part \#($0)","doing":"read"}"# }.joined(separator: ",")
+			return #"{\#(status),"agents":[\#(agents)]\#(todos)}"#
+		}
+
+		for (index, line) in live.enumerated() {
+			let at = "at message \(index + 80)"
+			switch index {
+			case 30: Drafts.shared[key].text = "One\ntwo\nthree\nfour\nfive"
+			case 50: Drafts.shared[key].text = ""
+			case 60: window.orderOut(nil)
+			case 66: window.makeKeyAndOrderFront(nil)
+			case 100: remote.demo(11, earlier: "[\(earlier.joined(separator: ","))]", hasMore: false)
+			default: break
+			}
+			if index % 5 == 0 { remote.demo(11, status: told(at: index)) }
+			guard let data = line.data(using: .utf8), let entry = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+				let message = entry["message"] as? [String: Any]
+			else { return fail("live", "message \(index + 80) of the stretch cannot be read") }
+			if message["role"] as? String == "assistant", let content = message["content"] as? [[String: Any]] {
+				// Its blocks as the reply writes them: what it thinks, what it says, the tools it calls.
+				let blocks: [(Session.Reply.Kind, String)] = content.compactMap { block in
+					switch block["type"] as? String {
+					case "thinking": (block["thinking"] as? String).map { (.thinking, $0) }
+					case "text": (block["text"] as? String).map { (.text, $0) }
+					case "toolCall": (block["name"] as? String).map { (.call, $0) }
+					default: nil
+					}
+				}
+				let total = blocks.reduce(0) { $0 + $1.1.count }
+				let parts = min(24, max(4, total / 150))
+				for part in 1...parts {
+					var left = total * part / parts
+					let shown: [(Session.Reply.Kind, String)] = blocks.compactMap { kind, text in
+						guard left > 0 else { return nil }
+						defer { left -= text.count }
+						return (kind, String(text.prefix(left)))
+					}
+					remote.demo(11, reply: Session.Reply(demo: shown))
+					// The owner sends a message while the reply grows: the list glides to the end meanwhile, and a resting
+					// hand touches the trackpad in the middle of that glide.
+					if part == 2, index % 40 == 20 { session.send("And keep the old behaviour for the leak test, round \(index).") }
+					if part == 3, index % 40 == 20 { touch() }
+					// Now and then two steps come within one frame.
+					if part % 3 == 1 { continue }
+					look("\(at), step \(part) of \(parts) of its reply")
+				}
+				if index % 7 == 3 { touch() }
+			}
+			remote.demo(11, written: "[\(line)]")
+			remote.demo(11, reply: nil)
+			look(at)
+		}
+		settle(window)
+		look("after the stretch")
+		let told = faults.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value.count) of \(steps) steps, first \($0.value.first)" }
+		guard told.isEmpty else { return fail("live", told.joined(separator: "; ")) }
+		print("check live: ok, \(steps) steps over \(live.count) messages")
 		return true
 	}
 
