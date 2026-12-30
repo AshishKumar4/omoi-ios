@@ -119,6 +119,10 @@ public final class Session {
 	/// The PC answered from the session's file and asks the session meanwhile (CONTRACT 3d): the conversation shows, the
 	/// user can write, and nothing is concluded of messages on their way until the session itself answers.
 	public var isAsking: Bool { status.asking == true }
+	/// The PC took this follow as early (it answered with `asking`): its status frames tell only the agents that changed
+	/// or came, and in `agentsGone` the ids of those that left; its snapshots tell them whole. Without it, every status
+	/// with agents tells them whole.
+	@ObservationIgnored private var tellsAgentsByChange = false
 	/// The phone keeps a copy, which an empty conversation has to replace.
 	private var isKept = false
 	/// The folder it works in, as the list said: with its process, it names what was written before it knew its
@@ -157,6 +161,7 @@ public final class Session {
 	func follow() async throws {
 		// The snapshot is applied in its place among the frames: a frame sent after it is never undone by it. Early: a busy
 		// session opens at once from its file; a PC without it answers as before.
+		tellsAgentsByChange = false
 		try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf, early: true), in: pid, opens: true) { [weak self] snapshot in
 			self?.apply(snapshot)
 		}
@@ -222,7 +227,7 @@ public final class Session {
 			append([entry])
 			leaf = entry.id.split(separator: "#").first.map(String.init)
 		case .status(let frame):
-			merge(frame.status)
+			merge(frame.status, isWhole: !tellsAgentsByChange)
 			// The conversation is known now: what waited for it is noted under it, and goes.
 			if let now = status.sessionId, now != sessionId {
 				change(to: now)
@@ -246,7 +251,8 @@ public final class Session {
 	private func apply(_ snapshot: Wire.FollowSnapshot) {
 		let received = snapshot.entries.compactMap { try? Entry(json: $0) }
 		fields = [:]
-		merge((try? [String: JSONValue](json: snapshot.status)) ?? [:])
+		merge((try? [String: JSONValue](json: snapshot.status)) ?? [:], isWhole: true)
+		if status.asking != nil { tellsAgentsByChange = true }
 		// A fork goes on from the same entries, and is another conversation all the same.
 		if let now = status.sessionId, now != sessionId { change(to: now) }
 		if isCopyClosed { openCopy() }
@@ -317,8 +323,23 @@ public final class Session {
 		entries = next
 	}
 
-	private func merge(_ changes: [String: JSONValue]) {
-		for (field, value) in changes { fields[field] = value == .null ? nil : value }
+	/// - Parameter isWhole: its `agents` are all of them; else only those that changed or came, by id, and `agentsGone`
+	///   names those that left.
+	private func merge(_ changes: [String: JSONValue], isWhole: Bool) {
+		for (field, value) in changes where field != "agents" && field != "agentsGone" { fields[field] = value == .null ? nil : value }
+		if isWhole {
+			if let agents = changes["agents"] { fields["agents"] = agents == .null ? nil : agents }
+		} else if changes["agents"] != nil || changes["agentsGone"] != nil {
+			let id = { (agent: JSONValue) -> JSONValue? in if case .object(let object) = agent { object["id"] } else { nil } }
+			var list: [JSONValue] = if case .array(let known)? = fields["agents"] { known } else { [] }
+			if case .array(let changed)? = changes["agents"] {
+				for agent in changed {
+					if let at = list.firstIndex(where: { id($0) == id(agent) }) { list[at] = agent } else { list.append(agent) }
+				}
+			}
+			if case .array(let gone)? = changes["agentsGone"] { list.removeAll { agent in gone.contains { $0 == id(agent) } } }
+			fields["agents"] = .array(list)
+		}
 		if let status = try? Wire.FollowStatus(json: fields) { self.status = status }
 	}
 
