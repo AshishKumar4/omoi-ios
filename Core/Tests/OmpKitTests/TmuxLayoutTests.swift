@@ -34,4 +34,12 @@ import Testing
 	// A room larger than the window shows it from its corner.
 	#expect(TmuxLayout.shown(from: 30, room: 300, whole: 239, pane: 83..<239, cursor: 100) == 0)
 	#expect(TmuxLayout("no layout") == nil)
+
+	// The panes beside, as tmux goes there: across the border, or round from the edge of the window.
+	let ids = ["default.1@3%1", "default.1@3%2", "default.1@3%3"]
+	#expect(layout.beside(ids[2], among: ids, towards: .up) == ids[1] && layout.beside(ids[2], among: ids, towards: .left) == ids[0])
+	#expect(layout.beside(ids[1], among: ids, towards: .down) == ids[2] && layout.beside(ids[2], among: ids, towards: .down) == ids[1])
+	// Both share as much of the side of the left pane: the first of them.
+	#expect(layout.beside(ids[0], among: ids, towards: .right) == ids[1] && layout.beside(ids[0], among: ids, towards: .left) == ids[1])
+	#expect(layout.beside(ids[0], among: ids, towards: .up) == nil)
 }

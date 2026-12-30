@@ -31,10 +31,11 @@ struct TerminalPane: View {
 
 	var body: some View {
 		TerminalHost(computer: computer, terminal: terminal, first: pane, isFocused: isFocused && !looks, sizes: !looks, state: host, size: 13 * Look.shared.size, asked: keyboardAsked) { input, screen in
-			control.type(input, in: screen, panes: panes)
+			control.type(input, in: screen, act: { act($0, on: $1) })
 		}
 		.background(Color.page)
-		.overlay(alignment: .bottom) { if keys.showsKeys, let bindings = keys.bindings { KeyPanel(bindings: bindings, showsAll: keys.showsAll).padding(16) } }
+		// After the prefix: why the user's tmux keys do nothing here yet.
+		.overlay(alignment: .bottom) { if keys.showsKeys { keysWait } }
 		.overlay(alignment: .bottomLeading) { if let notice = keys.notice { Notice(text: notice) { keys.say(nil) }.padding(16) } }
 		.overlay(alignment: .topTrailing) { if let finding { FindBar(text: finding, found: host.found) {
 					self.finding = $0
@@ -49,17 +50,12 @@ struct TerminalPane: View {
 		.overlay(alignment: .top) { if host.onlyLooks, !looks { looking } }
 		// Read again at each connection: the user can change them meanwhile.
 		.task(id: [computer.remote.isCurrent ? "on" : "off", terminal.server ?? ""]) { await keys.load(for: terminal, from: computer.remote) }
-		.onAppear {
-			host.tookKeyboard = { if !looks { takesKeyboard() } }
-			host.chose = { control.moved() }
-			host.stepped = { control.shows($0) }
-		}
+		.onAppear { host.tookKeyboard = { if !looks { takesKeyboard() } } }
 		.onChange(of: isFocused) { if isFocused, !looks { host.takeSize() } }
 		.onChange(of: workspace.findsInTerminal) { if isFocused { finding = finding ?? "" } }
 		.onChange(of: host.refused) {
 			keys.say(computer.remote.state != .online ? "Not sent: \(computer.name) is not reached now." : host.ended != nil ? "Not sent: the pane ended." : "Not sent: the terminal shows nothing yet.")
 		}
-		.asks(for: control)
 		.accessibilityElement(children: .contain)
 		.accessibilityLabel("Terminal \(terminal.title)")
 	}
@@ -77,6 +73,15 @@ struct TerminalPane: View {
 		.padding(.top, 8)
 	}
 
+	private var keysWait: some View {
+		Text(control.keysWait)
+			.font(.system(size: 12.5))
+			.padding(.horizontal, 12)
+			.frame(height: 30)
+			.background(Color.card, in: .capsule)
+			.padding(16)
+	}
+
 	private var looking: some View {
 		Text("Shown at the size of another screen. Click to give it this size.")
 			.font(.system(size: 11.5))
@@ -87,21 +92,14 @@ struct TerminalPane: View {
 			.padding(.top, 8)
 	}
 
-	/// The panes of this window, for what is typed in them.
-	private var panes: TerminalControl.Panes {
-		TerminalControl.Panes(screen: { host.screen($0) }, focus: { host.focus($0) }, act: { act($0, on: $1) })
-	}
-
 	private func act(_ action: TmuxKeys.Action, on screen: Screen) {
-		// What the part shows now, as a conversation shown as its terminal: another window takes its place only while it
-		// shows that, of a computer that is still there.
-		let shown = workspace.parts.first { $0.id == self.part }?.item
-		let (part, computer, desk) = (part, computer, desk)
-		control.act(action, on: screen, of: terminal) { [workspace] other in
-			guard desk.computer(computer.id) === computer else { return }
+		// Another window takes the place of what the part shows, a conversation shown as its terminal too.
+		let shown = workspace.parts.first { $0.id == part }?.item
+		control.act(action, on: screen, of: terminal) { other in
 			workspace.open(.terminal(computer: computer.id, id: other.id), in: part, replacing: shown)
 		} own: { action in
 			switch action {
+			case .pane(let way): host.go(way, from: screen.pane)
 			case .find: workspace.isFinding = true
 			case .sidebar: workspace.askSidebar()
 			case .zoomPane: host.zoom(screen.pane)
@@ -112,45 +110,6 @@ struct TerminalPane: View {
 			default: break
 			}
 		}
-	}
-}
-
-/// The keys after the prefix: the user's own, and those of the app.
-private struct KeyPanel: View {
-	let bindings: Bindings
-	let showsAll: Bool
-
-	private static let usual = ["c", "%", "\"", "Left", "z", "x", ",", "n", "p", "0", "w", "[", "d", "o"]
-
-	var body: some View {
-		let shown = showsAll ? bindings.keys : Self.usual.compactMap { key in bindings.keys.first { $0.key == key } }
-		VStack(alignment: .leading, spacing: 12) {
-			HStack {
-				Text(bindings.prefix).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(Color.accent)
-				Text("your tmux keys").font(.system(size: 13)).foregroundStyle(Color.quiet)
-				Spacer()
-				if !showsAll { Text("? all of them").font(.system(size: 12)).foregroundStyle(Color.faint) }
-			}
-			ScrollView {
-				LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 5) {
-					ForEach(shown, id: \.key) { binding in
-						HStack(spacing: 10) {
-							Text(binding.key.replacing("Left", with: "←")).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).frame(width: 46, alignment: .trailing)
-							Text(TmuxKeys.words(for: binding.command)).font(.system(size: 12.5)).foregroundStyle(Color.quiet).lineLimit(1)
-						}
-					}
-				}
-			}
-			.frame(maxHeight: showsAll ? 360 : nil)
-			.fixedSize(horizontal: false, vertical: !showsAll)
-		}
-		.padding(18)
-		.frame(width: 560)
-		.background(Color.card, in: .rect(cornerRadius: 14, style: .continuous))
-		.overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.hair, lineWidth: 0.8) }
-		.shadow(color: .black.opacity(0.25), radius: 20, y: 8)
-		.accessibilityElement(children: .contain)
-		.accessibilityLabel("Your tmux keys")
 	}
 }
 

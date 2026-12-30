@@ -25,6 +25,11 @@ import Testing
 	#expect(TmuxKeys.action("resize-pane -Z") == .zoomPane)
 	#expect(TmuxKeys.action("set-option -g status off") == .unknown("set-option -g status off"))
 	#expect(TmuxKeys.words(for: "split-window -h") == "split side by side")
+	// Another pane is the app's; any other select-pane runs as written.
+	#expect(TmuxKeys.action("select-pane -L") == .pane(.side(.left)) && TmuxKeys.action("select-pane -D") == .pane(.side(.down)))
+	#expect(TmuxKeys.action("select-pane -t :.+") == .pane(.next) && TmuxKeys.action("select-pane -t :.-") == .pane(.previous))
+	#expect(TmuxKeys.action("last-pane") == .pane(.last) && TmuxKeys.action("select-pane -m") == .tmux("select-pane -m"))
+	#expect(TmuxKeys.words(for: "select-pane -U") == "go to a pane" && TmuxKeys.words(for: "last-pane") == "the pane before")
 	#expect(TmuxKeys.words(for: "kill-pane") == "close the pane")
 }
 
@@ -51,17 +56,19 @@ import Testing
 	var (ran, passed): ([TmuxKeys.Action], [ScreenInput]) = ([], [])
 	func type(_ input: ScreenInput) { if !keys.take(input, run: { ran.append($0) }, otherwise: { passed.append($0) }) { passed.append(input) } }
 
-	// Before the keys are known, a key could be the prefix: everything waits.
-	for input in [ScreenInput.key("C-b"), .text("%"), .text("x")] { type(input) }
+	// Before the keys are known, a key could be the prefix: everything waits, and goes in its order up to a key that acts;
+	// what follows that one was typed for what showed before it.
+	for input in [ScreenInput.text("a"), .key("C-b"), .text("%"), .text("x")] { type(input) }
 	#expect(ran.isEmpty && passed.isEmpty)
 	await keys.load(for: try JSONDecoder().decode(Terminal.self, from: Data(terminal.utf8)), from: remote)
-	#expect(ran == [.tmux("split-window -h")] && passed == [.text("x")])
+	#expect(ran == [.tmux("split-window -h")] && passed == [.text("a")])
+	#expect(keys.notice == "Not sent: what you typed after that key, before your tmux keys were read.")
 
 	// A key bound with -r goes on without the prefix for a while; then keys are the program's again.
 	type(.key("C-b"))
 	type(.key("Left"))
 	type(.key("Left"))
-	#expect(ran.suffix(2) == [.tmux("select-pane -L"), .tmux("select-pane -L")])
+	#expect(ran.suffix(2) == [.pane(.side(.left)), .pane(.side(.left))])
 	try await Task.sleep(for: .milliseconds(600))
 	type(.key("Left"))
 	#expect(passed.last == .key("Left"))

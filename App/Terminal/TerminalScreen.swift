@@ -29,8 +29,6 @@ struct TerminalScreen: UIViewRepresentable {
 	let fontSize: CGFloat
 	/// What was typed on the keyboard, or with a hardware one.
 	let typed: (ScreenInput) -> Void
-	/// A step of the screen was drawn.
-	let stepped: (Screen) -> Void
 	/// The text size the fingers chose.
 	let zoomed: (CGFloat) -> Void
 
@@ -44,7 +42,6 @@ struct TerminalScreen: UIViewRepresentable {
 		// Colors come from the theme, and are drawn again when it changes.
 		_ = (Look.shared.darkTheme.name, Look.shared.lightTheme.name)
 		view.typed = typed
-		view.stepped = stepped
 		view.zoomed = zoomed
 		view.fontSize = fontSize
 		view.screen = screen
@@ -69,7 +66,6 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 	}
 	var typed: (ScreenInput) -> Void = { _ in }
 	var zoomed: (CGFloat) -> Void = { _ in }
-	var stepped: (Screen) -> Void = { _ in }
 	var fontSize: CGFloat {
 		get { painter.size }
 		set {
@@ -170,7 +166,6 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 
 	private func changed(_: Screen.Change) {
 		guard let screen else { return }
-		stepped(screen)
 		// Lines dropped at the top of the history: what is read stays where it is.
 		if screen.first != first, !isFollowing {
 			contentOffset.y = max(0, contentOffset.y - CGFloat(screen.first - first) * cell.height)

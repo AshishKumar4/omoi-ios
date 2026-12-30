@@ -14,7 +14,7 @@ private struct TerminalQuestions: ViewModifier {
 	func body(content: Content) -> some View {
 		content
 			.confirmationDialog(control.ending?.question ?? "", isPresented: Binding(get: { control.ending != nil }, set: { if !$0 { control.ending = nil } }), titleVisibility: .visible, presenting: control.ending) { ending in
-				Button(ending.button, role: .destructive) { control.end(ending) }
+				Button("Close", role: .destructive) { control.end(ending) }
 			} message: { _ in
 				Text("What runs there ends.")
 			}

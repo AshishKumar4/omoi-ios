@@ -35,6 +35,35 @@ public struct TmuxLayout: Equatable, Sendable {
 		pane.split(separator: "%").last.flatMap { Int($0) }.flatMap { panes[$0] }
 	}
 
+	public enum Side: Equatable, Sendable { case left, right, up, down }
+
+	/// The pane on that side of `id` among `ids`, as tmux goes there: one across the border beside it, or, from the edge of
+	/// the window, one at the other edge. Of several, the one that shares the most of its side with it, the first of them
+	/// in their order.
+	public func beside(_ id: String, among ids: [String], towards side: Side) -> String? {
+		guard let here = place(of: id) else { return nil }
+		let (width, height) = size
+		func meets(_ there: Cell) -> Bool {
+			switch side {
+			case .left: there.x + there.width + 1 == here.x || (here.x == 0 && there.x + there.width == width)
+			case .right: here.x + here.width + 1 == there.x || (here.x + here.width == width && there.x == 0)
+			case .up: there.y + there.height + 1 == here.y || (here.y == 0 && there.y + there.height == height)
+			case .down: here.y + here.height + 1 == there.y || (here.y + here.height == height && there.y == 0)
+			}
+		}
+		func shared(_ there: Cell) -> Int {
+			side == .left || side == .right
+				? min(here.y + here.height, there.y + there.height) - max(here.y, there.y)
+				: min(here.x + here.width, there.x + there.width) - max(here.x, there.x)
+		}
+		var best: (id: String, shared: Int)?
+		for other in ids where other != id {
+			guard let there = place(of: other), meets(there), shared(there) > best?.shared ?? 0 else { continue }
+			best = (other, shared(there))
+		}
+		return best?.id
+	}
+
 	/// The first cell a room shows of a window larger than it, along one side: all of the pane with the keyboard where it
 	/// fits, otherwise the part of it with the cursor. What shows now stays as long as that holds, so that it does not jump.
 	/// - Parameters:
