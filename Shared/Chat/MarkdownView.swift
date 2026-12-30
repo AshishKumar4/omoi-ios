@@ -270,7 +270,15 @@ struct PendingView: View {
 					}
 			}
 			if let outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
-			if let problem = message.problem {
+			if message.asks {
+				// It goes again only when the owner says so: once more could be twice.
+				Text(message.isTakenBack ? "Taken back at the terminal." : "It may not have reached your PC.").font(.meta).foregroundStyle(Color.quiet)
+				HStack(spacing: 18) {
+					Button("Discard") { session.discard(message.id) }.foregroundStyle(Color.quiet)
+					Button("Send again") { session.retry(message.id) }.bold().foregroundStyle(Color.accent)
+				}
+				.font(.meta)
+			} else if let problem = message.problem {
 				Text(problem).font(.meta).foregroundStyle(Color.bad)
 				HStack(spacing: 18) {
 					Button("Discard") { session.discard(message.id) }.foregroundStyle(Color.quiet)
@@ -292,7 +300,7 @@ struct PendingView: View {
 	private func save() {
 		guard let new = changing else { return }
 		changing = nil
-		Task { outcome = await session.change(waiting: message.id.uuidString, from: message.text, to: new, keepsInField: keepsInField) }
+		Task { outcome = await session.change(waiting: message.submission, from: message.text, to: new, keepsInField: keepsInField) }
 	}
 }
 
