@@ -201,12 +201,6 @@ struct WaitingLine: View {
 	/// This app's, by its number.
 	private var own: Pending? { line.submission.flatMap { number in session.outbox.first { $0.submission == number } } }
 	private var canChange: Bool { line.submission.map { session.canEdit($0) } == true }
-	/// The PC takes a message back by its whole text: only this app's, whose whole text stands once in the line, until it
-	/// can take one back by its number.
-	private var canTakeBack: Bool {
-		guard let own else { return false }
-		return ((session.status.steering ?? []) + (session.status.followUp ?? [])).count { $0 == own.text } == 1
-	}
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
@@ -217,19 +211,14 @@ struct WaitingLine: View {
 					Tag(text: line.label, icon: "text.append", color: .accent)
 					Text(line.text).font(.text(14)).lineLimit(1)
 					Spacer(minLength: 4)
-					if canTakeBack {
-						Button("Take back", systemImage: "xmark.circle.fill", action: takeBack).labelStyle(.iconOnly).foregroundStyle(Color.faint).buttonStyle(.plain)
-					}
 				}
 				.padding(.horizontal, 12)
 				.frame(height: 40)
 				.glassEffect(.regular.tint(.page.opacity(0.6)), in: .rect(cornerRadius: 15))
 				.contentShape(.rect)
 				.onTapGesture(count: 2) { if canChange { change() } }
-				.contextMenu {
-					if canChange { Button("Edit", systemImage: "pencil", action: change) }
-					if canTakeBack { Button("Take Back", systemImage: "xmark.circle", action: takeBack) }
-				}
+				// No Take Back until the PC takes a message back by its number: by its text it can take another one.
+				.contextMenu { if canChange { Button("Edit", systemImage: "pencil", action: change) } }
 			}
 			if let outcome = edit.outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
 		}
@@ -243,8 +232,4 @@ struct WaitingLine: View {
 		edit.begin(own.text, keep: keepsInField?())
 	}
 
-	private func takeBack() {
-		guard let own else { return }
-		Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: own.text, queue: line.queue)) }
-	}
 }
