@@ -73,7 +73,10 @@ enum Pasted {
 		private let left: Mutex<Int>
 		private let came: AsyncStream<URL?>.Continuation
 
-		init(_ count: Int, _ came: AsyncStream<URL?>.Continuation) { (left, self.came) = (Mutex(count), came) }
+		init(_ count: Int, _ came: AsyncStream<URL?>.Continuation) {
+			left = Mutex(count)
+			self.came = came
+		}
 
 		func one(_ file: URL?) {
 			came.yield(file)
