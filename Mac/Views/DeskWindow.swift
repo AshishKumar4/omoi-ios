@@ -16,6 +16,10 @@ struct DeskWindow: View {
 	}
 
 	var body: some View {
+		if desk.computers.isEmpty { FirstStart(desk: desk).frame(minWidth: 640, minHeight: 420).ignoresSafeArea() } else { withComputers }
+	}
+
+	private var withComputers: some View {
 		HStack(spacing: 0) {
 			if workspace.sidebar != .hidden {
 				Sidebar(desk: desk, workspace: workspace)
@@ -108,7 +112,7 @@ private struct Asked: View {
 		case .todos(let id, let pid):
 			if let computer = desk.computer(id) { TodosSheet(session: computer.remote.session(pid)) }
 		case .agents(let id, let pid, let first):
-			if let computer = desk.computer(id) { AgentsSheet(session: computer.remote.session(pid), first: first) }
+			if let computer = desk.computer(id) { AgentsSheet(computer: id, session: computer.remote.session(pid), first: first) }
 		}
 	}
 }

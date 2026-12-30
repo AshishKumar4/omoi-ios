@@ -20,7 +20,8 @@ struct ConversationPane: View {
 	var body: some View {
 		VStack(spacing: 0) {
 			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.asking = .agents(computer: computer.id, pid: session.pid, first: $0) }
-				.readsTexts(in: session.sessionId ?? "\(session.pid)") { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
+				// Notes on what was read belong to the conversation of that computer.
+				.readsTexts(in: "\(computer.id)/\(session.sessionId ?? "pid-\(session.pid)")") { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
 				.overlay(alignment: .bottom) { toTheEnd }
 				.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView().controlSize(.small) } } }
 			foot

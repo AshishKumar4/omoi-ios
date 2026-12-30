@@ -308,6 +308,15 @@ public final class Remote {
 		return try await connection.ask(request, for: type)
 	}
 
+	/// Messages written and kept here that have not reached the computer: in open sessions, in kept copies, and written
+	/// while a session started.
+	public func unsent() async -> Int {
+		let inOpen = open.values.reduce(0) { $0 + $1.outbox.count }
+		let openFiles = Set(open.values.compactMap { $0.sessionId.map(copy.name(of:)) })
+		let kept = await copy.waiting().subtracting(openFiles).count
+		return inOpen + kept + notes.reduce(0) { $0 + $1.messages.count }
+	}
+
 	/// Removes everything this phone kept of the PC.
 	public func forget() async {
 		await connection.stop()

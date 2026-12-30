@@ -157,8 +157,18 @@ enum Place: Codable, Hashable {
 
 	private static let key = "computers"
 
+	/// None the first time: the user pairs a PC, or adds one, before any is tried.
 	private static var saved: [Place] {
-		UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Place].self, from: $0) } ?? [.here]
+		UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Place].self, from: $0) } ?? []
+	}
+
+	/// Whether omp is on this Mac, on the PATH of the user's shell; nil until it was looked for.
+	private(set) var hasOmpHere: Bool?
+
+	/// It asks the user's login shell for its PATH once; a desk of made-up computers asks nothing.
+	func lookForOmpHere() async {
+		guard keeps, hasOmpHere == nil else { return }
+		hasOmpHere = PipeLink.Command.here(path: await ShellEnvironment.path()) != nil
 	}
 
 	/// Which computers there are, in their order.

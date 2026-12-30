@@ -54,6 +54,8 @@ private struct ComputersTab: View {
 	@State private var hosts: [String] = []
 	@State private var typed = ""
 	@State private var isPairing = false
+	/// A computer about to be removed, and how many messages kept for it would go with it.
+	@State private var removing: (computer: Computer, unsent: Int)?
 
 	var body: some View {
 		Form {
@@ -67,7 +69,12 @@ private struct ComputersTab: View {
 						}
 						Spacer()
 						if case .away = computer.condition { Button("Try again") { Task { await computer.retry() } } }
-						Button("Remove", role: .destructive) { Task { await desk.remove(computer) } }
+						Button("Remove", role: .destructive) {
+							Task {
+								let unsent = await computer.remote.unsent()
+								if unsent == 0 { await desk.remove(computer) } else { removing = (computer, unsent) }
+							}
+						}
 					}
 				}
 			} header: {
@@ -102,6 +109,12 @@ private struct ComputersTab: View {
 			}
 		}
 		.formStyle(.grouped)
+		.confirmationDialog("Remove \(removing?.computer.name ?? "it")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+			Button("Remove and Discard", role: .destructive) { if let computer = removing?.computer { Task { await desk.remove(computer) } } }
+		} message: {
+			let count = removing?.unsent ?? 0
+			Text(count == 1 ? "One message written for it has not reached it, and is discarded with it." : "\(count) messages written for it have not reached it, and are discarded with it.")
+		}
 		.task { hosts = SSHConfig.hosts() }
 		.sheet(isPresented: $isPairing) { PairSheet(desk: desk) }
 	}

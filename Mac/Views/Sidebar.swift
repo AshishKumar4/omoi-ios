@@ -107,7 +107,7 @@ struct Sidebar: View {
 			VStack(alignment: .leading, spacing: 2) {
 				if isSlim { Spacer().frame(height: 10) } else { title(name, entries.count, color) }
 				ForEach(entries) { entry in
-					EntryRow(entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: desk.computers.count > 1)
+					EntryRow(entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: entry.computer !== desk.computers.first)
 						.onTapGesture { workspace.open(entry.item) }
 						.contextMenu { menu(for: entry) }
 				}
@@ -271,6 +271,17 @@ struct EntryRow: View {
 			VStack(alignment: .leading, spacing: 2) {
 				HStack(alignment: .firstTextBaseline, spacing: 5) {
 					Text(entry.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(isAsking ? Color.attention : .ink).lineLimit(1)
+					// The rows of the first computer have no tag; those of the others a small one with its name.
+					if showsComputer {
+						Text(entry.computer.name)
+							.font(.system(size: 10.5, weight: .medium))
+							.foregroundStyle(Color.quiet)
+							.lineLimit(1)
+							.padding(.horizontal, 5)
+							.frame(height: 16)
+							.background(Color.raised, in: .capsule)
+							.layoutPriority(-1)
+					}
 					if case .terminal(let terminal) = entry.kind, let command = terminal.command, command != entry.name {
 						Text(command).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.faint).lineLimit(1)
 					}
@@ -323,7 +334,7 @@ struct EntryRow: View {
 			if session.status == .asking { session.question?.title ?? session.asks ?? "It waits for an answer" } else if let problem = session.problem { problem } else if session.status == .working {
 				session.line ?? "Working"
 			} else { session.label.topic ?? session.line ?? session.folder }
-		return showsComputer ? "\(entry.computer.name) · \(text)" : text
+		return text
 	}
 
 	private func ground(_ color: Color) -> Color {

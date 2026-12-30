@@ -31,6 +31,7 @@ import SwiftUI
 			workspace.isFinding = true
 			return (desk, workspace)
 		}
+		shoot("first") { (Desk(computers: []), Workspace()) }
 		shoot("empty") {
 			let desk = Desk(computers: [computer(.here, "think")])
 			return (desk, Workspace())

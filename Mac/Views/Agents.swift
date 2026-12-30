@@ -4,6 +4,8 @@ import SwiftUI
 
 /// The agents of a session: each with its face, task and state at the left, and what the chosen one wrote and did.
 struct AgentsSheet: View {
+	/// The computer it is on: notes on what an agent wrote belong to that computer's conversation.
+	let computer: String
 	let session: Session
 	@State private var chosen: String?
 	@Environment(\.dismiss) private var dismiss
@@ -27,7 +29,7 @@ struct AgentsSheet: View {
 			.frame(width: 260)
 			.background(Color.card)
 			Group {
-				if let chosen { AgentTranscript(session: session, id: chosen).id(chosen) } else {
+				if let chosen { AgentTranscript(computer: computer, session: session, id: chosen).id(chosen) } else {
 					Text("No agents yet. They show here as the session starts them.").font(.system(size: 13)).foregroundStyle(Color.quiet)
 				}
 			}
@@ -70,6 +72,7 @@ private struct AgentLine: View {
 
 /// What one agent wrote and did, in the rows of a conversation; followed while it runs, and it can be steered.
 private struct AgentTranscript: View {
+	let computer: String
 	let session: Session
 	let id: String
 	@State private var entries: [Entry] = []
@@ -122,7 +125,7 @@ private struct AgentTranscript: View {
 				.padding(14)
 			}
 		}
-		.readsTexts(in: "\(session.sessionId ?? "\(session.pid)")/\(id)") { Recipient(source: "what \(id) wrote", send: session.sendsHere) }
+		.readsTexts(in: "\(computer)/\(session.sessionId ?? "pid-\(session.pid)")/\(id)") { Recipient(source: "what \(id) wrote", send: session.sendsHere) }
 		.task {
 			// Its transcript is read from where it was left, every two seconds while it runs.
 			repeat {
