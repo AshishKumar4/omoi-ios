@@ -15,6 +15,8 @@ nonisolated final class NumberedHub: Link, Sendable {
 
 	private struct State {
 		var line: [Waiting] = []
+		/// Taken by the agent, and not written down yet: out of the line, still among what the PC took.
+		var withAgent: [Waiting] = []
 		var prompts: [String] = []
 		var frames: [Data] = []
 		var receiver: CheckedContinuation<Data?, Never>?
@@ -58,12 +60,12 @@ nonisolated final class NumberedHub: Link, Sendable {
 			yield(answer(id, type, nil))
 		case "edit_queued_message":
 			let text = command["message"] as? String ?? ""
-			if isChanged {
-				state.withLock { state in
-					if let index = state.line.firstIndex(where: { $0.submission == submission }) { state.line[index].text = text }
-				}
-				yield(statusFrame())
+			// Changed in its place; or the agent has it already: out of the line, still taken until it is written down.
+			state.withLock { state in
+				guard let index = state.line.firstIndex(where: { $0.submission == submission }) else { return }
+				if isChanged { state.line[index].text = text } else { state.withAgent.append(state.line.remove(at: index)) }
 			}
+			yield(statusFrame())
 			yield(answer(id, type, #"{"edited":\#(isChanged)}"#))
 		case "remove_waiting_message":
 			let isRemoved = state.withLock { state in
@@ -121,8 +123,8 @@ nonisolated final class NumberedHub: Link, Sendable {
 
 	/// The session at work, with its line: numbered (`taken`, `waiting`) and whole (`steering`).
 	private func status() -> String {
-		let line = state.withLock { $0.line }
-		let taken = line.map { #"{"submission":"\#($0.submission)","text":"\#($0.text)"}"# }.joined(separator: ",")
+		let (line, withAgent) = state.withLock { ($0.line, $0.withAgent) }
+		let taken = (line + withAgent).map { #"{"submission":"\#($0.submission)","text":"\#($0.text)"}"# }.joined(separator: ",")
 		let waiting = line.map { #"{"text":"\#($0.text)","kind":"steering","submission":"\#($0.submission)"}"# }.joined(separator: ",")
 		let steering = line.map { #""\#($0.text)""# }.joined(separator: ",")
 		return #"{"sessionId":"a","title":"Fix the retry bug","working":true,"model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"taken":[\#(taken)],"waiting":[\#(waiting)],"steering":[\#(steering)]}"#

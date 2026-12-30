@@ -70,7 +70,9 @@ struct Dock: View {
 		VStack(spacing: 7) {
 			if let retry = status.retry { RetryBanner(retry: retry) }
 			// Every message in line once, in order, by its number where it has one: a row and its field stay with their message.
-			ForEach(WaitingLine.Line.all(in: status, numbered: session.canEditWaiting || session.canRemoveWaiting)) { WaitingLine(line: $0, session: session) }
+			// A message of this app's waits in its place in the conversation, where it is changed and taken back; here are
+			// the others: another client's, or one typed at the terminal.
+			ForEach(WaitingLine.Line.all(in: status, numbered: session.canEditWaiting || session.canRemoveWaiting, ours: Set(session.outbox.map(\.submission)))) { WaitingLine(line: $0, session: session) }
 			if !agents.isEmpty || done < tasks.count || !changes.isEmpty {
 				ScrollView(.horizontal) {
 					HStack(spacing: 7) {
@@ -167,102 +169,54 @@ struct TodosSheet: View {
 	}
 }
 
-/// A message in the PC's line, a thumb away. One this app sent can be changed in its place before the agent reads it
-/// (CONTRACT 3e): a double click or Edit in its menu make it a field with its whole text, which the app has by its number.
-/// Another client's, or one typed at the terminal, shows by its label only.
+/// A message in the PC's line that is not this app's, a thumb away: another client's, or one typed at the terminal. An older
+/// PC tells its line in whole texts, and takes a message back by its whole text: offered where that text stands once in
+/// the line. A numbered line names a message by a label, and gets no Take Back here.
 struct WaitingLine: View {
-	/// A line as the PC tells it: `waiting` with numbers, or an older PC's two lines of whole texts.
 	struct Line: Identifiable {
 		let id: String
-		/// The whole text in an older PC's lines, a label of the first line where it tells `waiting`.
 		let text: String
 		let queue: Wire.QueuedMessageQueue
-		/// Its number, where it has one.
-		let submission: String?
+		/// The message's whole text, as an older PC tells it; a numbered line has a label of its first line.
+		let isWhole: Bool
 
 		var label: String { queue == .steering ? "Next" : "After this" }
 
-		/// The numbered line where the session can change a message in it; else the two lines of whole texts, as an older
-		/// PC tells them.
-		static func all(in status: Wire.FollowStatus, numbered: Bool) -> [Line] {
+		/// The numbered line where the session can change or take back by number, without this app's own (`ours`); else
+		/// the two lines of whole texts, as an older PC tells them.
+		static func all(in status: Wire.FollowStatus, numbered: Bool, ours: Set<String>) -> [Line] {
 			if numbered, let waiting = status.waiting {
-				return waiting.enumerated().map { place, line in
-					Line(id: line.submission ?? "\(place):\(line.text)", text: line.text, queue: line.kind == .steering ? .steering : .followUp, submission: line.submission)
+				return waiting.enumerated().compactMap { place, line in
+					guard line.submission.map({ !ours.contains($0) }) ?? true else { return nil }
+					return Line(id: line.submission ?? "\(place):\(line.text)", text: line.text, queue: line.kind == .steering ? .steering : .followUp, isWhole: false)
 				}
 			}
-			let steering = (status.steering ?? []).enumerated().map { Line(id: "steering \($0):\($1)", text: $1, queue: .steering, submission: nil) }
-			return steering + (status.followUp ?? []).enumerated().map { Line(id: "followUp \($0):\($1)", text: $1, queue: .followUp, submission: nil) }
+			let steering = (status.steering ?? []).enumerated().map { Line(id: "steering \($0):\($1)", text: $1, queue: .steering, isWhole: true) }
+			return steering + (status.followUp ?? []).enumerated().map { Line(id: "followUp \($0):\($1)", text: $1, queue: .followUp, isWhole: true) }
 		}
 	}
 
 	let line: Line
 	let session: Session
-	@State private var edit = WaitingEdit()
-	@Environment(\.keepsInField) private var keepsInField
 
-	/// This app's, by its number.
-	private var own: Pending? { line.submission.flatMap { number in session.outbox.first { $0.submission == number } } }
-	private var canChange: Bool { line.submission.map { session.canEdit($0) } == true }
-	/// A session that takes a message back by its number does so for one of this app's; an older one by its whole text,
-	/// which a line of whole texts has, offered only where that text stands once in the line.
-	private var whole: String? { line.submission == nil ? line.text : own?.text }
 	private var canTakeBack: Bool {
-		if session.canRemoveWaiting { return line.submission.map { session.canTakeBack($0) } == true }
-		guard let whole else { return false }
-		return ((session.status.steering ?? []) + (session.status.followUp ?? [])).count { $0 == whole } == 1
+		line.isWhole && ((session.status.steering ?? []) + (session.status.followUp ?? [])).count { $0 == line.text } == 1
 	}
-	@State private var takenBack: String?
 
 	var body: some View {
-		VStack(alignment: .trailing, spacing: 6) {
-			if edit.text != nil, let own {
-				WaitingField(edit: edit) { edit.save(own.submission, from: own.text, in: session) }
-			} else {
-				HStack(spacing: 9) {
-					Tag(text: line.label, icon: "text.append", color: .accent)
-					Text(line.text).font(.text(14)).lineLimit(1)
-					Spacer(minLength: 4)
-					if canTakeBack {
-						Button("Take back", systemImage: "xmark.circle.fill", action: takeBack).labelStyle(.iconOnly).foregroundStyle(Color.faint).buttonStyle(.plain)
-					}
-				}
-				.padding(.horizontal, 12)
-				.frame(height: 40)
-				.glassEffect(.regular.tint(.page.opacity(0.6)), in: .rect(cornerRadius: 15))
-				.contentShape(.rect)
-				.onTapGesture(count: 2) { if canChange { change() } }
-				.contextMenu {
-					if canChange { Button("Edit", systemImage: "pencil", action: change) }
-					if canTakeBack { Button("Take Back", systemImage: "xmark.circle", action: takeBack) }
-				}
+		HStack(spacing: 9) {
+			Tag(text: line.label, icon: "text.append", color: .accent)
+			Text(line.text).font(.text(14)).lineLimit(1)
+			Spacer(minLength: 4)
+			if canTakeBack {
+				Button("Take back", systemImage: "xmark.circle.fill", action: takeBack).labelStyle(.iconOnly).foregroundStyle(Color.faint).buttonStyle(.plain)
 			}
-			if let outcome = edit.outcome ?? takenBack { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
 		}
-		// The agent took it, or it went otherwise: a change not sent goes back to its message field.
-		.onChange(of: canChange) { if !canChange { edit.left() } }
-		.onDisappear { edit.left() }
+		.padding(.horizontal, 12)
+		.frame(height: 40)
+		.glassEffect(.regular.tint(.page.opacity(0.6)), in: .rect(cornerRadius: 15))
+		.contextMenu { if canTakeBack { Button("Take Back", systemImage: "xmark.circle", action: takeBack) } }
 	}
 
-	private func change() {
-		guard let own else { return }
-		edit.begin(own.text, keep: keepsInField?())
-	}
-
-	/// By its number, its words come back to the field as a change that did not take (editsNotTaken); by its text, as
-	/// before.
-	private func takeBack() {
-		if session.canRemoveWaiting, let submission = line.submission {
-			Task {
-				do {
-					if try await !session.takeBack(submission) { takenBack = "The agent has it already." }
-				} catch {
-					takenBack = "Not taken back: \(error.localizedDescription)"
-				}
-			}
-			return
-		}
-		guard let whole else { return }
-		Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: whole, queue: line.queue)) }
-	}
-
+	private func takeBack() { Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: line.text, queue: line.queue)) } }
 }

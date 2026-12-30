@@ -774,10 +774,10 @@ import SwiftUI
 		field.insertNewline(nil)
 		guard waits(window, until: { Drafts.shared[key].text.contains(changed) }) else { return fail("late change", "the new words never came back to the message field") }
 		settle(window)
-		settle(window)
 		guard Drafts.shared[key].text.components(separatedBy: changed).count == 2, hub.prompts == [words], session.outbox.map(\.text) == [words] else {
 			return fail("late change", "the message field holds \"\(Drafts.shared[key].text)\", went out: \(hub.prompts), waiting: \(session.outbox.map(\.text))")
 		}
+		// The agent has it, not written down yet (its entry settles it, as Core's tests prove): the picture shows that.
 		picture(window, "late-change")
 		print("check late change: ok")
 		return true

@@ -1,4 +1,5 @@
 import OmpKit
+import OmpRpc
 import SwiftUI
 
 struct MarkdownView: View, Equatable {
@@ -249,9 +250,22 @@ struct PendingView: View {
 	let message: Pending
 	let session: Session
 	@State private var edit = WaitingEdit()
+	@State private var takenBack: String?
 	@Environment(\.keepsInField) private var keepsInField
 
 	private var canChange: Bool { message.isTaken && message.problem == nil && session.canEdit(message.submission) }
+	private var canTakeBack: Bool { session.canTakeBack(message.submission) }
+	/// Where it stands in the PC's line, where the PC tells it by number.
+	private var place: Wire.FollowWaiting? { session.status.waiting?.first { $0.submission == message.submission } }
+
+	/// What becomes of it now, in a few words.
+	private var state: String {
+		if message.editing != nil { return "Changing…" }
+		// The PC tells its line by number and it is not in it, though not written down yet: the agent has it.
+		if message.isTaken, session.status.waiting != nil, place == nil { return "The agent has it" }
+		if let place { return (place.kind == .followUp ? "After this" : "Next") + ", waits for the agent" }
+		return message.isTaken ? "On your PC, waits for the agent" : session.isCurrent ? "Sending" : "Waits for your PC"
+	}
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
@@ -262,7 +276,10 @@ struct PendingView: View {
 				PromptBubble(prompt: Turn.Prompt(text: message.editing?.text ?? message.text, images: message.images.count), isPlain: true).opacity(0.6)
 					.contentShape(.rect)
 					.onTapGesture(count: 2) { if canChange { change() } }
-					.contextMenu { if canChange { Button("Edit", systemImage: "pencil", action: change) } }
+					.contextMenu {
+						if canChange { Button("Edit", systemImage: "pencil", action: change) }
+						if canTakeBack { Button("Take Back", systemImage: "xmark.circle", action: takeBack) }
+					}
 					.help(canChange ? "Double-click to change it before the agent reads it" : "")
 					.onChange(of: WaitingEdits.shared.asked) { _, asked in
 						guard asked == message.id else { return }
@@ -270,7 +287,7 @@ struct PendingView: View {
 						if canChange { change() }
 					}
 			}
-			if let outcome = edit.outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
+			if let outcome = edit.outcome ?? takenBack { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
 			if message.asks {
 				// It goes again only when the owner says so: once more could be twice.
 				Text(message.isTakenBack ? "Taken back at the terminal." : "It may not have reached your PC.").font(.meta).foregroundStyle(Color.quiet)
@@ -290,7 +307,12 @@ struct PendingView: View {
 				// Not sent while it cannot be noted: after a restart it would be lost, or go out a second time.
 				Text("Not sent yet: \(waits.sentence)").font(.meta).foregroundStyle(waits == .starting ? Color.quiet : Color.bad)
 			} else {
-				Label(message.editing != nil ? "Changing…" : message.isTaken ? "On your PC, waits for the agent" : session.isCurrent ? "Sending" : "Waits for your PC", systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
+				HStack(spacing: 8) {
+					Label(state, systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
+					if canTakeBack {
+						Button("Take back", systemImage: "xmark.circle.fill", action: takeBack).labelStyle(.iconOnly).font(.text(12.5)).foregroundStyle(Color.faint).buttonStyle(.plain)
+					}
+				}
 			}
 		}
 		.frame(maxWidth: .infinity, alignment: .trailing)
@@ -300,6 +322,17 @@ struct PendingView: View {
 	}
 
 	private func change() { edit.begin(message.text, keep: keepsInField?()) }
+
+	/// By its number: its words come back to the message field (editsNotTaken), so this says only what went otherwise.
+	private func takeBack() {
+		Task {
+			do {
+				if try await !session.takeBack(message.submission) { takenBack = "The agent has it already." }
+			} catch {
+				takenBack = "Not taken back: \(error.localizedDescription)"
+			}
+		}
+	}
 }
 
 /// A waiting message as a field in its place (CONTRACT 3e): Return saves, Esc and Cancel leave it as it was. It stays
