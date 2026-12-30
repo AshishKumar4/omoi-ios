@@ -268,13 +268,19 @@ import SwiftUI
 		var up: [Double] = []
 		// To the top, where no earlier page is left; pages that never come end it after a minute.
 		while scroll.contentView.bounds.minY > 0 || session.hasMore, CACurrentMediaTime() - start < 60 {
-			up.append(frame(window) { scroll.contentView.scroll(to: CGPoint(x: 0, y: max(0, scroll.contentView.bounds.minY - 120))) })
+			up.append(frame(window) {
+				scroll.contentView.scroll(to: CGPoint(x: 0, y: max(0, scroll.contentView.bounds.minY - 120)))
+				scroll.reflectScrolledClipView(scroll.contentView)
+			})
 		}
 		report("scroll up, turns that fold, pages coming in", up, over: "\(Int(paper.frame.height)) points\(session.hasMore ? ", FAILED: earlier pages did not all come" : "")")
 		var down: [Double] = []
 		let end = { paper.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height }
 		while scroll.contentView.bounds.minY < end() - 1, CACurrentMediaTime() - start < 120 {
-			down.append(frame(window) { scroll.contentView.scroll(to: CGPoint(x: 0, y: min(end(), scroll.contentView.bounds.minY + 120))) })
+			down.append(frame(window) {
+				scroll.contentView.scroll(to: CGPoint(x: 0, y: min(end(), scroll.contentView.bounds.minY + 120)))
+				scroll.reflectScrolledClipView(scroll.contentView)
+			})
 		}
 		report("scroll down, turns that fold", down, over: "\(Int(paper.frame.height)) points")
 	}
@@ -355,7 +361,7 @@ import SwiftUI
 			for step in 0..<steps {
 				let call = "call\(turn).\(step)"
 				let thought = "The suite for part \(step) of step \(turn) is next: it shows whether a retry still charges twice."
-				add("c\(turn).\(step)", ["role": "assistant", "content": [["type": "thinking", "thinking": thought], ["type": "toolCall", "id": call, "name": "bash", "arguments": ["command": "bun test test/part\(step).test.ts"]]]])
+				add("c\(turn).\(step)", ["role": "assistant", "content": [["type": "thinking", "thinking": thought], ["type": "toolCall", "id": call, "name": "bash", "arguments": ["command": "bun test test/part\(step).test.ts"]] as [String: Any]]])
 				let output = (1...lines).map { "test/part\(step).test.ts > case \($0) of the retries passed in \($0 * 3) ms" }.joined(separator: "\n")
 				add("r\(turn).\(step)", ["role": "toolResult", "toolCallId": call, "toolName": "bash", "isError": false, "content": [["type": "text", "text": output]]])
 			}

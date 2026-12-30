@@ -1,5 +1,6 @@
 import AppKit
 import OmpKit
+import SwiftUI
 import Synchronization
 
 /// A made-up PC whose session knows messages by their numbers (CONTRACT 3c, 3e), for the checks of what waits: it takes
@@ -82,8 +83,8 @@ nonisolated final class NumberedHub: Link, Sendable {
 			yield(statusFrame())
 			yield(answer(id, type, nil))
 			if starts {
-				let entry: [String: Any] = ["type": "message", "id": "sent-\(submission)", "timestamp": ISO8601DateFormatter().string(from: .now), "message": ["role": "user", "submission": submission, "content": [["type": "text", "text": text]]]]
-				yield(String(decoding: try JSONSerialization.data(withJSONObject: ["s": Self.pid, "f": ["type": "entry", "entry": entry]]), as: UTF8.self))
+				let entry: [String: Any] = ["type": "message", "id": "sent-\(submission)", "timestamp": ISO8601DateFormatter().string(from: .now), "message": ["role": "user", "submission": submission, "content": [["type": "text", "text": text]]] as [String: Any]]
+				yield(String(decoding: try JSONSerialization.data(withJSONObject: ["s": Self.pid, "f": ["type": "entry", "entry": entry] as [String: Any]] as [String: Any]), as: UTF8.self))
 				state.withLock { $0.withAgent.removeAll { $0.submission == submission } }
 				yield(statusFrame())
 			}
