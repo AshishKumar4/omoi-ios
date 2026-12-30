@@ -462,31 +462,36 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private func refineSoon() {
 		guard !isRefining else { return }
 		isRefining = true
-		DispatchQueue.main.async { [weak self] in self?.refine() }
+		// While the reader scrolls, a frame comes between two passes.
+		DispatchQueue.main.asyncAfter(deadline: .now() + (isHeld ? 1.0 / 60 : 0)) { [weak self] in MainActor.assumeIsolated { self?.refine() } }
 	}
 
-	/// Guessed rows, nearest to the sight first, for 4 ms of each pass, so that a frame is never late; measured under the
-	/// anchor: the reader sees nothing move.
+	/// Guessed rows, nearest to the sight first and above it before below, for 4 ms of each pass, so that a frame is never
+	/// late; measured under the anchor: the reader sees nothing move.
 	private func refine() {
 		isRefining = false
 		measureSight(holds)
 		let sight = table.rows(in: contentView.bounds)
-		let middle = sight.location + sight.length / 2
-		let guessed = items.indices.filter { !isMeasured($0) }.sorted { abs($0 - middle) < abs($1 - middle) }
-		guard !guessed.isEmpty else { return }
-		let anchor = holds
-		let measuring = signposts.beginInterval("measure", "beyond sight, \(guessed.count) guessed")
+		guard sight.length > 0 else { return }
+		let measuring = signposts.beginInterval("measure", "beyond sight")
 		let start = ContinuousClock.now
-		var batch: [Int] = []
-		for row in guessed {
+		var (above, below) = (sight.location - 1, NSMaxRange(sight))
+		var batch = IndexSet()
+		while above >= 0 || below < items.count, ContinuousClock.now - start < .milliseconds(4) {
+			let isAbove = above >= 0 && (below >= items.count || sight.location - above <= below - NSMaxRange(sight) + 1)
+			let row = isAbove ? above : below
+			if isAbove { above -= 1 } else { below += 1 }
+			guard !isMeasured(row) else { continue }
 			_ = measure(row)
-			batch.append(row)
-			if ContinuousClock.now - start >= .milliseconds(4) { break }
+			batch.insert(row)
 		}
 		signposts.endInterval("measure", measuring, "\(batch.count) rows")
-		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(batch)) }
-		settle(anchor)
-		if guessed.count > batch.count { refineSoon() }
+		if !batch.isEmpty {
+			let anchor = holds
+			still { table.noteHeightOfRows(withIndexesChanged: batch) }
+			settle(anchor)
+		}
+		if above >= 0 || below < items.count { refineSoon() }
 	}
 
 	func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
@@ -845,10 +850,11 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	// MARK: Earlier pages
 
-	/// The page above loads while its spinner is in sight and the session is current; a call that failed is tried again
-	/// a moment later, as long as the spinner is still there.
+	/// The page above loads before the reader comes to its spinner, three screens away: its rows are measured by the time
+	/// they come into sight. Only while the session is current; a call that failed is tried again a moment later, as long
+	/// as the reader is still there.
 	private func loadOlderInSight() {
-		guard let session, session.isCurrent, loadingOlder == nil, case .older? = items.first, table.rows(in: contentView.bounds).location == 0 else { return }
+		guard let session, session.isCurrent, loadingOlder == nil, case .older? = items.first, contentView.bounds.minY < 3 * contentView.bounds.height else { return }
 		loadingOlder = Task { [weak self] in
 			do {
 				try await session.loadOlder()
