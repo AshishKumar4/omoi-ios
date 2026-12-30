@@ -26,6 +26,9 @@ extension Session {
 struct LiveTail: View {
 	let session: Session
 	let isAtEnd: Bool
+	/// Another one with each change of what it reads: given the same session again, a view is not read anew until the
+	/// change is told, and who measures it now would get the height of before.
+	var version = 0
 
 	private var said: Int { (session.reply?.blocks.last { $0.kind == .text }?.text.count ?? 0) / 28 }
 	/// The model was asked and has not begun to answer.
