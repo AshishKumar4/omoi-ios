@@ -49,7 +49,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The list moves itself: who moves it measures what comes into sight, under their own anchor.
 	private var isMoving = false
 	private typealias Anchor = (id: String, offset: CGFloat)
-	/// The width the rows are measured for: the table's, which it gets when the list lays itself out.
+	/// The width the rows are measured for.
 	private var width: CGFloat = 0
 	/// Turns whose work shows although the look folds them, or the other way round.
 	private var turned: Set<String> = []
@@ -111,7 +111,11 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		NotificationCenter.default.addObserver(self, selector: #selector(readerMoved), name: NSScrollView.didLiveScrollNotification, object: self)
 		table.postsFrameChangedNotifications = true
 		NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: table)
+		NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSTableView.columnDidResizeNotification, object: table)
 	}
+
+	/// The width a row is laid out at: its column's, which follows the table's when the list lays itself out.
+	private var rowWidth: CGFloat { table.tableColumns.first?.width ?? table.bounds.width }
 
 	required init?(coder: NSCoder) { nil }
 
@@ -218,7 +222,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		return AnyView(
 			shown
 				.frame(maxWidth: Transcript.column, alignment: .leading)
-				.padding(.horizontal, Transcript.side(for: table.bounds.width))
+				.padding(.horizontal, Transcript.side(for: rowWidth))
 				.frame(maxWidth: .infinity)
 				.environment(\.self, environment))
 	}
@@ -251,15 +255,15 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// guessed. The end is always measured.
 	func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
 		let item = items[row]
-		if let known = heights[item.id], known.version == item.version, known.width == tableView.bounds.width { return known.height }
+		if let known = heights[item.id], known.version == item.version, known.width == rowWidth { return known.height }
 		if case .tail = item { return measure(row) }
 		refineSoon()
-		return guess(item, width: tableView.bounds.width)
+		return guess(item, width: rowWidth)
 	}
 
 	private func measure(_ row: Int) -> CGFloat {
 		let item = items[row]
-		let width = table.bounds.width
+		let width = rowWidth
 		sizer.rootView = content(of: item)
 		let height = max(1, ceil(sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height))
 		heights[item.id] = (item.version, width, height)
@@ -268,7 +272,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	private func isMeasured(_ row: Int) -> Bool {
 		guard let known = heights[items[row].id] else { return false }
-		return known.version == items[row].version && known.width == table.bounds.width
+		return known.version == items[row].version && known.width == rowWidth
 	}
 
 	/// What a row is likely to take: its height at another width, by the share of the width, or else by its text.
@@ -352,7 +356,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 		required init?(coder: NSCoder) { nil }
 
-		func show(_ view: AnyView) { host.rootView = view }
+		/// At the top of the row: should the row be taller than what it shows for a moment, the text stays where the row
+		/// begins.
+		func show(_ view: AnyView) { host.rootView = AnyView(view.frame(maxHeight: .infinity, alignment: .top)) }
 
 		override func layout() {
 			super.layout()
@@ -467,8 +473,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The table got a new width: every row's height is a guess now, those in sight are measured at once, and the row under
 	/// the eye stays where it is, as its rows still stand at their old heights here.
 	@objc private func resized() {
-		guard table.bounds.width != width else { return }
-		width = table.bounds.width
+		guard rowWidth != width else { return }
+		width = rowWidth
 		guard !items.isEmpty else { return }
 		let anchor = isFollowing ? nil : top()
 		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices)) }
