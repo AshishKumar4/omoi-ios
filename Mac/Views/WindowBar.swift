@@ -106,7 +106,7 @@ struct DeskToolbar: ToolbarContent {
 		if let session {
 			if item?.agent != nil { parts.append("agent of \(session.label.name)") }
 			// A session named after its folder says it once.
-			if session.folder != title { parts.append(session.folder) }
+			if session.folder != session.label.name { parts.append(session.folder) }
 		} else if let terminal {
 			parts.append(computer.remote.short(terminal.cwd))
 		}
