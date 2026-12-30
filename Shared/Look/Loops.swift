@@ -118,7 +118,7 @@ class LoopView: PlatformView {
 					center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
 						MainActor.assumeIsolated {
 							self?.resigned = .now
-							DispatchQueue.main.asyncAfter(deadline: .now + Self.lingering + 0.1) { MainActor.assumeIsolated { self?.refresh() } }
+							DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + Self.lingering + 0.1) { MainActor.assumeIsolated { self?.refresh() } }
 						}
 					},
 				]

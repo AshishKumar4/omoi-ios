@@ -14,14 +14,13 @@ struct Ticking: View {
 	}
 }
 
-/// The view of a ticking text: its own hosting view, at the size of what it shows.
+/// The view of a ticking text: its own hosting view, at the size of what it shows. That view has no size of its own for
+/// the window to ask about (no sizing options): what it shows is measured here, and only a new size goes further.
 final class TickView: LoopView {
 	#if os(iOS)
 		private let host = UIHostingController(rootView: AnyView(EmptyView()))
-		private var hosted: UIView { host.view }
 	#else
-		private let host = NSHostingView(rootView: AnyView(EmptyView()))
-		private var hosted: NSView { host }
+		private let host = NSHostingController(rootView: AnyView(EmptyView()))
 	#endif
 	private var words: @MainActor (Date) -> String = { _ in "" }
 	private var environment = EnvironmentValues()
@@ -30,12 +29,11 @@ final class TickView: LoopView {
 
 	override init() {
 		super.init()
+		host.sizingOptions = []
 		#if os(iOS)
 			host.view.backgroundColor = .clear
-		#else
-			host.sizingOptions = []
 		#endif
-		addSubview(hosted)
+		addSubview(host.view)
 	}
 
 	required init?(coder: NSCoder) { nil }
@@ -51,11 +49,7 @@ final class TickView: LoopView {
 		guard next != shown else { return }
 		shown = next
 		host.rootView = AnyView(Text(next).monospacedDigit().environment(\.self, environment))
-		#if os(iOS)
-			let fits = host.sizeThatFits(in: CGSize(width: CGFloat.infinity, height: .infinity))
-		#else
-			let fits = host.fittingSize
-		#endif
+		let fits = host.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
 		guard fits != size else { return }
 		size = fits
 		invalidateIntrinsicContentSize()
@@ -63,7 +57,7 @@ final class TickView: LoopView {
 
 	override var intrinsicContentSize: CGSize { size }
 
-	override func arrange(_ bounds: CGRect) { hosted.frame = bounds }
+	override func arrange(_ bounds: CGRect) { host.view.frame = bounds }
 
 	override func animate() { Ticks.shared.add(self) }
 
