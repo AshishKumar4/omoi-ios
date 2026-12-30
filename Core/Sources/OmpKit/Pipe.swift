@@ -214,24 +214,25 @@
 	}
 
 	extension PipeLink.Command {
-		/// `omp remote stdio` on this Mac, found on the PATH of the user's shell.
+		/// `omoi remote stdio` on this Mac, found on the PATH of the user's shell; `omp` where omoi is not installed by that
+		/// name, as where the installer left the name omp to oh-my-pi.
 		public static func here(path: String, place: String = "this Mac") -> Self? {
-			let found = path.split(separator: ":").map { URL(filePath: String($0)).appending(path: "omp") }
-				.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+			let folders = path.split(separator: ":").map { URL(filePath: String($0)) }
+			let found = ["omoi", "omp"].lazy.compactMap { name in folders.map { $0.appending(path: name) }.first { FileManager.default.isExecutableFile(atPath: $0.path) } }.first
 			guard let found else { return nil }
 			var environment = ProcessInfo.processInfo.environment
 			environment["PATH"] = path
 			return Self(executable: found, arguments: ["remote", "stdio"], environment: environment, place: place, isSSH: false)
 		}
 
-		/// `omp remote stdio` on another computer, through the user's own ssh and its configuration, found on the PATH of
-		/// the login shell there.
+		/// `omoi remote stdio` on another computer, or `omp` where there is no omoi, through the user's own ssh and its
+		/// configuration, found on the PATH of the login shell there.
 		public static func ssh(_ host: String) -> Self {
 			Self(
 				executable: URL(filePath: "/usr/bin/ssh"),
 				// Compressed, the frames are about as small as they get. Nobody could answer a question of ssh here; it says
 				// what it wanted instead.
-				arguments: ["-C", "-T", "-o", "BatchMode=yes", host, #"exec "$SHELL" -lc 'exec omp remote stdio'"#],
+				arguments: ["-C", "-T", "-o", "BatchMode=yes", host, #"exec "$SHELL" -lc 'command -v omoi >/dev/null && exec omoi remote stdio; exec omp remote stdio'"#],
 				environment: nil, place: host, isSSH: true)
 		}
 
