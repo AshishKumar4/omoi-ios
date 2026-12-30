@@ -113,9 +113,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
 		// The scroller, dragged by the reader.
 		NotificationCenter.default.addObserver(self, selector: #selector(readerMoved), name: NSScrollView.didLiveScrollNotification, object: self)
-		table.postsFrameChangedNotifications = true
-		NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: table)
-		NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSTableView.columnDidResizeNotification, object: table)
 	}
 
 	/// The width a row is laid out at: its column's, which follows the table's when the list lays itself out.
@@ -396,16 +393,20 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 		#if DEBUG
 			private static var isWitnessed = false
+			/// It tiles or lays itself out now.
+			private var busy = 0
 
-			private func witness(_ what: String) {
-				guard isAsking(), !Self.isWitnessed else { return }
+			private func witness(_ what: String, whileBusy: Bool = false) {
+				guard isAsking() || (whileBusy && busy > 0), !Self.isWitnessed else { return }
 				Self.isWitnessed = true
-				print("transcript table: \(what) while it asks its delegate\n" + Thread.callStackSymbols.prefix(48).joined(separator: "\n"))
+				print("transcript table: \(what) while it \(isAsking() ? "asks its delegate" : "lays itself out")\n" + Thread.callStackSymbols.prefix(48).joined(separator: "\n"))
 			}
 
 			override func tile() {
 				witness("tile")
+				busy += 1
 				super.tile()
+				busy -= 1
 			}
 
 			override func setFrameSize(_ size: NSSize) {
@@ -414,18 +415,20 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			}
 
 			override func noteHeightOfRows(withIndexesChanged indexes: IndexSet) {
-				witness("heights noted")
+				witness("heights noted", whileBusy: true)
 				super.noteHeightOfRows(withIndexesChanged: indexes)
 			}
 
 			override func reloadData() {
-				witness("reload")
+				witness("reload", whileBusy: true)
 				super.reloadData()
 			}
 
 			override func layout() {
 				witness("layout")
+				busy += 1
 				super.layout()
+				busy -= 1
 			}
 		#endif
 	}
@@ -559,7 +562,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	/// The table got a new width: every row's height is a guess now, those in sight are measured at once, and the row under
 	/// the eye stays where it is, as its rows still stand at their old heights here.
-	@objc private func resized() {
+	/// A new width is seen here, once the table has laid itself out for it: its frame's notification came from within its
+	/// own tile, where the list's new heights made AppKit warn of a reentrant operation.
+	override func layout() {
+		super.layout()
+		resized()
+	}
+
+	private func resized() {
 		witness("the table changed its frame")
 		guard rowWidth != width else { return }
 		width = rowWidth

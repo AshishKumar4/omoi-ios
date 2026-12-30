@@ -117,6 +117,21 @@ import SwiftUI
 			}
 			report("row \(name), made and measured", made, over: "10 rows")
 			report("row \(name), shown in a used cell", shown, over: "10 rows")
+			// Where a heavy kind's time goes: its rows made and shown again and again while the system samples.
+			guard name.hasPrefix("table") || name.hasPrefix("code"), let sample = sampling("row-\(name.prefix(4))", seconds: 3) else { continue }
+			var index = 10
+			while sample.isRunning {
+				let view = AnyView(RowView(row: row(index), context: RowContext()).frame(maxWidth: Transcript.column, alignment: .leading).padding(.horizontal, Transcript.side(for: width)).frame(maxWidth: .infinity))
+				let sizer = NSHostingController(rootView: view)
+				(sizer.sizingOptions, sizer.safeAreaRegions) = ([], [])
+				let height = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+				cell.rootView = view
+				cell.frame = CGRect(x: 0, y: 0, width: width, height: height)
+				cell.layoutSubtreeIfNeeded()
+				cell.display()
+				CATransaction.flush()
+				index += 1
+			}
 		}
 	}
 
