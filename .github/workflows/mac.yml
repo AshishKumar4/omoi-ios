@@ -50,7 +50,7 @@ jobs:
 
       - name: TailscaleKit, kept between runs
         id: tailscale
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: Tailnet/Vendor/TailscaleKit.xcframework
           key: tailscale-${{ env.TAILSCALE }}-${{ hashFiles('scripts/tailscale.patch') }}-xcode27
@@ -79,8 +79,17 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/Tailnet/Vendor"
           cp -R build/Build/Products/Release-iphonefat/TailscaleKit.xcframework "$GITHUB_WORKSPACE/Tailnet/Vendor/"
 
+      # Kept at once: a later step that fails would otherwise cost the next run the 5 minutes of this one.
+      - name: TailscaleKit, kept for the next runs
+        if: steps.tailscale.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: Tailnet/Vendor/TailscaleKit.xcframework
+          key: ${{ steps.tailscale.outputs.cache-primary-key }}
+
       - name: Derived data, kept between runs
-        uses: actions/cache@v4
+        id: derived
+        uses: actions/cache/restore@v4
         with:
           path: derived
           key: derived-xcode27-${{ hashFiles('OMP.xcodeproj/project.pbxproj', 'scripts/omoi-revision') }}-${{ github.sha }}
@@ -124,6 +133,14 @@ jobs:
       - name: How a long conversation scrolls
         continue-on-error: true
         run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/measure" measure 2>&1 | grep -E "^measure" || echo "this build does not measure"
+
+      # Also after a build that failed: what it did build shortens the next one.
+      - name: Derived data, kept for the next runs
+        if: always() && steps.derived.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: derived
+          key: ${{ steps.derived.outputs.cache-primary-key }}
 
       - name: Omoi.app as a zip
         run: ditto -c -k --sequesterRsrc --keepParent derived/Build/Products/Release/Omoi.app Omoi.zip
