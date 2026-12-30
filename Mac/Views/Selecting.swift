@@ -44,8 +44,6 @@ extension EnvironmentValues {
 	@ObservationIgnored private var texts: [PieceKey: Passage] = [:]
 	/// How far down the conversation was read when `order` was made.
 	@ObservationIgnored private var top: CGFloat = 0
-	/// A press beside the texts, which selects once it is dragged.
-	@ObservationIgnored private var beside: (NSEvent, NSScrollView)?
 	@ObservationIgnored private var anchor: Spot?
 	@ObservationIgnored private var focus: Spot?
 	/// The word or line the selection began in, which it keeps whole.
@@ -78,42 +76,18 @@ extension EnvironmentValues {
 
 	private init(remarks: Remarks, source: String) {
 		(self.remarks, self.source) = (remarks, source)
-		// A click beside the texts lets go of what is selected, as in any document; a comment being written is kept. A drag
-		// from there selects like one that begins on a letter. Each event goes on to what lies there.
-		monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
-			MainActor.assumeIsolated {
-				switch event.type {
-				case .leftMouseDown: self?.pressed(event)
-				case .leftMouseDragged: self?.dragged(event)
-				default: self?.released()
-				}
-			}
+		// A click beside the texts lets go of what is selected, as in any document; a comment being written is kept. The
+		// click goes on to what lies there.
+		monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+			MainActor.assumeIsolated { self?.pressed(event) }
 			return event
 		}
 	}
 
 	private func pressed(_ event: NSEvent) {
-		beside = nil
-		guard !isOverBubble, let window = event.window, let hit = window.contentView?.superview?.hitTest(event.locationInWindow), !(hit is PieceView) else { return }
-		if hasSelection || !whole.isEmpty || bubble != nil {
-			keepWriting()
-			letGo()
-		}
-		// The list itself, seen between two rows, is a control to AppKit.
-		guard !(hit is NSControl) || hit is NSTableView, !(hit is NSText) else { return }
-		let scrollers = Set(mounted().filter { $0.window === window }.compactMap(\.outermostScrollView))
-		beside = scrollers.first { $0.contentView.convert($0.contentView.bounds, to: nil).contains(event.locationInWindow) }.map { (event, $0) }
-	}
-
-	private func dragged(_ event: NSEvent) {
-		guard let (press, scroller) = beside, event.window === press.window else { return }
-		let (from, to) = (press.locationInWindow, event.locationInWindow)
-		if anchor == nil {
-			guard hypot(to.x - from.x, to.y - from.y) > 3 else { return }
-			begin(at: from, in: scroller)
-		}
-		scrollOn(scroller, with: event)
-		drag(to: to, in: scroller)
+		guard hasSelection || !whole.isEmpty || bubble != nil, !isOverBubble, let hit = event.window?.contentView?.superview?.hitTest(event.locationInWindow), !(hit is PieceView) else { return }
+		keepWriting()
+		letGo()
 	}
 
 	/// A selection begins at the letter nearest a point of the window.
@@ -130,11 +104,6 @@ extension EnvironmentValues {
 		let pieces = ordered(in: scroller)
 		focus = spot(at: point, in: pieces)
 		select(in: pieces)
-	}
-
-	private func released() {
-		if beside != nil, anchor != nil { hasSelection ? offer() : letGo() }
-		beside = nil
 	}
 
 	private static var conversations: [String: Selecting] = [:]
@@ -182,28 +151,38 @@ extension EnvironmentValues {
 		focus = start
 		whole = [:]
 		select(in: pieces)
-		var moved = false
-		var last = event
-		NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.05)
-		defer { NSEvent.stopPeriodicEvents() }
-		tracking: while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
-			switch next.type {
-			case .leftMouseUp: break tracking
-			case .periodic: guard moved else { continue }
-			default: (moved, last) = (true, next)
-			}
-			scrollOn(scroller, with: last)
-			drag(to: last.locationInWindow, in: scroller)
-		}
+		let moved = followHand(from: event, in: scroller, of: window)
 		guard moved || unit != .letter || extends else { return click(at: start, in: piece) }
 		offer()
 	}
 
-	/// Held beyond the edge, the conversation scrolls on. That is the reader's own scrolling, and the list is told so: one
-	/// that follows the end would else go back there.
-	private func scrollOn(_ scroller: NSScrollView?, with event: NSEvent) {
-		guard let scroller, scroller.contentView.autoscroll(with: event) else { return }
-		NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroller)
+	/// A press beside the texts of a conversation: dragged from there, it selects as one that begins on a letter does.
+	func track(_ event: NSEvent, beside scroller: NSScrollView) {
+		guard let window = scroller.window, followHand(from: event, in: scroller, of: window, starts: { self.begin(at: event.locationInWindow, in: scroller) }) else { return }
+		if hasSelection { offer() } else { letGo() }
+	}
+
+	/// Selects to where the hand is until it lets go; true once it moved. Held beyond the edge, the conversation scrolls
+	/// on. That is the reader's own scrolling, and the list is told so: one that follows the end would else go back there.
+	private func followHand(from event: NSEvent, in scroller: NSScrollView?, of window: NSWindow, starts: () -> Void = {}) -> Bool {
+		func tell(_ name: Notification.Name) { if let scroller { NotificationCenter.default.post(name: name, object: scroller) } }
+		var (last, moved) = (event, false)
+		NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.05)
+		defer { NSEvent.stopPeriodicEvents() }
+		while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]), next.type != .leftMouseUp {
+			if next.type == .leftMouseDragged {
+				if !moved {
+					starts()
+					tell(NSScrollView.willStartLiveScrollNotification)
+				}
+				(moved, last) = (true, next)
+			}
+			guard moved else { continue }
+			if scroller?.contentView.autoscroll(with: last) == true { tell(NSScrollView.didLiveScrollNotification) }
+			drag(to: last.locationInWindow, in: scroller)
+		}
+		if moved { tell(NSScrollView.didEndLiveScrollNotification) }
+		return moved
 	}
 
 	/// A click without a drag: a comment opens, a link opens, and anything else lets go of what was selected.
@@ -237,7 +216,11 @@ extension EnvironmentValues {
 	/// The pieces that show, in `scroller` alone where one conversation shows in two, from top to bottom and left to right
 	/// on a line. What they hold is kept, and `order` is theirs, with what scrolled away above and below them.
 	@discardableResult private func ordered(in scroller: NSScrollView? = nil) -> [PieceView] {
-		let pieces = mounted().filter { scroller == nil || $0.outermostScrollView === scroller }
+		// Rows in sight, each whole. A list keeps the row with the keyboard, the one a drag began in, wherever it scrolled to:
+		// taken for one that shows, it would stand next to those in sight, and all between them be lost.
+		let there = mounted().filter { scroller == nil || $0.outermostScrollView === scroller }
+		let rows = Set(there.filter(\.isInSight).map(\.key.row))
+		let pieces = there.filter { rows.contains($0.key.row) }
 		let frames = Dictionary(uniqueKeysWithValues: pieces.map { (ObjectIdentifier($0), $0.convert($0.bounds, to: nil)) })
 		let sorted = pieces.sorted { a, b in
 			let (one, two) = (frames[ObjectIdentifier(a)] ?? .zero, frames[ObjectIdentifier(b)] ?? .zero)

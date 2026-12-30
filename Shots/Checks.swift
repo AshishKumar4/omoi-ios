@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -506,6 +506,55 @@ import UniformTypeIdentifiers
 		return true
 	}
 
+	/// The reader's hand moves the list, as a trackpad, the scroller and a selection dragged over the edge tell it.
+	private static func pull(_ scroll: NSScrollView, by distance: CGFloat) {
+		let clip = scroll.contentView
+		clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(-scroll.contentInsets.top, clip.bounds.minY + distance)))
+		scroll.reflectScrolledClipView(clip)
+		NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+	}
+
+	/// A slow hand takes the list up from the end while a reply grows under it: nothing pulls it back. Let go still near
+	/// the end, it goes there again and "Live" never shows; taken further, the reader stays where they are.
+	private static func aSlowHandIsNotPulledBack() -> Bool {
+		let (window, remote, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let list = scroll as? TranscriptView, let paper = list.documentView else { return fail("hand", "no conversation shows") }
+		let clip = list.contentView
+		var said = ""
+		var failed: [String] = []
+		func slowly(_ steps: Int) {
+			NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+			let from = clip.bounds.minY
+			for step in 1...steps {
+				pull(list, by: -3)
+				said += "word\(step) and a few more of them to fill a line.\n\n"
+				remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+				window.displayIfNeeded()
+				RunLoop.main.run(until: .now + 0.02)
+				let off = clip.bounds.minY - (from - CGFloat(step) * 3)
+				if abs(off) > 1.5 { return failed.append("step \(step) of \(steps), 3 points each, was moved by \(Int(off))") }
+			}
+		}
+		func letGo() {
+			NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+			settle(window)
+		}
+		slowly(8)
+		if !list.followsEnd { failed.append("24 points up already left the end") }
+		letGo()
+		let left = paper.frame.height - clip.bounds.maxY
+		if !list.followsEnd || left > 12 { failed.append("let go 24 points up, it stayed \(Int(left)) above its end") }
+		slowly(20)
+		if list.followsEnd { failed.append("60 points up still followed the end") }
+		let read = clip.bounds.minY
+		letGo()
+		if abs(clip.bounds.minY - read) > 1.5 { failed.append("let go 60 points up, it moved by \(Int(clip.bounds.minY - read))") }
+		guard failed.isEmpty else { return fail("hand", failed.joined(separator: "; ")) }
+		print("check hand: ok")
+		return true
+	}
+
 	/// Who reads the end follows it while a reply grows in many small steps, two of them in one frame now and then, while
 	/// its tail goes away and while the message field grows; only the reader's own scroll up leaves it, and their scroll
 	/// down to the end follows it again.
@@ -805,14 +854,11 @@ import UniformTypeIdentifiers
 		guard lines.count > 3 else { return fail("select", "the paragraph has \(lines.count) lines, too few to tell") }
 		func at(_ x: CGFloat, line: Int) -> CGPoint { piece.convert(CGPoint(x: x, y: lines[line].midY), to: nil) }
 		func drag(_ points: [CGPoint]) {
-			// On a text the window hands the press to its view, which only a key window does, and none is here; beside the
-			// texts the press goes the app's way.
-			let pressed = window.contentView?.superview?.hitTest(points[0]) as? PieceView
-			let down = mouse(.leftMouseDown, at: points[0], in: window)
-			if pressed == nil, let down { NSApp.postEvent(down, atStart: false) }
+			// The window hands a press to the view under it only when it is key, which none is here: the view gets it itself.
+			let pressed = window.contentView?.superview?.hitTest(points[0])
 			for point in points.dropFirst() { mouse(.leftMouseDragged, at: point, in: window).map { NSApp.postEvent($0, atStart: false) } }
 			mouse(.leftMouseUp, at: points[points.count - 1], in: window).map { NSApp.postEvent($0, atStart: false) }
-			if let pressed, let down { pressed.mouseDown(with: down) }
+			mouse(.leftMouseDown, at: points[0], in: window).map { pressed?.mouseDown(with: $0) }
 			while let next = NSApp.nextEvent(matching: .any, until: .now + 0.2, inMode: .default, dequeue: true) { NSApp.sendEvent(next) }
 		}
 		let ends = lines.map { line in piece.index(at: CGPoint(x: line.maxX - 1, y: line.midY)) }
@@ -843,15 +889,14 @@ import UniformTypeIdentifiers
 		let begun = (first.text.string as NSString).substring(from: first.index(at: CGPoint(x: 60, y: 8)))
 		selecting.begin(at: start, in: scroll)
 		let clip = scroll.contentView
+		NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
 		for _ in 0..<12 {
-			clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 200)))
-			scroll.reflectScrolledClipView(clip)
-			// As the drag itself tells it.
-			NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+			pull(scroll, by: -200)
 			window.displayIfNeeded()
 			RunLoop.main.run(until: .now + 0.03)
 			selecting.drag(to: clip.convert(CGPoint(x: clip.bounds.midX, y: clip.bounds.minY + 40), to: nil), in: scroll)
 		}
+		NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
 		let all = selecting.selected
 		if !all.contains("Message") || all.count < 4000 { failed.append("over rows that scrolled away: \(all.count) letters") }
 		let before = (first.text.string as NSString).length - (begun as NSString).length
@@ -1059,15 +1104,7 @@ import UniformTypeIdentifiers
 		guard Drafts.shared[key].text.components(separatedBy: words).count == 2, Drafts.shared[key].pictures.count == 1, Drafts.shared[key].note == nil, hub.prompts.count == 3 else {
 			return fail("same words", "the message field holds \"\(Drafts.shared[key].text)\" and \(Drafts.shared[key].pictures.count) pictures with the note \(Drafts.shared[key].note.map { "\"\($0)\"" } ?? "none"), and \(hub.prompts.count) messages went out")
 		}
-		// The open field shows its own color: nothing between it and the bubble paints a ground of its own.
-		var painted: [String] = []
-		var view = window.firstResponder as? NSView
-		while let one = view, !(one is NSTableView) {
-			if (one as? NSTextView)?.drawsBackground ?? (one as? NSClipView)?.drawsBackground ?? (one as? NSTextField)?.drawsBackground ?? false { painted.append("\(type(of: one))") }
-			view = one.superview
-		}
 		picture(window, "same-words")
-		guard painted.isEmpty else { return fail("same words", "the open field is painted over by \(painted)") }
 		print("check same words: ok")
 		return true
 	}

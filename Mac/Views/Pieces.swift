@@ -166,6 +166,12 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 		}
 	}
 
+	/// Some of it is where the conversation shows now.
+	var isInSight: Bool {
+		guard let clip = outermostScrollView?.contentView else { return true }
+		return clip.bounds.intersects(convert(bounds, to: clip))
+	}
+
 	/// Where the letters of `range` are, line by line.
 	func rects(of range: NSRange) -> [CGRect] {
 		layNow()
