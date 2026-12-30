@@ -16,6 +16,8 @@ struct LocalCopy: Sendable {
 		var gap: String?
 		/// Changes of waiting messages that did not take, until the user has their words back.
 		var editsNotTaken: [Session.EditNotTaken]?
+		/// Changes whose message came in so cut that it could not tell whether they took, until it is known.
+		var editsUnsettled: [Session.EditUnsettled]?
 	}
 
 	private static let conversations = 30
@@ -188,7 +190,8 @@ struct LocalCopy: Sendable {
 			// What was written and not sent yet is nowhere else, nor are words still to be given back to the user: one that
 			// cannot be read stays, and so does one whose newest state is not written yet.
 			guard Self.unwritten.withLock({ $0[file] == nil }), let data = try? Data(contentsOf: file),
-				let kept = try? JSONDecoder().decode(Conversation.self, from: data), kept.outbox.isEmpty, kept.editsNotTaken?.isEmpty != false
+				let kept = try? JSONDecoder().decode(Conversation.self, from: data), kept.outbox.isEmpty, kept.editsNotTaken?.isEmpty != false,
+				kept.editsUnsettled?.isEmpty != false
 			else { continue }
 			try? FileManager.default.removeItem(at: file)
 		}
@@ -259,8 +262,33 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 
 	/// New words, and pictures where they change: none keeps them, an empty list takes them away.
 	public struct Edit: Codable, Hashable, Sendable {
+		/// This change among the others of the same message: an answer settles its own only.
+		public let id: UUID
 		public var text: String
 		public var images: [Data]?
+
+		public init(text: String, images: [Data]?) {
+			(id, self.text, self.images) = (UUID(), text, images)
+		}
+
+		/// One kept before changes had their own number gets one now.
+		public init(from decoder: any Decoder) throws {
+			let values = try decoder.container(keyedBy: CodingKeys.self)
+			id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+			text = try values.decode(String.self, forKey: .text)
+			images = try values.decodeIfPresent([Data].self, forKey: .images)
+		}
+	}
+
+	/// What a message's entry tells of a change of it.
+	enum Outcome { case took, notTaken, unknown }
+
+	/// The PC sends a long message's start only, and how much it left out: where the old words and the new would both
+	/// come so, the entry tells nothing of the change.
+	static func outcome(of change: String, was old: String, by entry: Entry) -> Outcome {
+		guard entry.blocks.contains(where: { $0.type == "text" && ($0.elided ?? 0) > 0 }) else { return entry.text == change ? .took : .notTaken }
+		guard says(change, entry) else { return .notTaken }
+		return says(old, entry) ? .unknown : .took
 	}
 
 	/// What the PC said of it is kept, each part as it comes: after a restart only what it never had goes again by itself.

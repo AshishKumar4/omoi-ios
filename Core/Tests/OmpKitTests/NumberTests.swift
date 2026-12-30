@@ -20,7 +20,9 @@ private final class NumberedPC: Sendable {
 		var removal: String?
 		/// Answers to changes are held, until the test gives them or never.
 		var holdsEditAnswers = false
-		var editAnswer: String?
+		var editAnswers: [String] = []
+		/// Entries as they are whole, by their ids.
+		var whole: [String: String] = [:]
 	}
 
 	/// What the break before the answer takes away.
@@ -69,9 +71,12 @@ private final class NumberedPC: Sendable {
 			let answer = #"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"edit_queued_message","success":true,"data":{"edited":\#(edited)}}}"#
 			return state.withLock { state in
 				guard state.holdsEditAnswers else { return [answer] }
-				state.editAnswer = answer
+				state.editAnswers.append(answer)
 				return []
 			}
+		case "get_entry":
+			guard let entry = state.withLock({ state in (command["entryId"] as? String).flatMap { state.whole[$0] } }) else { return [] }
+			return [#"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"get_entry","success":true,"data":{"entry":\#(entry)}}}"#]
 		case "remove_waiting_message":
 			let submission = command["submission"] as? String ?? ""
 			let (removed, taken) = state.withLock { state in
@@ -91,7 +96,10 @@ private final class NumberedPC: Sendable {
 	func holdsEditAnswers() { state.withLock { $0.holdsEditAnswers = true } }
 
 	/// The answer to the last change, held.
-	func editAnswer() -> [String] { state.withLock { $0.editAnswer.map { [$0] } ?? [] } }
+	func editAnswer() -> [String] { state.withLock { $0.editAnswers.last.map { [$0] } ?? [] } }
+
+	/// The held answers to changes, in their order.
+	var editAnswers: [String] { state.withLock { $0.editAnswers } }
 
 	/// The agent has begun on it: it cannot be taken out any more.
 	func reads(_ submission: String) { state.withLock { _ = $0.reading.insert(submission) } }
@@ -108,6 +116,7 @@ private final class NumberedPC: Sendable {
 			let shown = cut.map { String(decoding: Array(text.utf16.prefix($0)), as: UTF16.self) } ?? text
 			let left = cut.map { #","elided":\#(text.utf16.count - $0)"# } ?? ""
 			let entry = #"{"type":"message","id":"\#(id)","message":{"role":"user","content":[{"type":"text","text":"\#(shown)"\#(left)}],"submission":"\#(submission)"}}"#
+			state.whole[id] = #"{"type":"message","id":"\#(id)","message":{"role":"user","content":[{"type":"text","text":"\#(text)"}],"submission":"\#(submission)"}}"#
 			state.entries.append(entry)
 			return (entry, state.taken)
 		}
@@ -528,5 +537,74 @@ private final class Links: Sendable {
 	link.give(pc.editAnswer())
 	#expect(try await change.value)
 	#expect(session.editsNotTaken.isEmpty)
+	await remote.forget()
+}
+
+/// A long message whose change alters only its last letter comes in cut, where old and new words look the same: the
+/// entry tells nothing, and the change is kept until its answer tells (here: the agent had it).
+@Test @MainActor func aCutEntryThatCannotTellLeavesTheChangeToItsAnswer() async throws {
+	let pc = NumberedPC()
+	let (remote, session, link, name) = try await numberedSession(pc)
+	let old = String(repeating: "words of a long message ", count: 20) + "A"
+	session.send(old)
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].submission
+	pc.reads(number)
+	pc.holdsEditAnswers()
+	let new = String(old.dropLast()) + "B"
+	let change = Task { try await session.edit(number, to: new) }
+	try await until("the change asked") { !pc.editAnswer().isEmpty }
+	// The PC has no whole entry to give: only the answer can tell.
+	link.give(pc.writes(number, as: old, entry: "u1", cut: 100).map { $0 })
+	try await until("its entry") { session.outbox.isEmpty }
+	#expect(session.editsNotTaken.isEmpty)
+	await LocalCopy(id: name).flush()
+	link.give(pc.editAnswer())
+	#expect(try await change.value == false)
+	#expect(session.editsNotTaken.map(\.edit.text) == [new])
+	await remote.forget()
+}
+
+/// The same, with the answer lost: the whole entry tells.
+@Test @MainActor func aCutEntryThatCannotTellIsAskedForWhole() async throws {
+	let pc = NumberedPC()
+	let (remote, session, link, _) = try await numberedSession(pc)
+	let old = String(repeating: "words of a long message ", count: 20) + "A"
+	session.send(old)
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].submission
+	pc.reads(number)
+	pc.holdsEditAnswers()
+	let change = Task { try await session.edit(number, to: String(old.dropLast()) + "B") }
+	try await until("the change asked") { !pc.editAnswer().isEmpty }
+	link.give(pc.writes(number, as: old, entry: "u1", cut: 100))
+	try await until("the whole entry told") { session.editsNotTaken.count == 1 }
+	#expect(session.editsNotTaken.first?.edit.text.hasSuffix("B") == true)
+	await remote.forget()
+	_ = await change.result
+}
+
+/// After Send Again under the same number, a newer change is open: the first change's late answer does not settle it.
+@Test @MainActor func aLateAnswerSettlesItsOwnChangeOnly() async throws {
+	let pc = NumberedPC()
+	let (remote, session, link, _) = try await numberedSession(pc)
+	session.send("old words")
+	try await until("it is taken") { session.outbox.first?.isTaken == true }
+	let number = session.outbox[0].submission
+	pc.holdsEditAnswers()
+	let first = Task { try await session.edit(number, to: "first change") }
+	try await until("the first change asked") { pc.editAnswers.count == 1 }
+	link.give(pc.takesBack(number))
+	try await until("taken back") { session.outbox.first?.isTakenBack == true }
+	session.retry(session.outbox[0].id)
+	try await until("taken again") { session.outbox.first?.isTaken == true }
+	let second = Task { try await session.edit(number, to: "second change") }
+	try await until("the second change asked") { pc.editAnswers.count == 2 }
+	link.give([pc.editAnswers[0]])
+	_ = await first.result
+	#expect(session.outbox.first?.editing?.text == "second change")
+	link.give([pc.editAnswers[1]])
+	#expect(try await second.value)
+	#expect(session.outbox.first?.text == "second change" && session.outbox.first?.editing == nil && session.editsNotTaken.isEmpty)
 	await remote.forget()
 }
