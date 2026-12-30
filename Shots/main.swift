@@ -28,6 +28,20 @@ enum Run {
 	static let arguments = CommandLine.arguments.dropFirst()
 	static let folder = arguments.first.map { URL(filePath: $0, directoryHint: .isDirectory) }
 	static let wanted = Set(arguments.dropFirst())
+	/// This process draws one of so many shares of the states, as OMOI_SHARE="0/4" says: a picture is mostly waiting for
+	/// what is laid out late, so several processes side by side take a part of the time.
+	private static let share: (mine: Int, of: Int)? = {
+		let parts = (ProcessInfo.processInfo.environment["OMOI_SHARE"] ?? "").split(separator: "/").compactMap { Int($0) }
+		return parts.count == 2 && parts[1] > 0 ? (parts[0], parts[1]) : nil
+	}()
+	@MainActor private static var asked = 0
+
+	/// Whether this process draws the state, asked once for each.
+	@MainActor static func draws(_ name: String) -> Bool {
+		guard wanted.isEmpty || wanted.contains(name) else { return false }
+		defer { asked += 1 }
+		return share.map { asked % $0.of == $0.mine } ?? true
+	}
 }
 
 guard let folder = Run.folder else {
@@ -47,7 +61,7 @@ func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
 
 /// - Parameter then: what happens in the window once it is drawn, before the picture.
 @MainActor func shoot(_ name: String, size: CGSize = CGSize(width: 1440, height: 900), _ make: () -> (Desk, Workspace), then: (NSWindow) -> Void = { _ in }) {
-	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	guard let folder = Run.folder, Run.draws(name) else { return }
 	for (suffix, size) in sizes(size) {
 		shoot(name + suffix, in: folder, size: size, make, then: then)
 	}
@@ -133,7 +147,7 @@ final class AnySize: NSWindow {
 /// A sheet, drawn by itself, dark and light: a sheet is a window of its own. It is as large as the app makes it in a
 /// window of 1440×900, and in the small ones: what it wants, but never more than the window has room for.
 @MainActor func shootSheet(_ name: String, wanted: CGSize, _ make: () -> AnyView) {
-	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	guard let folder = Run.folder, Run.draws(name) else { return }
 	for (suffix, window) in sizes(CGSize(width: 1440, height: 900)) {
 		// Below a slim bar of 38 points.
 		shootSheet(name + suffix, in: folder, size: SheetSize.of(wanted, in: CGSize(width: window.width, height: window.height - 38)), make)
@@ -142,7 +156,7 @@ final class AnySize: NSWindow {
 
 /// A sheet that is not of the desk's window, as the shortcuts are: at its own size.
 @MainActor func shootSheet(_ name: String, size: CGSize, _ make: () -> AnyView) {
-	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	guard let folder = Run.folder, Run.draws(name) else { return }
 	shootSheet(name, in: folder, size: size, make)
 }
 
