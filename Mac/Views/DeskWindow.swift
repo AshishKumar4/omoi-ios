@@ -44,6 +44,9 @@ struct DeskWindow: View {
 				// A click beside the palette closes it, as Esc does.
 				Color.black.opacity(0.001).onTapGesture { workspace.isFinding = false }
 				Palette(desk: desk, workspace: workspace).padding(.top, 24).frame(maxHeight: .infinity, alignment: .top)
+			} else if let creating = workspace.creating {
+				Color.black.opacity(0.001).onTapGesture { workspace.creating = nil }
+				NewPanel(desk: desk, workspace: workspace, asked: creating).id(creating).padding(.top, 24).frame(maxHeight: .infinity, alignment: .top)
 			}
 		}
 		.sheet(item: Binding(get: { workspace.asking }, set: { workspace.asking = $0 })) { asking in
@@ -53,6 +56,7 @@ struct DeskWindow: View {
 		.overlay(alignment: .bottom) { ClosingBar(closing: desk.closing) }
 		.toolbar { DeskToolbar(desk: desk, workspace: workspace) }
 		.background { NavigationInput(workspace: workspace) }
+		.background { TypedTextTakesNoFiles() }
 		.focusedSceneValue(\.workspace, workspace)
 		// For the Window menu and Mission Control; the toolbar has its own line with the project beside it.
 		.navigationTitle(focus.title)
@@ -94,8 +98,6 @@ private struct SidebarEdge: View {
 /// it is made: macOS cuts off what is larger than it at both sides, and a frame with only a least size leaves the sheet
 /// at that least size, also in a large window.
 enum SheetSize {
-	static let newSession = CGSize(width: 560, height: 560)
-	static let newTerminal = CGSize(width: 560, height: 520)
 	static let controls = CGSize(width: 620, height: 760)
 	static let changes = CGSize(width: 980, height: 820)
 	static let todos = CGSize(width: 560, height: 660)
@@ -104,8 +106,6 @@ enum SheetSize {
 
 	static func wanted(_ asking: Workspace.Asking) -> CGSize {
 		switch asking {
-		case .newSession: newSession
-		case .newTerminal: newTerminal
 		case .controls, .model: controls
 		case .changes: changes
 		case .todos: todos
@@ -128,22 +128,6 @@ private struct Asked: View {
 
 	var body: some View {
 		switch asking {
-		case .newSession(let id):
-			if let computer = desk.computer(id) {
-				// It opens where it was asked for, if that part still shows what it showed then.
-				NewSessionSheet(remote: computer.remote) { [part = workspace.focus, shown = workspace.focused?.item] pid in
-					// Not for a computer removed meanwhile.
-					guard desk.computer(id) === computer else { return }
-					workspace.open(.session(computer: id, conversation: computer.remote.sessions.first { $0.pid == pid }?.sessionId, pid: pid), in: part, replacing: shown)
-				}
-			}
-		case .newTerminal(let id):
-			if let computer = desk.computer(id) {
-				NewTerminalSheet(computer: computer) { [part = workspace.focus, shown = workspace.focused?.item] terminal in
-					guard desk.computer(id) === computer else { return }
-					workspace.open(.terminal(computer: id, id: terminal.id), in: part, replacing: shown)
-				}
-			}
 		case .controls(let id, let pid):
 			if let computer = desk.computer(id) { ControlsSheet(remote: computer.remote, session: computer.remote.session(pid)) }
 		case .model(let id, let pid):

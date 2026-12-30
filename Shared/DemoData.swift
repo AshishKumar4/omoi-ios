@@ -33,8 +33,20 @@
 			let turns = ProcessInfo.processInfo.environment["OMP_TURNS"].flatMap(Double.init)
 			let remote = Remote(
 				demo: try! JSONDecoder().decode([HubSession].self, from: Data(list.utf8)).filter { !name.hasPrefix("/") && turns == nil || $0.pid == 2 }, usage: try! JSONDecoder().decode(Usage.self, from: Data(usage.utf8)))
+			remote.demo(features: ["folders"], home: "/home/a")
+			// What the computer has under its home, for the panel of what is new.
+			let folders = ["/home/a/media", "/home/a/mist", "/home/a/storefront", "/home/a/trips", "/home/a/headset", "/home/a/dotfiles", "/home/a/src", "/home/a/src/omoi", "/home/a/src/omoi-ios", "/home/a/src/omp-sync", "/home/a/src/office"]
+			let recent = #"{"projects":[{"cwd":"/home/a/media","at":\#(ago(4))},{"cwd":"/home/a/storefront","at":\#(ago(18))},{"cwd":"/home/a/src/omoi","at":\#(ago(40))},{"cwd":"/home/a/mist","at":\#(ago(68))},{"cwd":"/home/a/trips","at":\#(ago(130))}],"sessions":[{"sessionId":"s1","title":"Rename the billing module","cwd":"/home/a/storefront","at":\#(ago(18))},{"sessionId":"s2","title":"Move the trip sheet to euros","cwd":"/home/a/trips","at":\#(ago(130))}]}"#
 			remote.demoAnswer = { request in
 				switch request.op {
+				case "recent": Data(recent.utf8)
+				case "folders":
+					// Those that begin as typed; after a / that folder first, then those in it.
+					request.path.map { typed in
+						let path = typed.hasPrefix("~") ? "/home/a" + typed.dropFirst() : typed
+						let found = folders.filter { $0.hasPrefix(path.hasSuffix("/") ? String(path.dropLast()) : path) }
+						return Data((#"{"folders":["# + found.map { "\"\($0)\"" }.joined(separator: ",") + "]}").utf8)
+					}
 				case "usage": Data(usage.utf8)
 				case "settings": ProcessInfo.processInfo.environment["OMP_SETTINGS"].flatMap { try? Data(contentsOf: URL(filePath: $0)) }
 				case "signIn" where request.accepted != true: Data(#"{"warning":"Google does not support this use of its subscription. It may limit or close an account that is used this way."}"#.utf8)

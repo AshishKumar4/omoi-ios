@@ -72,10 +72,10 @@ struct Sidebar: View {
 	// MARK: Parts
 
 	private var newSession: some View {
-		Button { workspace.asking = .newSession(computer: workspace.focusedComputer(in: desk)) } label: {
+		Button { workspace.startNew(in: desk) } label: {
 			HStack(spacing: 8) {
 				Image(systemName: "plus").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.accent).frame(width: 22)
-				Text("New session").font(.system(size: 13)).foregroundStyle(Color.ink)
+				Text("New").font(.system(size: 13)).foregroundStyle(Color.ink)
 				Spacer(minLength: 0)
 				Text("⌘N").font(.system(size: 11)).foregroundStyle(Color.faint)
 			}
@@ -573,5 +573,11 @@ extension Workspace {
 	/// The computer of what has the keyboard, or the first one that is live.
 	func focusedComputer(in desk: Desk) -> String {
 		showing?.item?.computer ?? desk.computers.first { $0.remote.isCurrent }?.id ?? desk.computers.first?.id ?? Place.here.id
+	}
+
+	/// The panel for what is new, on the computer of what has the keyboard: the kind asked for, or the one used last.
+	func startNew(in desk: Desk, kind: NewKind? = nil) {
+		let last = UserDefaults.standard.string(forKey: "newKind").flatMap(NewKind.init) ?? .session
+		creating = Creating(computer: focusedComputer(in: desk), kind: kind ?? last)
 	}
 }
