@@ -35,15 +35,18 @@ struct Part: Codable, Hashable, Identifiable {
 	var item: Item?
 	/// A session shows its terminal in place of its conversation.
 	var showsTerminal = false
+	/// Of a terminal, the pane the user gave the keyboard here, with its process: it keeps it when the part moves.
+	var pane: Terminal.Pane.Named?
 
 	/// What it shows, as its history keeps it.
-	var visit: Visit { Visit(item: item, showsTerminal: showsTerminal) }
+	var visit: Visit { Visit(item: item, showsTerminal: showsTerminal, pane: pane) }
 }
 
 /// What a part showed once: Back and Forward go between them, as a browser's tab does.
 struct Visit: Codable, Hashable {
 	var item: Item?
 	var showsTerminal = false
+	var pane: Terminal.Pane.Named?
 }
 
 /// What a part showed before what it shows now, and what Back left.
@@ -135,7 +138,7 @@ indirect enum Arrangement: Codable, Hashable {
 	/// The session's facts show at the right, until they are hidden again.
 	var inspects = false
 	/// The computer whose sessions and terminals the sidebar shows; none shows all of them.
-	var shown: String?
+	var sidebarComputer: String?
 
 	/// Each ask finds, or goes to the next or the one before, in what the part with the keyboard shows.
 	private(set) var finds = 0
@@ -183,6 +186,13 @@ indirect enum Arrangement: Codable, Hashable {
 	var parts: [Part] { layout.parts }
 	var focused: Part? { parts.first { $0.id == focus } }
 
+	/// What a part shows now: in the part with the keyboard, what the sidebar's keys look at, without it being opened.
+	/// The part, the title, the toolbar, the menus and closing all read it here, so they never act on another.
+	func showing(_ part: Part) -> Visit { part.id == focus && preview != nil ? Visit(item: preview) : part.visit }
+
+	/// What the part with the keyboard shows now.
+	var showing: Visit? { focused.map { showing($0) } }
+
 	/// The user went into the part: what it shows is theirs to size and type into.
 	func enter(_ part: UUID) {
 		if restored.contains(part) { restored.remove(part) }
@@ -210,9 +220,11 @@ indirect enum Arrangement: Codable, Hashable {
 		history.forward = []
 		histories[id] = history
 		if let item = visit.item { recent = [item] + recent.filter { $0 != item }.prefix(9) }
+		// The sidebar goes on to the computer of what opens, when it shows one only.
+		if let computer = visit.item?.computer, sidebarComputer != nil, sidebarComputer != computer { sidebarComputer = computer }
 		change(id) { part in
 			var part = part
-			(part.item, part.showsTerminal) = (visit.item, visit.showsTerminal)
+			(part.item, part.showsTerminal, part.pane) = (visit.item, visit.showsTerminal, visit.pane)
 			return .part(part)
 		}
 	}
@@ -234,7 +246,7 @@ indirect enum Arrangement: Codable, Hashable {
 		histories[id] = history
 		change(id) { part in
 			var part = part
-			(part.item, part.showsTerminal) = (visit.item, visit.showsTerminal)
+			(part.item, part.showsTerminal, part.pane) = (visit.item, visit.showsTerminal, visit.pane)
 			return .part(part)
 		}
 	}
@@ -305,12 +317,14 @@ indirect enum Arrangement: Codable, Hashable {
 		show(visit, in: focus)
 	}
 
-	/// What was dropped on a part: on an edge, a new part on that side shows it; in the middle, the part shows it.
-	func place(_ visit: Visit, at id: UUID, on side: Side?) {
-		guard parts.contains(where: { $0.id == id }) else { return }
+	/// What was dropped on a part: on an edge, a new part on that side shows it; in the middle, the part shows it. False
+	/// when the part is gone meanwhile, and nothing was placed.
+	@discardableResult func place(_ visit: Visit, at id: UUID, on side: Side?) -> Bool {
+		guard parts.contains(where: { $0.id == id }) else { return false }
 		guard let side else {
 			enter(id)
-			return show(visit, in: id)
+			show(visit, in: id)
+			return true
 		}
 		let new = Part()
 		let axis: Arrangement.Axis = side == .left || side == .right ? .across : .down
@@ -318,6 +332,26 @@ indirect enum Arrangement: Codable, Hashable {
 		zoomed = nil
 		focus = new.id
 		show(visit, in: new.id)
+		return true
+	}
+
+	/// A part dragged here from its place, in this window or another: it shows here, and leaves its old place only once
+	/// it is here and if it still shows what was dragged.
+	func move(_ visit: Visit, from source: (workspace: Workspace, id: UUID), to id: UUID, on side: Side?) {
+		// Onto itself: nothing moves.
+		guard source.workspace !== self || source.id != id else { return }
+		let stillShows = source.workspace.parts.first { $0.id == source.id }.map { $0.item == visit.item && $0.showsTerminal == visit.showsTerminal } ?? false
+		if place(visit, at: id, on: side), stillShows { source.workspace.remove(source.id) }
+	}
+
+	/// The pane of a terminal the user gave the keyboard in a part: kept with it, also when it moves.
+	func choose(_ pane: Terminal.Pane.Named?, in id: UUID) {
+		guard let part = parts.first(where: { $0.id == id }), part.pane != pane else { return }
+		change(id) { part in
+			var part = part
+			part.pane = pane
+			return .part(part)
+		}
 	}
 
 	/// A part leaves its place, as it moves elsewhere: nothing of it is closed, and its room goes to the others.
@@ -385,9 +419,11 @@ indirect enum Arrangement: Codable, Hashable {
 	func toggleZoom() { zoomed = zoomed == nil && parts.count > 1 ? focus : nil }
 
 	/// The session in the part with the keyboard shows its terminal, or its conversation again.
+	/// Of what the part shows: a previewed session opens with it.
 	func toggleTerminal() {
-		guard let part = focused, case .session = part.item else { return }
-		show(Visit(item: part.item, showsTerminal: !part.showsTerminal), in: part.id)
+		guard let part = focused, let visit = showing, case .session = visit.item else { return }
+		preview = nil
+		show(Visit(item: visit.item, showsTerminal: !visit.showsTerminal), in: part.id)
 	}
 
 	func setShare(_ path: [Bool], _ share: Double) { layout = layout.sharing(path, min(max(share, 0.15), 0.85)) }
@@ -405,7 +441,7 @@ indirect enum Arrangement: Codable, Hashable {
 	/// The entry after or before the one in the part with the keyboard, in the order of the sidebar.
 	func step(_ by: Int, in all: [Lineup.Entry]) {
 		guard !all.isEmpty else { return }
-		let here = focused?.item.flatMap { item in all.firstIndex { $0.matches(item) } }
+		let here = showing?.item.flatMap { item in all.firstIndex { $0.matches(item) } }
 		open(all[here.map { ($0 + by + all.count) % all.count } ?? (by > 0 ? 0 : all.count - 1)].item)
 	}
 	func toggleSlimSidebar() { sidebar = sidebar == .slim ? .full : .slim }
@@ -433,13 +469,13 @@ indirect enum Arrangement: Codable, Hashable {
 		var zoomed: UUID?
 		var sidebar: SidebarLook
 		var sidebarWidth: Double
-		var shown: String?
+		var sidebarComputer: String?
 	}
 
-	var saved: Saved { Saved(layout: layout, focus: focus, zoomed: zoomed, sidebar: sidebar, sidebarWidth: sidebarWidth, shown: shown) }
+	var saved: Saved { Saved(layout: layout, focus: focus, zoomed: zoomed, sidebar: sidebar, sidebarWidth: sidebarWidth, sidebarComputer: sidebarComputer) }
 
 	/// The computers the sidebar shows: the one chosen, or all of them.
-	func computers(in desk: Desk) -> [Computer] { shown.flatMap { desk.computer($0) }.map { [$0] } ?? desk.computers }
+	func computers(in desk: Desk) -> [Computer] { sidebarComputer.flatMap { desk.computer($0) }.map { [$0] } ?? desk.computers }
 
 	func restore(_ saved: Saved) {
 		focus = saved.focus
@@ -448,7 +484,7 @@ indirect enum Arrangement: Codable, Hashable {
 		restored = Set(layout.parts.map(\.id))
 		sidebar = saved.sidebar
 		sidebarWidth = saved.sidebarWidth
-		shown = saved.shown
+		sidebarComputer = saved.sidebarComputer
 	}
 }
 

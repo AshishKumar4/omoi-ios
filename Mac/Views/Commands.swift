@@ -36,13 +36,13 @@ struct DeskCommands: Commands {
 			Button("Reopen Closed Part") { workspace?.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(workspace?.canReopen != true)
 			Divider()
 			// What the part with the keyboard shows ends on the computer, with Undo for a while.
-			Button(focus?.terminal != nil ? "Close Terminal" : "End Session") { closeShown() }.disabled(shownEntry == nil)
+			Button(focus?.terminal != nil ? "Close Terminal" : "End Session") { closeShown() }.disabled(focus?.entry == nil)
 		}
 		CommandGroup(after: .pasteboard) {
 			Divider()
-			Button("Find…") { workspace?.ask(.open) }.keyboardShortcut("f").disabled(workspace?.focused?.item == nil)
-			Button("Find Next") { workspace?.ask(.next) }.keyboardShortcut("g").disabled(workspace?.focused?.item == nil)
-			Button("Find Previous") { workspace?.ask(.previous) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(workspace?.focused?.item == nil)
+			Button("Find…") { workspace?.ask(.open) }.keyboardShortcut("f").disabled(workspace?.showing?.item == nil)
+			Button("Find Next") { workspace?.ask(.next) }.keyboardShortcut("g").disabled(workspace?.showing?.item == nil)
+			Button("Find Previous") { workspace?.ask(.previous) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(workspace?.showing?.item == nil)
 		}
 		CommandGroup(replacing: .sidebar) {
 			Button(workspace?.sidebar == .hidden ? "Show Sidebar" : "Hide Sidebar") { workspace?.toggleSidebar() }.keyboardShortcut("b").disabled(workspace == nil)
@@ -55,9 +55,9 @@ struct DeskCommands: Commands {
 			Button("Split Down") { workspace?.split(.down) }.keyboardShortcut("d", modifiers: [.command, .shift]).disabled(workspace == nil)
 			Divider()
 			// The computer the sidebar shows.
-			Button("All Computers") { workspace?.shown = nil }.keyboardShortcut("0", modifiers: .control).disabled(workspace == nil || desk.computers.count < 2)
+			Button("All Computers") { workspace?.sidebarComputer = nil }.keyboardShortcut("0", modifiers: .control).disabled(workspace == nil || desk.computers.count < 2)
 			ForEach(Array(desk.computers.prefix(9).enumerated()), id: \.element.id) { index, computer in
-				Button("Show \(computer.name)") { workspace?.shown = computer.id }
+				Button("Show \(computer.name)") { workspace?.sidebarComputer = computer.id }
 					.keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .control)
 					.disabled(workspace == nil)
 			}
@@ -116,11 +116,8 @@ struct DeskCommands: Commands {
 
 	private var focus: Focus? { workspace.map { Focus(desk: desk, workspace: $0) } }
 
-	/// The sidebar's row of what the part with the keyboard shows.
-	private var shownEntry: Lineup.Entry? { workspace?.focused?.item.flatMap { Lineup(desk.computers).entry(for: $0) } }
-
 	private func closeShown() {
-		guard let entry = shownEntry else { return }
+		guard let entry = focus?.entry else { return }
 		desk.closing.close(entry, undo: NSApp.keyWindow?.undoManager)
 	}
 
@@ -142,7 +139,7 @@ struct DeskCommands: Commands {
 	private var hasLive: Bool { desk.computers.contains { $0.remote.isCurrent } }
 	private var hasTerminals: Bool { desk.computers.contains { $0.remote.isCurrent && $0.remote.features.contains("terminals") } }
 
-	private var showsTerminal: Bool { workspace?.focused?.showsTerminal == true }
+	private var showsTerminal: Bool { workspace?.showing?.showsTerminal == true }
 
 	private var canShowTerminal: Bool {
 		guard let focus, let session = focus.session else { return false }
@@ -206,7 +203,7 @@ struct DeskCommands: Commands {
 	private func nextNeedingYou() {
 		let needs = Lineup(desk.computers).needsYou
 		guard !needs.isEmpty, let workspace else { return }
-		let here = workspace.focused?.item.flatMap { item in needs.firstIndex { $0.matches(item) } }
+		let here = workspace.showing?.item.flatMap { item in needs.firstIndex { $0.matches(item) } }
 		workspace.open(needs[here.map { ($0 + 1) % needs.count } ?? 0].item)
 	}
 }

@@ -28,7 +28,7 @@ struct Sidebar: View {
 							StartingDrafts(remote: computer.remote) { pid in workspace.open(.session(computer: computer.id, conversation: nil, pid: pid)) }
 						}
 					}
-					if desk.computers.count > 1, workspace.shown == nil { computers }
+					if desk.computers.count > 1, workspace.sidebarComputer == nil { computers }
 					section("Needs you", .attention, lineup.needsYou).id("needs")
 						.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { hasScrolledPastNeeds = !lineup.needsYou.isEmpty && $0 < 8 }
 					section("Working", .accent, lineup.working)
@@ -49,10 +49,11 @@ struct Sidebar: View {
 			.onKeyPress(.upArrow) { move(-1, in: lineup) }
 			.onKeyPress(.return) { enter() }
 			// Delete closes the chosen row, with Undo.
-			.onKeyPress(.delete) { closeCursor(in: lineup) }
-			.onKeyPress(.deleteForward) { closeCursor(in: lineup) }
+			// Pressed, not held: a held key does not close one row after another.
+			.onKeyPress(.delete, phases: .down) { _ in closeCursor(in: lineup) }
+			.onKeyPress(.deleteForward, phases: .down) { _ in closeCursor(in: lineup) }
 			.onChange(of: hasKeyboard) {
-				if hasKeyboard, cursor == nil { cursor = workspace.focused?.item ?? lineup.all.first?.item }
+				if hasKeyboard, cursor == nil { cursor = workspace.showing?.item ?? lineup.all.first?.item }
 				if !hasKeyboard { workspace.preview = nil }
 			}
 			.onChange(of: workspace.sidebarAsked) { hasKeyboard = true }
@@ -184,7 +185,7 @@ struct Sidebar: View {
 
 	/// Where the row's item is open: in the part with the keyboard, in another part, or nowhere.
 	private func place(of entry: Lineup.Entry) -> EntryRow.Place {
-		let parts = workspace.parts.filter { $0.item.map(entry.matches) == true }
+		let parts = workspace.parts.filter { workspace.showing($0).item.map(entry.matches) == true }
 		if parts.contains(where: { $0.id == workspace.focus }) { return .focused }
 		return parts.isEmpty ? .closed : .open
 	}
@@ -221,7 +222,7 @@ private struct ComputerMenu: View {
 	@State private var newName = ""
 	@Environment(\.openSettings) private var openSettings
 
-	private var current: Computer? { workspace.shown.flatMap { desk.computer($0) } ?? (desk.computers.count == 1 ? desk.computers.first : nil) }
+	private var current: Computer? { workspace.sidebarComputer.flatMap { desk.computer($0) } ?? (desk.computers.count == 1 ? desk.computers.first : nil) }
 
 	/// Of the computers not shown, one has something that needs the owner.
 	private var othersNeed: Bool {
@@ -233,12 +234,12 @@ private struct ComputerMenu: View {
 		Menu {
 			// ⌃1 to ⌃9 choose them from the View menu.
 			ForEach(desk.computers, id: \.id) { computer in
-				Toggle(isOn: Binding(get: { current === computer }, set: { if $0 { workspace.shown = computer.id } })) {
+				Toggle(isOn: Binding(get: { current === computer }, set: { if $0 { workspace.sidebarComputer = computer.id } })) {
 					Text(line(computer))
 				}
 			}
 			if desk.computers.count > 1 {
-				Toggle("All Computers", isOn: Binding(get: { current == nil }, set: { if $0 { workspace.shown = nil } }))
+				Toggle("All Computers", isOn: Binding(get: { current == nil }, set: { if $0 { workspace.sidebarComputer = nil } }))
 			}
 			Divider()
 			Button("Add Computer…") { workspace.asking = .addComputer }
@@ -530,6 +531,6 @@ private struct UsageFooter: View {
 extension Workspace {
 	/// The computer of what has the keyboard, or the first one that is live.
 	func focusedComputer(in desk: Desk) -> String {
-		focused?.item?.computer ?? desk.computers.first { $0.remote.isCurrent }?.id ?? desk.computers.first?.id ?? Place.here.id
+		showing?.item?.computer ?? desk.computers.first { $0.remote.isCurrent }?.id ?? desk.computers.first?.id ?? Place.here.id
 	}
 }

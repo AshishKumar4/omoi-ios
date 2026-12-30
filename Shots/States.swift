@@ -55,7 +55,7 @@ import SwiftUI
 			let away = Computer(.ssh("buildbox"), remote: Remote(name: "buildbox", copy: "demo-away", connection: Connection(watching: []) { throw LinkError.disconnected }))
 			let desk = Desk(computers: [home, away])
 			let workspace = Workspace()
-			workspace.shown = home.id
+			workspace.sidebarComputer = home.id
 			workspace.open(item(desk, 2))
 			return (desk, workspace)
 		}

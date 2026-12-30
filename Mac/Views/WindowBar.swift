@@ -28,7 +28,7 @@ struct DeskToolbar: ToolbarContent {
 		}
 		ToolbarItemGroup(placement: .primaryAction) {
 			if let row = focus.session, focus.item?.agent == nil, focus.computer?.terminal(of: row) != nil {
-				Picker("Show", selection: Binding(get: { workspace.focused?.showsTerminal == true }, set: { if $0 != (workspace.focused?.showsTerminal == true) { workspace.toggleTerminal() } })) {
+				Picker("Show", selection: Binding(get: { workspace.showing?.showsTerminal == true }, set: { if $0 != (workspace.showing?.showsTerminal == true) { workspace.toggleTerminal() } })) {
 					Label("Conversation", systemImage: "text.bubble").tag(false)
 					Label("Terminal", systemImage: "apple.terminal").tag(true)
 				}
@@ -67,10 +67,21 @@ struct DeskToolbar: ToolbarContent {
 	let desk: Desk
 	let workspace: Workspace
 
-	var item: Item? { workspace.focused?.item }
+	var item: Item? { workspace.showing?.item }
 	var computer: Computer? { item.flatMap { desk.computer($0.computer) } }
 	var session: HubSession? { item.flatMap { item in computer?.session(for: item) } }
 	var terminal: Terminal? { item.flatMap { item in computer?.terminal(for: item) } }
+
+	/// What the part shows, exactly, as a row of the sidebar: the session it was opened for, or its terminal. A
+	/// conversation that is gone is not replaced by another in its old process. File > Close acts on it.
+	var entry: Lineup.Entry? {
+		guard let computer, let item else { return nil }
+		if let session, case .session(_, let conversation, let pid) = item, conversation.map({ $0 == session.sessionId }) ?? (session.pid == pid) {
+			return Lineup.Entry(computer: computer, kind: .session(session))
+		}
+		if let terminal { return Lineup.Entry(computer: computer, kind: .terminal(terminal)) }
+		return nil
+	}
 
 	/// The window's title: the session, its agent, or the terminal; the system's own for an empty part.
 	var title: String { item?.agent ?? session?.label.name ?? terminal?.title ?? "Omoi" }
