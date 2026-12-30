@@ -14,7 +14,7 @@ struct UsageScreen: View {
 	private var providers: [(id: String, accounts: [Usage.Account])] {
 		Dictionary(grouping: usage.value?.accounts ?? remote.usage?.accounts ?? [], by: \.provider)
 			.map { ($0.key, $0.value.sorted { ($0.held ? 1 : 0, $0.label) < ($1.held ? 1 : 0, $1.label) }) }
-			.sorted { Self.place($0.id) < Self.place($1.id) }
+			.sorted { Usage.place(of: $0.id) < Usage.place(of: $1.id) }
 	}
 
 	var body: some View {
@@ -39,7 +39,7 @@ struct UsageScreen: View {
 			let accounts = provider.accounts.filter { $0.isKey != true }
 			let isAgy = provider.id == "antigravity-cli"
 			VStack(alignment: .leading, spacing: 0) {
-				Heading(Self.name(provider.id)).padding(.bottom, 4)
+				Heading(Usage.name(of: provider.id)).padding(.bottom, 4)
 				ForEach(accounts) { AccountRow(account: $0, hasOthers: provider.accounts.count > 1, change: change) { signIn = .again } }
 				if isAgy {
 					Button("Add a Google account", systemImage: "plus") { signIn = .add }.font(.text(14.5, .semibold)).foregroundStyle(Color.accent).labelStyle(TightLabel()).buttonStyle(.plain).frame(minHeight: 44)
@@ -66,21 +66,6 @@ struct UsageScreen: View {
 			problem = nil
 			await load()
 		} catch { problem = error.localizedDescription }
-	}
-
-	/// The ones most work runs on come first.
-	static func place(_ provider: String) -> String { ["anthropic": "0", "antigravity-cli": "1", "openai-codex": "2"][provider] ?? "3\(name(provider))" }
-
-	static func name(_ provider: String) -> String {
-		switch provider {
-		case "anthropic": "Claude"
-		case "openai-codex": "Codex"
-		case "antigravity-cli": "agy"
-		case "google-antigravity": "Antigravity"
-		case "xai-oauth": "Grok"
-		case "github-copilot": "Copilot"
-		default: provider.replacing("-", with: " ").capitalized
-		}
 	}
 }
 
@@ -113,7 +98,7 @@ private struct AccountRow: View {
 					if isAgy { Button("Sign in", action: signIn).font(.text(14, .semibold)).foregroundStyle(Color.accent).buttonStyle(.plain) }
 				}
 			}
-			let provider = UsageScreen.name(account.provider)
+			let provider = Usage.name(of: account.provider)
 			ForEach(Array(account.limits.enumerated()), id: \.offset) { _, limit in LimitLine(limit: limit, label: limit.label.hasPrefix(provider) ? String(limit.label.dropFirst(provider.count + 1)) : limit.label).opacity(account.held ? 0.45 : 1) }
 		}
 		.padding(.vertical, 11)
@@ -200,28 +185,5 @@ private struct AccountRow: View {
 	private static func time(_ ms: Double) -> String {
 		let date = Date(timeIntervalSince1970: ms / 1000)
 		return Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened) : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-	}
-}
-
-/// One limit on one line.
-private struct LimitLine: View {
-	let limit: Usage.Limit
-	let label: String
-
-	var body: some View {
-		HStack(spacing: 10) {
-			Text(label).font(.text(13)).foregroundStyle(Color.quiet).lineLimit(1).minimumScaleFactor(0.72).frame(width: 118, alignment: .leading)
-			Bar(left: limit.left ?? 0).frame(height: 5)
-			Text(limit.left.map { "\(Int($0))%" } ?? "–").font(.mono(12.5, .semibold)).foregroundStyle(limit.left.map { Bar.color($0) } ?? .faint).frame(width: 40, alignment: .trailing)
-			Text(resets).font(.mono(12)).foregroundStyle(Color.faint).frame(width: 52, alignment: .trailing)
-		}
-		.lineLimit(1)
-		.accessibilityElement(children: .ignore)
-		.accessibilityLabel("\(label), \(Int(limit.left ?? 0)) percent left")
-	}
-
-	private var resets: String {
-		guard let at = limit.resetsAt, at / 1000 > Date.now.timeIntervalSince1970 else { return "" }
-		return Elapsed.text(Int(at / 1000 - Date.now.timeIntervalSince1970))
 	}
 }

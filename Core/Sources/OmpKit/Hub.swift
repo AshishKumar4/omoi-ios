@@ -140,7 +140,8 @@ public struct HubRequest: Encodable, Sendable {
 	public static func startTerminal(in cwd: String) -> Self { .init(op: "terminal", cwd: cwd, do: "start") }
 	public static func rename(_ terminal: String, to name: String) -> Self { .init(op: "terminal", name: name, do: "rename", terminal: terminal) }
 	/// Closes it only while it has exactly these panes, each with its process: what was asked about is what ends.
-	public static func close(_ terminal: String, panes: [Terminal.Pane]) -> Self { .init(op: "terminal", do: "close", terminal: terminal, panes: panes.map(\.named)) }
+	/// Only with exactly these panes, each with its process: the computer compares them in the same tmux command.
+	public static func close(_ terminal: String, panes: [Terminal.Pane.Named]) -> Self { .init(op: "terminal", do: "close", terminal: terminal, panes: panes) }
 	/// One tmux command on that pane, while it runs that process; the PC puts in the target.
 	public static func command(_ command: String, on pane: Terminal.Pane) -> Self { .init(op: "terminal", do: "command", pane: pane.named, command: command) }
 	public static func lines(of view: String, from: Int, to: Int) -> Self { .init(op: "lines", v: view, from: from, to: to) }

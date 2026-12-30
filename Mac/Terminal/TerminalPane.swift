@@ -16,18 +16,25 @@ struct TerminalPane: View {
 	let isFocused: Bool
 	/// Only looked at: the window keeps its size.
 	let looks: Bool
+	/// The part is the terminal's: its window and panes are what File > Close Terminal ends. A session's terminal is not.
+	let draws: Bool
 	@State private var control: TerminalControl
 	@State private var host = TerminalHost.Model()
 	@State private var finding: String?
+	/// This view, among those the part has had.
+	@State private var me = UUID()
 	@Environment(\.takesKeyboard) private var takesKeyboard
 	@Environment(\.keyboardAsked) private var keyboardAsked
 
-	init(computer: Computer, terminal: Terminal, pane: Terminal.Pane, desk: Desk, workspace: Workspace, part: UUID, isFocused: Bool, looks: Bool) {
-		(self.computer, self.terminal, self.pane, self.desk, self.workspace, self.part, self.isFocused, self.looks) = (computer, terminal, pane, desk, workspace, part, isFocused, looks)
+	init(computer: Computer, terminal: Terminal, pane: Terminal.Pane, desk: Desk, workspace: Workspace, part: UUID, isFocused: Bool, looks: Bool, draws: Bool) {
+		(self.computer, self.terminal, self.pane, self.desk, self.workspace, self.part, self.isFocused, self.looks, self.draws) = (computer, terminal, pane, desk, workspace, part, isFocused, looks, draws)
 		_control = State(initialValue: TerminalControl(remote: computer.remote))
 	}
 
 	private var keys: TmuxKeys { control.keys }
+
+	/// The window and the panes its screens draw, as they draw them.
+	private var drawn: Closing.What? { host.drawn.isEmpty ? nil : .terminal(id: terminal.id, panes: host.drawn) }
 
 	var body: some View {
 		TerminalHost(computer: computer, terminal: terminal, first: pane, isFocused: isFocused && !looks, sizes: !looks, state: host, size: 13 * Look.shared.size, asked: keyboardAsked) { input, screen in
@@ -53,6 +60,12 @@ struct TerminalPane: View {
 		.onAppear { host.tookKeyboard = { if !looks { takesKeyboard() } } }
 		.onChange(of: isFocused) { if isFocused, !looks { host.takeSize() } }
 		.onChange(of: workspace.findsInTerminal) { if isFocused { finding = finding ?? "" } }
+		.onChange(of: host.findAsked) { finding = finding ?? "" }
+		.onChange(of: drawn, initial: true) { _, now in if draws { workspace.draws(now, by: me, in: part, at: \.terminal) } }
+		.onDisappear { if draws { workspace.draws(nil, by: me, in: part, at: \.terminal) } }
+		// The pane with the keyboard is kept with the part: moved elsewhere, the part goes on with it. A terminal only
+		// looked at, as the sidebar's keys show one, is not the part's own.
+		.onChange(of: host.keyboardPane?.named) { _, pane in if !looks, terminal.panes.count > 1 { workspace.choose(pane, in: part) } }
 		.onChange(of: host.refused) {
 			keys.say(computer.remote.state != .online ? "Not sent: \(computer.name) is not reached now." : host.ended != nil ? "Not sent: the pane ended." : "Not sent: the terminal shows nothing yet.")
 		}

@@ -83,7 +83,7 @@ import Observation
 		let remote = remote
 		Task {
 			// Only with exactly the panes that showed, each with its process.
-			do { _ = try await remote.ask(.close(ending.terminal.id, panes: ending.terminal.panes)) } catch { keys.say(error.localizedDescription) }
+			do { _ = try await remote.ask(.close(ending.terminal.id, panes: ending.terminal.panes.map(\.named))) } catch { keys.say(error.localizedDescription) }
 		}
 	}
 

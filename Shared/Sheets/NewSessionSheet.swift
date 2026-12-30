@@ -24,7 +24,7 @@ struct NewSessionSheet: View {
 	}
 
 	var body: some View {
-		SheetPage(title: "What should it do?") {
+		SheetPage(title: "What should it do?", close: "Cancel") {
 			VStack(alignment: .leading, spacing: 16) {
 				TextField("Describe the work, or leave it empty", text: $task, axis: .vertical)
 					.font(.text(19)).lineLimit(3...9).focused($isWriting).accessibilityIdentifier("task")

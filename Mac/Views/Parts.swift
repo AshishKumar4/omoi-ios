@@ -23,7 +23,7 @@ private struct LayoutView: View {
 	let workspace: Workspace
 
 	/// Between two parts: the ground of the sidebar, and room for the hand to take the edge.
-	static let gap: CGFloat = 6
+	static let gap: CGFloat = 9
 
 	var body: some View {
 		switch layout {
@@ -39,7 +39,7 @@ private struct LayoutView: View {
 				stack {
 					LayoutView(layout: first, path: path + [false], desk: desk, workspace: workspace)
 						.frame(width: across ? one : nil, height: across ? nil : one)
-					Edge(axis: axis, current: one) { place in workspace.setShare(path, place / room) }
+					Edge(axis: axis, current: one) { place in workspace.setShare(path, place / room) } equal: { workspace.setShare(path, 0.5) }
 						.frame(width: across ? Self.gap : nil, height: across ? nil : Self.gap)
 					LayoutView(layout: second, path: path + [true], desk: desk, workspace: workspace)
 				}
@@ -54,12 +54,19 @@ private struct Edge: View {
 	/// Where it is now, from the start of the first part.
 	let current: CGFloat
 	let move: (CGFloat) -> Void
+	/// Two clicks on it make both parts equal.
+	let equal: () -> Void
 	@State private var start: CGFloat?
+	@State private var isHovered = false
 
 	var body: some View {
 		Color.card
+			.overlay { if isHovered { Capsule().fill(Color.accent.opacity(0.5)).frame(width: axis == .across ? 3 : 36, height: axis == .across ? 36 : 3) } }
 			.contentShape(.rect)
+			.onHover { isHovered = $0 }
 			.pointerStyle(axis == .across ? .columnResize : .rowResize)
+			.onTapGesture(count: 2, perform: equal)
+			.help("Drag to share the room; click twice to make both equal")
 			.gesture(
 				DragGesture(minimumDistance: 1, coordinateSpace: .global)
 					.onChanged { drag in
@@ -84,11 +91,24 @@ struct PartPane: View {
 	private var isRestored: Bool { workspace.restored.contains(part.id) }
 	/// What the sidebar's keys look at shows here, in the part with the keyboard, without being opened.
 	private var preview: Item? { isFocused ? workspace.preview : nil }
-	private var item: Item? { preview ?? part.item }
+	private var item: Item? { workspace.showing(part).item }
 	private var computer: Computer? { item.flatMap { desk.computer($0.computer) } }
 
+	/// The pointer is over the part: a part alone shows its header then.
+	@State private var isHovered = false
+
+	private var hasHeader: Bool { workspace.parts.count > 1 && workspace.zoomed == nil }
+
 	var body: some View {
-		content
+		VStack(spacing: 0) {
+			if hasHeader { PartHeader(part: part, name: name, desk: desk, workspace: workspace) }
+			content.frame(maxWidth: .infinity, maxHeight: .infinity)
+		}
+			.overlay(alignment: .top) {
+				// Alone, the header comes with the pointer, over what the part shows.
+				if !hasHeader, isHovered, part.item != nil { PartHeader(part: part, name: name, desk: desk, workspace: workspace).background(.bar) }
+			}
+			.onHover { isHovered = $0 }
 			.frame(maxWidth: .infinity, maxHeight: .infinity)
 			.background(Color.page)
 			// With several parts, the one with the keyboard has an edge in its color.
@@ -102,8 +122,36 @@ struct PartPane: View {
 			.environment(\.keyboardAsked, isFocused ? workspace.keyboardAsked : 0)
 			// A click on what the sidebar's keys look at opens it, and goes no further: it was not open when it came.
 			.simultaneousGesture(TapGesture().onEnded { if let preview { workspace.open(preview) } else { workspace.enter(part.id) } })
+			// A sidebar row or a part dropped on an edge opens beside it there; in the middle, here.
+			.modifier(EdgeDrop(part: part.id, desk: desk, workspace: workspace))
+			.contextMenu { partMenu }
 			.accessibilityElement(children: .contain)
 			.accessibilityLabel(name ?? "Empty part")
+	}
+
+	/// What a part offers on the right mouse button, wherever its content has nothing of its own there.
+	@ViewBuilder private var partMenu: some View {
+		Button("Back") { workspace.back(in: part.id) }.disabled(!workspace.canGoBack(in: part.id))
+		Divider()
+		Button("Split Right") {
+			workspace.enter(part.id)
+			workspace.split(.across)
+		}
+		Button("Split Down") {
+			workspace.enter(part.id)
+			workspace.split(.down)
+		}
+		Button(workspace.zoomed == nil ? "Only This Part" : "All Parts") {
+			workspace.enter(part.id)
+			workspace.toggleZoom()
+		}
+		.disabled(workspace.parts.count < 2)
+		Divider()
+		Button("Close Part") {
+			workspace.enter(part.id)
+			_ = workspace.closePart()
+		}
+		.disabled(workspace.parts.count < 2)
 	}
 
 	private var name: String? {
@@ -116,49 +164,203 @@ struct PartPane: View {
 			switch item {
 			case .session:
 				if let session = computer.session(for: item) {
-					if part.showsTerminal, preview == nil, case let (terminal, pane)? = computer.terminal(of: session) {
-						TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: isRestored)
-							// Ids are only unique within one computer: what a view holds belongs to its computer.
-							.id("\(computer.id)/\(terminal.id)/\(isRestored)")
-							.overlay(alignment: .top) { if isRestored { Restored() } }
-					} else {
-						OpenSession(computer: computer, pid: session.pid, workspace: workspace, isFocused: isFocused)
-							.id("\(computer.id)/\(session.pid)")
+					OpenSession(computer: computer, pid: session.pid, part: part.id, workspace: workspace) { open in
+						if part.showsTerminal, preview == nil, case let (terminal, pane)? = computer.terminal(of: session) {
+							TerminalPane(computer: computer, terminal: terminal, pane: terminal.panes.first { $0.named == part.pane } ?? pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: isRestored, draws: false)
+								// Ids are only unique within one computer: what a view holds belongs to its computer.
+								.id("\(computer.id)/\(terminal.id)/\(isRestored)")
+								.overlay(alignment: .top) { if isRestored { Restored() } }
+						} else {
+							ConversationPane(computer: computer, session: open, workspace: workspace, isFocused: isFocused)
+						}
 					}
+					.id("\(computer.id)/\(session.pid)")
 				} else {
-					Gone(computer: computer, what: "This session is not running any more.") { workspace.forget(item) }
+					Gone(computer: computer, what: "This session is not running any more.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				}
 			case .terminal:
-				if let terminal = computer.terminal(for: item), let pane = terminal.activePane {
-					TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: preview != nil || isRestored)
+				// The pane the user chose here, while it runs the same process; else tmux's active one.
+				if let terminal = computer.terminal(for: item), let pane = terminal.panes.first(where: { $0.named == part.pane }) ?? terminal.activePane {
+					TerminalPane(computer: computer, terminal: terminal, pane: pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: preview != nil || isRestored, draws: true)
 						.id("\(computer.id)/\(terminal.id)/\(preview != nil || isRestored)")
 						.overlay(alignment: .top) { if isRestored, preview == nil { Restored() } }
 				} else if computer.remote.isCurrent {
-					Gone(computer: computer, what: "This terminal is closed.") { workspace.forget(item) }
+					Gone(computer: computer, what: "This terminal is closed.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				} else {
-					Gone(computer: computer, what: "\(computer.name) is away. The terminal shows again once it is back.", close: nil)
+					Gone(computer: computer, what: "\(computer.name) is away. The terminal shows again once it is back.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				}
 			}
 		} else {
 			Nothing(desk: desk, workspace: workspace)
 		}
 	}
+
+	/// What showed here is gone: back to what showed before, or nothing.
+	private func leave(_ item: Item) {
+		if workspace.canGoBack(in: part.id) { workspace.back(in: part.id) } else { workspace.forget(item) }
+	}
 }
 
-/// Holds the session open while the part shows it, and lets it go after.
-private struct OpenSession: View {
+/// The slim head of a part: what it shows, and the ways to split it, show it alone and take it off the screen. It is
+/// also the handle to move the part, to another place or another window.
+private struct PartHeader: View {
+	let part: Part
+	let name: String?
+	let desk: Desk
+	let workspace: Workspace
+
+	var body: some View {
+		HStack(spacing: 6) {
+			if let name {
+				SessionSign(label: OmpKit.Title(nil, name: name, folder: name), size: 16)
+				Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(workspace.focus == part.id ? Color.ink : .quiet).lineLimit(1)
+			} else {
+				Text("Empty").font(.system(size: 12)).foregroundStyle(Color.faint)
+			}
+			Spacer(minLength: 8)
+			button("Split Right", "rectangle.split.2x1", "Split to the right (⌘D)") { workspace.split(.across) }
+			button("Split Down", "rectangle.split.1x2", "Split down (⇧⌘D)") { workspace.split(.down) }
+			button(
+				workspace.zoomed == nil ? "Only This Part" : "All Parts", workspace.zoomed == nil ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+				workspace.zoomed == nil ? "Only this part (⇧⌘↩)" : "All parts again (⇧⌘↩)"
+			) { workspace.toggleZoom() }
+			.disabled(workspace.parts.count < 2)
+			button("Close Part", "xmark", "Close this part (⌘W). What it shows goes on running; close that in the sidebar.") { _ = workspace.closePart() }
+				.disabled(workspace.parts.count < 2)
+		}
+		.padding(.horizontal, 10)
+		.frame(height: 28)
+		.background(Color.card.opacity(0.6))
+		.overlay(alignment: .bottom) { Rectangle().fill(Color.hair).frame(height: 0.5) }
+		.contentShape(.rect)
+		// Moved by its head, to another place of this window or of another.
+		.onDrag {
+			let token = "\(name ?? "Part") (Omoi \(UUID().uuidString))"
+			// What it shows, a preview too: a part leaves its place only while it shows its own.
+			desk.dragged = Dragged(token: token, visit: workspace.showing(part), part: (workspace, part.id))
+			return NSItemProvider(object: token as NSString)
+		}
+		.help(name.map { "\($0). Drag to move this part." } ?? "")
+	}
+
+	private func button(_ title: String, _ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+		Button {
+			workspace.enter(part.id)
+			action()
+		} label: {
+			Image(systemName: symbol).font(.system(size: 11.5, weight: .medium)).frame(width: 22, height: 20).contentShape(.rect)
+		}
+		.buttonStyle(.plain)
+		.foregroundStyle(Color.quiet)
+		.help(help)
+		.accessibilityLabel(title)
+	}
+}
+
+/// Where a dragged sidebar row or part lands on a part: an edge splits there and shows it in the new half, the middle
+/// shows it here. A part that moves leaves its old place. Other drags, such as a picture for the message field, pass by.
+private struct EdgeDrop: ViewModifier {
+	let part: UUID
+	let desk: Desk
+	let workspace: Workspace
+	@State private var side: Workspace.Side??
+	@State private var size = CGSize.zero
+
+	func body(content: Content) -> some View {
+		content
+			.onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+			.onDrop(of: [.plainText], delegate: Delegate(size: size, desk: desk, side: $side) { dragged, side in
+				if let moving = dragged.part {
+					workspace.move(dragged.visit, from: moving, to: part, on: side)
+				} else {
+					workspace.place(dragged.visit, at: part, on: side)
+				}
+			})
+			.overlay(alignment: alignment) {
+				if let side {
+					Rectangle().fill(Color.accent.opacity(0.16)).border(Color.accent.opacity(0.6), width: 1.5)
+						.frame(width: side == .left || side == .right ? size.width / 2 : nil, height: side == .up || side == .down ? size.height / 2 : nil)
+						.allowsHitTesting(false)
+				}
+			}
+	}
+
+	private var alignment: Alignment {
+		switch side {
+		case .left?: .leading
+		case .right?: .trailing
+		case .up?: .top
+		case .down?: .bottom
+		default: .center
+		}
+	}
+
+	private struct Delegate: DropDelegate {
+		let size: CGSize
+		let desk: Desk
+		@Binding var side: Workspace.Side??
+		let drop: (Dragged, Workspace.Side?) -> Void
+
+		func validateDrop(info _: DropInfo) -> Bool { MainActor.assumeIsolated { desk.dragged != nil } }
+
+		func dropUpdated(info: DropInfo) -> DropProposal? {
+			side = .some(Self.side(of: info.location, in: size))
+			return DropProposal(operation: .move)
+		}
+
+		func dropExited(info _: DropInfo) { side = nil }
+
+		func performDrop(info: DropInfo) -> Bool {
+			side = nil
+			let target = Self.side(of: info.location, in: size)
+			guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+			_ = provider.loadObject(ofClass: NSString.self) { text, _ in
+				let text = text as? String
+				Task { @MainActor in
+					guard let dragged = desk.dragged, dragged.token == text else { return }
+					desk.dragged = nil
+					drop(dragged, target)
+				}
+			}
+			return true
+		}
+
+		/// The edge it is nearest to, in the outer third; the middle is none.
+		static func side(of point: CGPoint, in size: CGSize) -> Workspace.Side? {
+			guard size.width > 0, size.height > 0 else { return nil }
+			let (x, y) = (point.x / size.width, point.y / size.height)
+			let edges: [(Workspace.Side, CGFloat)] = [(.left, x), (.right, 1 - x), (.up, y), (.down, 1 - y)]
+			guard let nearest = edges.min(by: { $0.1 < $1.1 }), nearest.1 < 0.3 else { return nil }
+			return nearest.0
+		}
+	}
+}
+
+/// A session the part shows, held open while it shows, as its conversation or its terminal. Its own `Session` tells the
+/// part what it draws: that process with that conversation, which File > End Session ends.
+private struct OpenSession<Content: View>: View {
 	let computer: Computer
 	let pid: Int
+	let part: UUID
 	let workspace: Workspace
-	let isFocused: Bool
+	@ViewBuilder let content: (Session) -> Content
 	@State private var session: Session?
+	/// This view, among those the part has had.
+	@State private var me = UUID()
+
+	/// None while it has no conversation: the computer could only be told a process, which can run another by then.
+	private var drawn: Closing.What? { session.flatMap { session in session.sessionId.map { .session(pid: session.pid, sessionId: $0) } } }
 
 	var body: some View {
 		Group {
-			if let session { ConversationPane(computer: computer, session: session, workspace: workspace, isFocused: isFocused) } else { Color.page }
+			if let session { content(session) } else { Color.page }
 		}
 		.onAppear { session = computer.show(pid) }
-		.onDisappear { if let session { computer.hide(session) } }
+		.onDisappear {
+			if let session { computer.hide(session) }
+			workspace.draws(nil, by: me, in: part, at: \.session)
+		}
+		.onChange(of: drawn, initial: true) { _, now in workspace.draws(now, by: me, in: part, at: \.session) }
 	}
 }
 
@@ -176,52 +378,61 @@ private struct Restored: View {
 	}
 }
 
-/// What was shown here is gone.
+/// What was shown here is gone: Back leads to what showed before.
 private struct Gone: View {
 	let computer: Computer
 	let what: String
-	let close: (() -> Void)?
+	let canGoBack: Bool
+	let leave: () -> Void
 
 	var body: some View {
 		VStack(spacing: 12) {
 			Text(what).font(.system(size: 14)).foregroundStyle(Color.quiet).multilineTextAlignment(.center)
-			if let close { Button("Close", action: close).buttonStyle(.bordered) }
+			Button(action: leave) { Label(canGoBack ? "Back" : "Close", systemImage: canGoBack ? "chevron.left" : "xmark") }
+				.buttonStyle(.bordered)
+				.help(canGoBack ? "Back (⌘[)" : "Show nothing here")
 		}
 		.padding(30)
 	}
 }
 
-/// An empty part says what can be opened in it, and how.
+/// An empty part offers what can be opened in it: what needs the user and the newest work, and buttons for new ones.
 private struct Nothing: View {
 	let desk: Desk
 	let workspace: Workspace
 
 	var body: some View {
+		let lineup = Lineup(desk.computers)
+		let offered = Array((lineup.needsYou + lineup.working + lineup.ready + lineup.terminals).prefix(6))
 		VStack(spacing: 18) {
 			OmoiMark().opacity(0.9)
 			if let away = desk.computers.first(where: { if case .away = $0.condition { true } else { false } }), desk.computers.count == 1, case .away(let reason) = away.condition {
 				VStack(spacing: 8) {
 					Text("\(away.name) is away").font(.system(size: 17, weight: .semibold))
 					Text(reason ?? "It cannot be reached now.").font(.system(size: 13)).foregroundStyle(Color.quiet).multilineTextAlignment(.center).frame(maxWidth: 420)
-					Button("Try again") { Task { await away.retry() } }.buttonStyle(.bordered).padding(.top, 4)
+					Button("Try Again") { Task { await away.retry() } }.buttonStyle(.bordered).padding(.top, 4)
 				}
 			} else {
-				Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
-					hint("⌘K", "Find and go to anything")
-					hint("⌘N", "New session")
-					hint("⌘T", "New terminal")
-					hint("⌘D", "Split to the right")
+				if !offered.isEmpty {
+					VStack(alignment: .leading, spacing: 2) {
+						ForEach(offered) { entry in
+							Button { workspace.open(entry.item) } label: {
+								EntryRow(entry: entry, place: .closed, showsComputer: entry.computer !== desk.computers.first).frame(width: 340)
+							}
+							.buttonStyle(.plain)
+						}
+					}
 				}
+				HStack(spacing: 10) {
+					Button("New Session…") { workspace.asking = .newSession(computer: workspace.focusedComputer(in: desk)) }.help("⌘N")
+					Button("New Terminal…") { workspace.asking = .newTerminal(computer: workspace.focusedComputer(in: desk)) }.help("⌘T")
+					Button("Go to…") { workspace.isFinding = true }.help("⌘K")
+				}
+				.controlSize(.large)
+				.disabled(!desk.computers.contains { $0.remote.isCurrent })
 			}
 		}
 		.padding(30)
-	}
-
-	private func hint(_ keys: String, _ text: String) -> some View {
-		GridRow {
-			Text(keys).font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(Color.accent).gridColumnAlignment(.trailing)
-			Text(text).font(.system(size: 13)).foregroundStyle(Color.quiet)
-		}
 	}
 }
 

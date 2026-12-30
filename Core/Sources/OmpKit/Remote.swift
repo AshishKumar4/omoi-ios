@@ -10,6 +10,9 @@ public final class Remote {
 	/// The paired PC behind it, when it is one.
 	public let pc: PairedPC?
 	public internal(set) var state = Connection.State.connecting
+	/// How often the connection came up: what was asked for under one connection is known to have lasted while it is
+	/// the same.
+	public private(set) var connections = 0
 	/// Why it could not be reached the last time it was tried.
 	public internal(set) var problem: String?
 	/// What its hub can do beyond sessions, such as `terminals`.
@@ -42,8 +45,9 @@ public final class Remote {
 		/// What a made-up PC answers.
 		@ObservationIgnored public var demoAnswer: @MainActor (HubRequest) -> Data? = { _ in nil }
 	#endif
-	/// Where a session went on that was resumed in another process.
-	@ObservationIgnored private var successors: [Int: Int] = [:]
+	/// Where a session went on that was resumed in another process, and its conversation: only while no other
+	/// conversation runs under the old number.
+	@ObservationIgnored private var successors: [Int: (pid: Int, conversation: String)] = [:]
 	@ObservationIgnored private let connection: Connection
 	@ObservationIgnored private let copy: LocalCopy
 	/// How long the app took to come back, in seconds, the last times.
@@ -371,7 +375,7 @@ public final class Remote {
 
 	private func current(_ pid: Int) -> Int {
 		var pid = pid
-		while let next = successors[pid] { pid = next }
+		while let next = successors[pid] { pid = next.pid }
 		return pid
 	}
 
@@ -385,7 +389,7 @@ public final class Remote {
 		} else if let id = session.sessionId, let next = list.values.first(where: { $0.sessionId == id })?.pid, open[next] == nil {
 			open[pid] = nil
 			open[next] = session
-			successors[pid] = next
+			successors[pid] = (next, id)
 			successors[next] = nil
 			session.pid = next
 			session.hasEnded = false
@@ -427,6 +431,7 @@ public final class Remote {
 		case .state(let next):
 			state = next
 			if next == .online {
+				connections += 1
 				problem = nil
 				// Sessions are followed again once the list of this connection has them.
 				// The computer knows no view of the connection before.
@@ -450,6 +455,8 @@ public final class Remote {
 			if let theme = change.theme { self.theme = theme }
 			change.apply(to: &list)
 			sessions = list.values.sorted { ($0.since, $0.pid) > ($1.since, $1.pid) }
+			// A number used again by another conversation is that one's: the session asked for by it is its own.
+			for (pid, next) in successors where list[pid].map({ $0.sessionId != next.conversation }) == true { successors[pid] = nil }
 			if !isCurrent {
 				isCurrent = true
 				warm()

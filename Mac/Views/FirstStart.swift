@@ -5,6 +5,8 @@ import SwiftUI
 /// omp is on it.
 struct FirstStart: View {
 	let desk: Desk
+	/// Opened again to add a computer: its way out, and the end once one is added.
+	var close: (() -> Void)?
 	@State private var host = ""
 	@State private var hosts: [String] = []
 
@@ -20,7 +22,7 @@ struct FirstStart: View {
 				}
 				card {
 					Text("Pair a PC").font(.system(size: 16, weight: .semibold))
-					PairForm(desk: desk) {}
+					PairForm(desk: desk) { close?() }
 				}
 				card {
 					Text("Or reach one with SSH").font(.system(size: 16, weight: .semibold))
@@ -30,7 +32,12 @@ struct FirstStart: View {
 						Button("Add", action: addHost).disabled(host.trimmingCharacters(in: .whitespaces).isEmpty)
 					}
 					if !hosts.isEmpty {
-						FlowHosts(hosts: hosts) { chosen in Task { await desk.add(.ssh(chosen)) } }
+						FlowHosts(hosts: hosts) { chosen in
+							Task {
+								await desk.add(.ssh(chosen))
+								close?()
+							}
+						}
 					}
 				}
 				if desk.hasOmpHere == true {
@@ -41,7 +48,12 @@ struct FirstStart: View {
 								Text("omp is on this Mac too.").font(.system(size: 13)).foregroundStyle(Color.quiet)
 							}
 							Spacer()
-							Button("Add") { Task { await desk.add(.here) } }
+							Button("Add") {
+								Task {
+									await desk.add(.here)
+									close?()
+								}
+							}
 						}
 					}
 				}
@@ -51,6 +63,11 @@ struct FirstStart: View {
 			.frame(maxWidth: .infinity)
 		}
 		.background(Color.page)
+		.overlay(alignment: .topTrailing) {
+			if let close {
+				Button("Cancel", action: close).keyboardShortcut(.cancelAction).help("Cancel (Esc)").padding(16)
+			}
+		}
 		.task {
 			hosts = SSHConfig.hosts()
 			await desk.lookForOmpHere()
@@ -68,7 +85,10 @@ struct FirstStart: View {
 		let chosen = host.trimmingCharacters(in: .whitespaces)
 		guard !chosen.isEmpty else { return }
 		host = ""
-		Task { await desk.add(.ssh(chosen)) }
+		Task {
+			await desk.add(.ssh(chosen))
+			close?()
+		}
 	}
 }
 

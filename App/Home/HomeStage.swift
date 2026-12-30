@@ -127,7 +127,7 @@ struct HomeStage: View {
 				Text("A folder on your PC.")
 			}
 			.confirmationDialog("End \(ending?.label.name ?? "this session")?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible, presenting: ending) { session in
-				Button("End session", role: .destructive) { act { _ = try await remote.ask(.end(session.pid, showing: session.sessionId)) } }
+				Button("End session", role: .destructive) { if let id = session.sessionId { act { _ = try await remote.ask(.end(session.pid, showing: id)) } } }
 			} message: { _ in Text("It saves first. You can go on with it later from Start something new.") }
 			.alert("That did not work", isPresented: .constant(problem != nil), presenting: problem) { _ in Button("OK") { problem = nil } } message: { Text($0) }
 			.sensoryFeedback(.selection, trigger: path)
@@ -301,7 +301,8 @@ struct HomeStage: View {
 
 	@ViewBuilder private func leave(_ session: HubSession) -> some View {
 		if session.controllable {
-			Button("End", systemImage: "power", role: .destructive) { ending = session }.tint(.bad)
+			// Without its conversation the computer could only be told a process, which can run another by then.
+			if session.sessionId != nil { Button("End", systemImage: "power", role: .destructive) { ending = session }.tint(.bad) }
 			if session.status == .working { Button("Stop", systemImage: "stop.fill") { act { try await remote.interrupt(session.pid) } }.tint(.attention) }
 		}
 	}
@@ -334,7 +335,7 @@ private struct UsageStrip: View {
 	private var left: [(id: String, left: Double)] {
 		Dictionary(grouping: (remote.usage?.accounts ?? []).filter { !$0.held }, by: \.provider)
 			.compactMap { provider, accounts in accounts.compactMap(\.left).max().map { (id: provider, left: $0) } }
-			.sorted { UsageScreen.place($0.id) < UsageScreen.place($1.id) }
+			.sorted { Usage.place(of: $0.id) < Usage.place(of: $1.id) }
 			.prefix(4).map { $0 }
 	}
 
@@ -345,7 +346,7 @@ private struct UsageStrip: View {
 					ForEach(left, id: \.id) { item in
 						VStack(alignment: .leading, spacing: 6) {
 							HStack(alignment: .firstTextBaseline, spacing: 0) {
-								Text(UsageScreen.name(item.id)).font(.text(12.5, .medium)).foregroundStyle(Color.quiet)
+								Text(Usage.name(of: item.id)).font(.text(12.5, .medium)).foregroundStyle(Color.quiet)
 								Spacer(minLength: 2)
 								Text("\(Int(item.left))%").font(.mono(12.5, .bold)).foregroundStyle(Bar.color(item.left))
 							}

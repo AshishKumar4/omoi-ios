@@ -11,8 +11,7 @@ struct Sidebar: View {
 	@FocusState private var hasKeyboard: Bool
 	/// The row the keys move over while the sidebar has them.
 	@State private var cursor: Item?
-	/// What asks before a terminal of the list closes, and names what runs in it.
-	@State private var closing: TerminalControl?
+	@Environment(\.undoManager) private var undoManager
 	@Environment(\.accessibilityReduceMotion) private var still
 
 	private var isSlim: Bool { workspace.sidebar == .slim }
@@ -20,7 +19,6 @@ struct Sidebar: View {
 	var body: some View {
 		let lineup = Lineup(desk.computers)
 		VStack(spacing: 0) {
-			head
 			ScrollView {
 				VStack(alignment: .leading, spacing: 2) {
 					if !isSlim {
@@ -49,37 +47,27 @@ struct Sidebar: View {
 			.onKeyPress(.downArrow) { move(1, in: lineup) }
 			.onKeyPress(.upArrow) { move(-1, in: lineup) }
 			.onKeyPress(.return) { enter() }
+			// Delete closes the chosen row, with Undo.
+			// Pressed, not held: a held key does not close one row after another.
+			.onKeyPress(.delete, phases: .down) { _ in closeCursor(in: lineup) }
+			.onKeyPress(.deleteForward, phases: .down) { _ in closeCursor(in: lineup) }
 			.onChange(of: hasKeyboard) {
-				if hasKeyboard, cursor == nil { cursor = workspace.focused?.item ?? lineup.all.first?.item }
+				if hasKeyboard, cursor == nil { cursor = workspace.showing?.item ?? lineup.all.first?.item }
 				if !hasKeyboard { workspace.preview = nil }
 			}
 			.onChange(of: workspace.sidebarAsked) { hasKeyboard = true }
-			if !isSlim { UsageFooter(computer: desk.computers.first) }
+			if !isSlim, let computer = desk.computer(workspace.focusedComputer(in: desk)) ?? desk.computers.first {
+				// All of the accounts, a click away.
+				UsageFooter(computer: computer).contentShape(.rect).onTapGesture { workspace.asking = .usage(computer: computer.id) }
+			}
 		}
 		.frame(maxHeight: .infinity, alignment: .top)
 		.background(Color.card)
-		.background { if let closing { Color.clear.asks(for: closing) } }
 		.accessibilityElement(children: .contain)
 		.accessibilityLabel("Sidebar")
 	}
 
 	// MARK: Parts
-
-	/// Beside the buttons of the window: the computer, or the mark when there are several.
-	private var head: some View {
-		HStack(spacing: 8) {
-			Spacer(minLength: 0)
-			if !isSlim, desk.computers.count == 1, let computer = desk.computers.first {
-				Text(computer.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.quiet).lineLimit(1)
-				ConditionDot(condition: computer.condition)
-			}
-		}
-		.padding(.leading, 78)
-		.padding(.trailing, 14)
-		.frame(height: 40)
-		.frame(maxWidth: .infinity)
-		.accessibilityElement(children: .combine)
-	}
 
 	private var newSession: some View {
 		Button { workspace.asking = .newSession(computer: workspace.focusedComputer(in: desk)) } label: {
@@ -110,9 +98,19 @@ struct Sidebar: View {
 			VStack(alignment: .leading, spacing: 2) {
 				if isSlim { Spacer().frame(height: 10) } else { title(name, entries.count, color) }
 				ForEach(entries) { entry in
-					EntryRow(entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: entry.computer !== desk.computers.first)
+					EntryRow(entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: entry.computer !== desk.computers.first) {
+						close(entry)
+					}
 						.onTapGesture { workspace.open(entry.item) }
 						.contextMenu { menu(for: entry) }
+						// Dropped on a part's edge, it opens beside it there.
+						.onDrag {
+							let token = "\(entry.name) (Omoi \(UUID().uuidString))"
+							desk.dragged = Dragged(token: token, visit: Visit(item: entry.item), part: nil)
+							return NSItemProvider(object: token as NSString)
+						} preview: {
+							EntryRow(entry: entry, place: .closed, isSlim: isSlim).frame(width: 240)
+						}
 				}
 			}
 		}
@@ -148,6 +146,10 @@ struct Sidebar: View {
 	@ViewBuilder private func menu(for entry: Lineup.Entry) -> some View {
 		Button("Open") { workspace.open(entry.item) }
 		Button("Open Beside") { workspace.openBeside(entry.item) }
+		Button("Open Below") {
+			workspace.split(.down)
+			workspace.open(entry.item)
+		}
 		if case .session(let session) = entry.kind {
 			if entry.computer.terminal(of: session) != nil { Button("Show Its Terminal") { workspace.open(entry.item, terminal: true) } }
 			if session.status == .working, session.controllable {
@@ -155,19 +157,34 @@ struct Sidebar: View {
 			}
 			if entry.computer.remote.isNew(session) { Button("Mark as Seen") { entry.computer.remote.look(at: session.pid) } }
 		}
-		if case .terminal(let terminal) = entry.kind {
-			Divider()
-			Button("Close Terminal…") {
-				let control = TerminalControl(remote: entry.computer.remote)
-				closing = control
-				control.askToClose(terminal)
-			}
-		}
+		Divider()
+		Button(closeTitle(entry)) { close(entry) }
+	}
+
+	private func closeTitle(_ entry: Lineup.Entry) -> String {
+		if case .terminal = entry.kind { "Close Terminal" } else { "End Session" }
+	}
+
+	/// One act, with Undo for a while: nothing is asked.
+	private func close(_ entry: Lineup.Entry) {
+		desk.closing.close(entry, undo: undoManager)
+		if cursor.map(entry.matches) == true { cursor = nil }
+	}
+
+	private func closeCursor(in lineup: Lineup) -> KeyPress.Result {
+		guard let cursor, let entry = lineup.entry(for: cursor) else { return .ignored }
+		let all = lineup.all
+		// The cursor goes on to the next row.
+		let next = all.firstIndex { $0.matches(cursor) }.flatMap { index in all.indices.contains(index + 1) ? all[index + 1].item : index > 0 ? all[index - 1].item : nil }
+		close(entry)
+		self.cursor = next
+		workspace.preview = next
+		return .handled
 	}
 
 	/// Where the row's item is open: in the part with the keyboard, in another part, or nowhere.
 	private func place(of entry: Lineup.Entry) -> EntryRow.Place {
-		let parts = workspace.parts.filter { $0.item.map(entry.matches) == true }
+		let parts = workspace.parts.filter { workspace.showing($0).item.map(entry.matches) == true }
 		if parts.contains(where: { $0.id == workspace.focus }) { return .focused }
 		return parts.isEmpty ? .closed : .open
 	}
@@ -256,6 +273,8 @@ struct EntryRow: View {
 	var hasCursor = false
 	var isSlim = false
 	var showsComputer = false
+	/// Closes it, with Undo: the × that the pointer shows.
+	var close: (() -> Void)?
 	@State private var isHovered = false
 
 	var body: some View {
@@ -274,6 +293,7 @@ struct EntryRow: View {
 		.accessibilityLabel(accessibilityText)
 		.accessibilityAddTraits(.isButton)
 		.accessibilityAddTraits(place == .focused ? .isSelected : [])
+		.accessibilityAction(named: isTerminal ? "Close" : "End") { close?() }
 	}
 
 	private var full: some View {
@@ -298,7 +318,15 @@ struct EntryRow: View {
 					}
 					sign
 					Spacer(minLength: 4)
-					Elapsed(since: since).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.faint)
+					if isHovered, let close {
+						Button(action: close) { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 18, height: 16).contentShape(.rect) }
+							.buttonStyle(.plain)
+							.foregroundStyle(Color.quiet)
+							.help(isTerminal ? "Close this terminal on \(entry.computer.name) (Delete). Undo for a few seconds." : "End this session on \(entry.computer.name) (Delete); it can be resumed. Undo for a few seconds.")
+							.accessibilityLabel(isTerminal ? "Close" : "End")
+					} else {
+						Elapsed(since: since).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.faint)
+					}
 				}
 				if case .session = entry.kind {
 					Text(line).font(.system(size: 12)).foregroundStyle(isAsking ? Color.attention.opacity(0.9) : isNew ? .ink : .quiet).lineLimit(1)
@@ -306,6 +334,8 @@ struct EntryRow: View {
 			}
 		}
 	}
+
+	private var isTerminal: Bool { if case .terminal = entry.kind { true } else { false } }
 
 	private var tile: some View {
 		switch entry.kind {
@@ -374,28 +404,38 @@ private struct UsageFooter: View {
 	let computer: Computer?
 
 	var body: some View {
-		let limits = account?.limits.filter { $0.left != nil }.prefix(2) ?? []
+		let lines = providers
 		VStack(spacing: 6) {
-			ForEach(Array(limits.enumerated()), id: \.offset) { _, limit in
+			ForEach(lines, id: \.provider) { line in
 				HStack(spacing: 8) {
-					Text(Self.short(limit.label)).frame(width: 40, alignment: .leading)
-					Bar(left: limit.left ?? 0).frame(height: 4)
-					if let resets = limit.resetsAt { Text(Self.until(resets)).frame(width: 52, alignment: .trailing) }
+					Text(Usage.name(of: line.provider)).lineLimit(1).frame(width: 64, alignment: .leading)
+					Bar(left: line.limit.left ?? 0).frame(height: 4)
+					Text("\(Int(line.limit.left ?? 0))%").frame(width: 32, alignment: .trailing)
+					if let resets = line.limit.resetsAt { Text(Self.until(resets)).frame(width: 46, alignment: .trailing) }
 				}
 				.font(.system(size: 11).monospacedDigit())
 				.foregroundStyle(Color.quiet)
+				.help("\(Usage.name(of: line.provider)): \(Int(line.limit.left ?? 0))% left of \(line.limit.label)\(line.accounts > 1 ? ", the best of \(line.accounts) accounts" : "")")
 				.accessibilityElement(children: .ignore)
-				.accessibilityLabel("\(limit.label): \(Int(limit.left ?? 0)) percent left")
+				.accessibilityLabel("\(Usage.name(of: line.provider)), \(line.limit.label): \(Int(line.limit.left ?? 0)) percent left")
 			}
 		}
 		.padding(.horizontal, 18)
-		.padding(.vertical, limits.isEmpty ? 0 : 14)
+		.padding(.vertical, lines.isEmpty ? 0 : 14)
 		.task(id: computer?.remote.isCurrent) { if computer?.remote.isCurrent == true { await computer?.remote.refreshUsage() } }
 	}
 
-	/// The account sessions use now: the one with the least left of those not set aside.
-	private var account: Usage.Account? {
-		(computer?.remote.usage?.accounts ?? []).filter { !$0.held && $0.problem == nil && !$0.limits.isEmpty }.min { ($0.left ?? 100) < ($1.left ?? 100) }
+	/// Each provider in use, with the window that ends first of the account sessions take next: of those not set aside
+	/// and without a problem, the one with the most left.
+	private var providers: [(provider: String, limit: Usage.Limit, accounts: Int)] {
+		let usable = (computer?.remote.usage?.accounts ?? []).filter { !$0.held && $0.problem == nil && $0.isKey != true && !$0.limits.isEmpty }
+		return Dictionary(grouping: usable, by: \.provider).compactMap { provider, accounts in
+			guard let best = accounts.max(by: { ($0.left ?? 100) < ($1.left ?? 100) }) else { return nil }
+			let general = best.limits.filter { $0.family == nil && $0.left != nil }
+			guard let tightest = (general.isEmpty ? best.limits.filter { $0.left != nil } : general).min(by: { ($0.left ?? 100) < ($1.left ?? 100) }) else { return nil }
+			return (provider, tightest, accounts.count)
+		}
+		.sorted { Usage.place(of: $0.provider) < Usage.place(of: $1.provider) }
 	}
 
 	static func short(_ label: String) -> String {
@@ -412,6 +452,6 @@ private struct UsageFooter: View {
 extension Workspace {
 	/// The computer of what has the keyboard, or the first one that is live.
 	func focusedComputer(in desk: Desk) -> String {
-		focused?.item?.computer ?? desk.computers.first { $0.remote.isCurrent }?.id ?? desk.computers.first?.id ?? Place.here.id
+		showing?.item?.computer ?? desk.computers.first { $0.remote.isCurrent }?.id ?? desk.computers.first?.id ?? Place.here.id
 	}
 }

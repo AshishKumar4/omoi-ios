@@ -29,6 +29,22 @@
 			for frame in first { yield(Data(frame.utf8)) }
 		}
 
+		/// A frame of the computer, as it changes: for the checks of the Mac app.
+		func push(_ frame: String) { yield(Data(frame.utf8)) }
+
+		/// The answers to these ops wait until they are let go: what the app does before the computer answered.
+		private let held = Mutex<(ops: Set<String>, answers: [Data])>((ops: [], answers: []))
+
+		func hold(_ op: String) { _ = held.withLock { $0.ops.insert(op) } }
+
+		func letGo() {
+			let answers = held.withLock { held in
+				defer { held = (ops: [], answers: []) }
+				return held.answers
+			}
+			for answer in answers { yield(answer) }
+		}
+
 		private func yield(_ frame: Data) {
 			let waiting = queue.withLock { queue in
 				defer { queue.waiting = nil }
@@ -41,18 +57,25 @@
 		func send(_ json: Data) async throws {
 			received.withLock { $0.append(json) }
 			guard let frame = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return }
+			var answers: [Data] = []
 			if frame["op"] as? String == "view", let view = frame["v"] as? String, let pane = (frame["pane"] as? [String: Any])?["id"] as? String {
 				// A view that gives the window its size gets it, as tmux would.
 				let size = frame["sizes"] as? Bool == true ? (frame["columns"] as? Int, frame["rows"] as? Int) : (nil, nil)
 				for step in screens[pane] ?? [] {
 					var step = step.replacing("VIEW", with: view)
 					if case let (columns?, rows?) = size { step = step.replacing(/"size":\[\d+,\d+\]/, with: #""size":[\#(columns),\#(rows)]"#) }
-					yield(Data(step.utf8))
+					answers.append(Data(step.utf8))
 				}
 			} else if let id = frame["id"] as? String {
 				let data = frame["op"] as? String == "terminal" && frame["do"] as? String == "bindings" ? Scripted.bindings : "{}"
-				yield(Data(#"{"t":"result","id":"\#(id)","data":\#(data)}"#.utf8))
+				answers.append(Data(#"{"t":"result","id":"\#(id)","data":\#(data)}"#.utf8))
 			}
+			let isHeld = held.withLock { held in
+				guard let op = frame["op"] as? String, held.ops.contains(op) else { return false }
+				held.answers += answers
+				return true
+			}
+			if !isHeld { for answer in answers { yield(answer) } }
 		}
 
 		func receive() async throws -> Data {

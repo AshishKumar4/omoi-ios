@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -57,6 +57,364 @@ import SwiftUI
 		guard commands.isEmpty else { return fail("click", "a click sent \(commands.count) tmux commands") }
 		print("check click: ok")
 		return true
+	}
+
+	/// Every sheet of the window leaves by Esc and by its own button; the model list goes back to Controls first; a part
+	/// goes back to what it showed before, and forward again.
+	private static func aWayBackFromEverywhere() -> Bool {
+		let (window, workspace, _) = make("@1")
+		defer { window.close() }
+		guard let computer = lastComputer else { return fail("back", "no computer") }
+		let id = computer.id
+		var failed: [String] = []
+		let session = computer.remote.session(11)
+		// Esc is the key of each sheet's own Done or Cancel button: pressing it runs that very button. (SwiftUI's buttons
+		// are drawn, not NSButtons, so an offscreen window has none to click.)
+		let sheets: [(String, () -> AnyView)] = [
+			("new session", { AnyView(NewSessionSheet(remote: computer.remote) { _ in }) }),
+			("new terminal", { AnyView(NewTerminalSheet(computer: computer) { _ in }) }),
+			("controls", { AnyView(ControlsSheet(remote: computer.remote, session: session)) }),
+			("changes", { AnyView(ChangesSheet(session: session)) }),
+			("to-dos", { AnyView(TodosSheet(session: session)) }),
+			("agents", { AnyView(AgentsSheet(computer: id, session: session, first: nil)) }),
+			("usage", { AnyView(UsageSheet(computer: computer)) }),
+			("pair", { AnyView(PairSheet(desk: Desk(computers: [computer]))) }),
+		]
+		// A sheet is a window of its own, which only shows on a screen: each is hosted by itself, as its window would.
+		for (name, make) in sheets {
+			var closed = false
+			let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+			sheet.contentView = NSHostingView(rootView: make().environment(\.sheetClose, SheetClose { closed = true }))
+			settle(sheet)
+			_ = sheet.performKeyEquivalent(with: escape(in: sheet))
+			settle(sheet)
+			sheet.close()
+			if !closed { failed.append("\(name) did not leave by Esc") }
+		}
+		// Adding a computer, as the start screen is opened again.
+		var added = false
+		let start = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 680, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+		start.contentView = NSHostingView(rootView: FirstStart(desk: Desk(computers: [computer])) { added = true })
+		settle(start)
+		_ = start.performKeyEquivalent(with: escape(in: start))
+		settle(start)
+		start.close()
+		if !added { failed.append("add computer did not leave by Esc") }
+		// The model list is a level inside Controls: Esc goes back there, and only then out.
+		var closed = false
+		let model = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+		model.contentView = NSHostingView(rootView: ControlsSheet(remote: computer.remote, session: session, picksModel: true).environment(\.sheetClose, SheetClose { closed = true }))
+		settle(model)
+		_ = model.performKeyEquivalent(with: escape(in: model))
+		settle(model)
+		if closed { failed.append("Esc in the model list left Controls too") }
+		_ = model.performKeyEquivalent(with: escape(in: model))
+		settle(model)
+		if !closed { failed.append("Esc in Controls after the model list did not leave") }
+		model.close()
+		// Back and forward in a part.
+		workspace.open(.session(computer: id, conversation: nil, pid: 11))
+		workspace.open(.terminal(computer: id, id: "@2"))
+		workspace.back()
+		let back = workspace.focused?.item == .session(computer: id, conversation: nil, pid: 11)
+		workspace.forward()
+		let forward = workspace.focused?.item == .terminal(computer: id, id: "@2")
+		if !back || !forward { failed.append("back \(back), forward \(forward)") }
+		guard failed.isEmpty else { return fail("back", failed.joined(separator: "; ")) }
+		print("check back: ok")
+		return true
+	}
+
+	/// The computer the last window made: one per window here.
+	private static var lastComputer: Computer?
+	private static var lastDesk: Desk?
+
+	/// A row dropped on each of the five places of a part, as the drop delegate places it; a part moved by its header to
+	/// another part's edge; the usual layouts.
+	private static func dropsAndMoves() -> Bool {
+		let (window, workspace, _) = make("@1")
+		defer { window.close() }
+		guard let computer = lastComputer else { return fail("drop", "no computer") }
+		var failed: [String] = []
+		let row = Visit(item: .terminal(computer: computer.id, id: "@2"))
+		for side in [Workspace.Side.left, .right, .up, .down] {
+			// One part, which shows something else than the row.
+			workspace.arrange(.one)
+			workspace.open(.terminal(computer: computer.id, id: "@1"))
+			let target = workspace.focus
+			workspace.place(row, at: target, on: side)
+			settle(window)
+			let frames = workspace.layout.frames()
+			guard workspace.parts.count == 2, let new = workspace.parts.first(where: { $0.item == row.item }), let old = frames[target], let placed = frames[new.id] else {
+				failed.append("\(side): \(workspace.parts.count) parts")
+				continue
+			}
+			let right = switch side {
+			case .left: placed.maxX <= old.minX + 0.001
+			case .right: placed.minX >= old.maxX - 0.001
+			case .up: placed.maxY <= old.minY + 0.001
+			case .down: placed.minY >= old.maxY - 0.001
+			}
+			if !right || workspace.focus != new.id { failed.append("\(side): not on that side, or without the keyboard") }
+		}
+		workspace.arrange(.one)
+		workspace.place(row, at: workspace.focus, on: nil)
+		if workspace.parts.count != 1 || workspace.focused?.item != row.item { failed.append("the middle did not replace") }
+		// A part moves by its header to the left edge of another: the window still has two parts, in the other order.
+		workspace.open(.terminal(computer: computer.id, id: "@1"))
+		workspace.split(.across)
+		workspace.open(.terminal(computer: computer.id, id: "@3"))
+		let moving = workspace.focus
+		let other = workspace.parts.first { $0.id != moving }!.id
+		workspace.place(Visit(item: .terminal(computer: computer.id, id: "@3")), at: other, on: .left)
+		workspace.remove(moving)
+		settle(window)
+		let order = workspace.parts.map { $0.item }
+		if order != [.terminal(computer: computer.id, id: "@3"), .terminal(computer: computer.id, id: "@1")] { failed.append("the move gave \(order)") }
+		for shape in Workspace.Shape.allCases {
+			workspace.arrange(shape)
+			if workspace.parts.count != shape.count { failed.append("\(shape.name) has \(workspace.parts.count) parts") }
+		}
+		settle(window)
+		guard failed.isEmpty else { return fail("drop", failed.joined(separator: "; ")) }
+		print("check drop: ok")
+		return true
+	}
+
+	/// An end goes only to exactly what was closed: a terminal whose pane runs another process by then, and a process that
+	/// shows another conversation by then, are left running and the bar says so; a session without its conversation is
+	/// not ended from here. Each close has its own Undo, and a second close of the same is refused. A quit undoes at once.
+	private static func closingIsExact() -> Bool {
+		let (window, _, link) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("exact", "no desk") }
+		Closing.seconds = (quiet: 0.6, busy: 0.6)
+		defer { Closing.seconds = (quiet: 6, busy: 10) }
+		let sent = { (op: String, what: String?) in
+			link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.count { $0["op"] as? String == op && (what == nil || $0["do"] as? String == what) }
+		}
+		var failed: [String] = []
+		let closing = desk.closing
+
+		// The terminal's pane runs another process when the time is over.
+		guard let logs = Lineup([computer]).terminals.first(where: { $0.name == "logs" }), case .terminal(let terminal) = logs.kind else { return fail("exact", "no terminal logs") }
+		closing.close(logs, undo: nil)
+		var respawned = terminal
+		respawned.panes[0].pid = 999
+		if let json = try? JSONEncoder().encode(respawned), let text = String(data: json, encoding: .utf8) {
+			link.push(#"{"t":"terminals","changed":[\#(text)]}"#)
+		}
+		settle(window)
+		settle(window)
+		if sent("terminal", "close") != 0 { failed.append("a respawned pane was closed") }
+		if closing.problem != "logs has changed meanwhile and was left running." { failed.append("the bar said \(closing.problem ?? "nothing")") }
+		closing.problem = nil
+
+		// Conversation A moves from process 100 to 200, and 100 shows B by then.
+		let row = { (pid: Int, id: String) in #"{"pid":\#(pid),"sessionId":"\#(id)","name":"s\#(pid)","project":"/home/a/shop","status":"idle","since":1,"runningAgents":0,"controllable":true}"# }
+		link.push(#"{"t":"sessions","sessions":[\#(row(100, "A"))]}"#)
+		settle(window)
+		guard let a = Lineup([computer]).ready.first(where: { $0.item == .session(computer: computer.id, conversation: "A", pid: 100) }) else { return fail("exact", "no session A") }
+		closing.close(a, undo: nil)
+		link.push(#"{"t":"sessions","sessions":[\#(row(100, "B")),\#(row(200, "A"))]}"#)
+		settle(window)
+		settle(window)
+		if sent("end", nil) != 0 { failed.append("an end went out to a process that shows another conversation") }
+		if case .session(let session)? = Lineup([computer]).entry(for: .session(computer: computer.id, conversation: "A", pid: 100))?.kind, session.pid != 200 {
+			failed.append("conversation A was found in process \(session.pid)")
+		}
+		closing.problem = nil
+
+		// Without a conversation it is not ended from here.
+		link.push(#"{"t":"sessions","sessions":[{"pid":300,"name":"new","project":"/home/a","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#)
+		settle(window)
+		if let fresh = Lineup([computer]).ready.first(where: { if case .session(let s) = $0.kind { s.pid == 300 } else { false } }) {
+			closing.close(fresh, undo: nil)
+			if !closing.pending.isEmpty { failed.append("a session without a conversation was closed") }
+		} else { failed.append("no session 300") }
+		closing.problem = nil
+
+		// Two closes, the second undone by its button: ⌘Z then undoes the first, not nothing. A second close of the same
+		// is refused.
+		Closing.seconds = (quiet: 30, busy: 30)
+		link.push(#"{"t":"sessions","sessions":[\#(row(400, "C")),\#(row(500, "D"))]}"#)
+		settle(window)
+		let undo = UndoManager()
+		undo.groupsByEvent = false
+		let entries = Lineup([computer]).ready
+		guard let c = entries.first(where: { $0.name == "s400" }), let d = entries.first(where: { $0.name == "s500" }) else { return fail("exact", "no sessions C and D") }
+		for entry in [c, d] {
+			undo.beginUndoGrouping()
+			closing.close(entry, undo: undo)
+			undo.endUndoGrouping()
+		}
+		closing.close(c, undo: undo)
+		if closing.pending.count != 2 { failed.append("a second close of the same was taken: \(closing.pending.count) pending") }
+		if let second = closing.pending.last { closing.undo(second.id) }
+		undo.undo()
+		if !closing.pending.isEmpty { failed.append("⌘Z did not undo the first close: \(closing.pending.map(\.name))") }
+
+		// A quit undoes what is pending at once.
+		closing.close(c, undo: nil)
+		closing.cancelAll()
+		if !closing.pending.isEmpty || !computer.hidden.isEmpty { failed.append("a quit left a close pending") }
+		settle(window)
+		if sent("end", nil) != 0 { failed.append("\(sent("end", nil)) ends went out") }
+		guard failed.isEmpty else { return fail("exact", failed.joined(separator: "; ")) }
+		print("check exact: ok")
+		return true
+	}
+
+	/// What a part shows is one thing for all: with terminal A open and B only looked at through the sidebar's keys, the
+	/// title and File > Close are B's. A part dragged away whose place shows something else by the drop stays; one that
+	/// still shows it leaves. A close sent and not answered yet refuses a second one.
+	private static func oneThingShows() -> Bool {
+		let (window, workspace, link) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("shows", "no desk") }
+		Closing.seconds = (quiet: 30, busy: 30)
+		defer { Closing.seconds = (quiet: 6, busy: 10) }
+		var failed: [String] = []
+		let a = Item.terminal(computer: computer.id, id: "@1")
+		guard let b = Lineup([computer]).terminals.first(where: { $0.item != a }) else { return fail("shows", "no second terminal") }
+
+		workspace.preview = b.item
+		settle(window)
+		let focus = Focus(desk: desk, workspace: workspace)
+		if focus.item != b.item || focus.title != b.name { failed.append("the menus show \(focus.title) while the part shows \(b.name)") }
+		if let drawn = focus.drawn { desk.closing.close(drawn, on: computer, undo: nil) }
+		if desk.closing.pending.map(\.item) != [b.item] { failed.append("File > Close closed \(desk.closing.pending.map(\.name)) in place of \(b.name)") }
+		desk.closing.cancelAll()
+		workspace.preview = nil
+		settle(window)
+
+		// The source shows another terminal by the drop: it stays where it is.
+		workspace.split(.across)
+		guard let source = workspace.parts.first(where: { $0.item == a }), let target = workspace.parts.first(where: { $0.id != source.id }) else { return fail("shows", "no two parts") }
+		let dragged = source.visit
+		workspace.open(b.item, in: source.id, replacing: a)
+		workspace.move(dragged, from: (workspace, source.id), to: target.id, on: nil)
+		if !workspace.parts.contains(where: { $0.id == source.id && $0.item == b.item }) { failed.append("a part that showed another by the drop left") }
+		if !workspace.parts.contains(where: { $0.id == target.id && $0.item == a }) { failed.append("the drop did not show it") }
+		// It still shows it: it leaves.
+		let again = workspace.parts.first { $0.id == source.id }?.visit ?? dragged
+		workspace.move(again, from: (workspace, source.id), to: target.id, on: .right)
+		if workspace.parts.contains(where: { $0.id == source.id }) { failed.append("a moved part stayed in its place") }
+		settle(window)
+
+		// Sent and not answered: a second close is refused.
+		Closing.seconds = (quiet: 0.3, busy: 0.3)
+		link.hold("terminal")
+		guard let logs = Lineup([computer]).terminals.first(where: { $0.item == a }) else { return fail("shows", "no terminal logs") }
+		desk.closing.close(logs, undo: nil)
+		settle(window)
+		settle(window)
+		desk.closing.close(logs, undo: nil)
+		if !desk.closing.pending.isEmpty { failed.append("a second close went in before the computer answered the first") }
+		link.letGo()
+		settle(window)
+		guard failed.isEmpty else { return fail("shows", failed.joined(separator: "; ")) }
+		print("check shows: ok")
+		return true
+	}
+
+	/// What is ended is what is drawn: File > Close takes the identity from the screens and the `Session` on screen, and
+	/// the list is only asked whether exactly that still lives. A pane run again while the old one is still drawn is left
+	/// running; a conversation that moved to another process is ended there, never the one that took its old number; and
+	/// that number is no longer taken for the moved conversation.
+	private static func whatIsDrawnEnds() -> Bool {
+		let (window, workspace, link) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("drawn", "no desk") }
+		Closing.seconds = (quiet: 30, busy: 30)
+		defer { Closing.seconds = (quiet: 6, busy: 10) }
+		var failed: [String] = []
+		let remote = computer.remote
+		let focus = { Focus(desk: desk, workspace: workspace) }
+
+		// The list names a new process in the pane, while the screen still draws the old one.
+		guard case .terminal(let id, let panes)? = focus().drawn, id == "@1", panes.map(\.pid) == [101] else { return fail("drawn", "the terminal draws \(String(describing: focus().drawn))") }
+		guard var respawned = remote.terminals.first(where: { $0.id == "@1" }) else { return fail("drawn", "no terminal @1") }
+		respawned.panes[0].pid = 999
+		if let json = try? JSONEncoder().encode(respawned), let text = String(data: json, encoding: .utf8) { link.push(#"{"t":"terminals","changed":[\#(text)]}"#) }
+		settle(window)
+		if case .terminal(_, let panes)? = focus().drawn, panes.map(\.pid) != [101] { failed.append("the terminal is said to draw \(panes.map(\.pid))") }
+		if let drawn = focus().drawn { desk.closing.close(drawn, on: computer, undo: nil) }
+		if !desk.closing.pending.isEmpty || desk.closing.problem != "It has changed meanwhile and was left running." {
+			failed.append("a replaced pane was closed: \(desk.closing.pending.map(\.name)), \(desk.closing.problem ?? "nothing said")")
+		}
+		desk.closing.problem = nil
+
+		// The pane ends: no close target. Opened again for the new process, it has none either until the first picture of
+		// that opening came, since until then the old lines show.
+		let view = link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.last { $0["op"] as? String == "view" && ($0["pane"] as? [String: Any])?["id"] as? String == "%1" }?["v"] as? String
+		guard let view else { return fail("drawn", "no view of %1") }
+		link.hold("view")
+		link.push(#"{"v":"\#(view)","n":2,"end":"exited"}"#)
+		settle(window)
+		if focus().drawn != nil { failed.append("an ended pane is a close target") }
+		settle(window)
+		let reopened = link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.contains { $0["op"] as? String == "view" && $0["v"] as? String != view && ($0["pane"] as? [String: Any])?["pid"] as? Int == 999 }
+		if !reopened { failed.append("the ended pane was not opened again for its new process") }
+		if focus().drawn != nil { failed.append("a pane opened again is a close target before its first picture") }
+		link.letGo()
+		settle(window)
+		if focus().drawn != .terminal(id: "@1", panes: [respawned.panes[0].named]) { failed.append("after its first picture the terminal draws \(String(describing: focus().drawn))") }
+
+		// Conversation A in process 100 moves to 200, and 100 is used again by B.
+		let row = { (pid: Int, id: String) in #"{"pid":\#(pid),"sessionId":"\#(id)","name":"s\#(pid)","project":"/home/a/shop","status":"idle","since":1,"runningAgents":0,"controllable":true}"# }
+		link.push(#"{"t":"sessions","sessions":[\#(row(100, "A"))]}"#)
+		settle(window)
+		workspace.open(.session(computer: computer.id, conversation: "A", pid: 100))
+		settle(window)
+		if focus().drawn != .session(pid: 100, sessionId: "A") { failed.append("the conversation draws \(String(describing: focus().drawn))") }
+		let a = remote.session(100)
+		link.push(#"{"t":"sessions","sessions":[\#(row(200, "A"))]}"#)
+		settle(window)
+		link.push(#"{"t":"sessions","sessions":[\#(row(100, "B")),\#(row(200, "A"))]}"#)
+		settle(window)
+		if a.pid != 200 { failed.append("A did not go on in its new process") }
+		if remote.session(100) === a { failed.append("number 100 still leads to A while B runs there") }
+		if focus().drawn != .session(pid: 200, sessionId: "A") { failed.append("the part draws \(String(describing: focus().drawn)) for A") }
+		if let drawn = focus().drawn { desk.closing.close(drawn, on: computer, undo: nil) }
+		if desk.closing.pending.map(\.what) != [.session(pid: 200, sessionId: "A")] { failed.append("File > End Session closed \(desk.closing.pending.map(\.what))") }
+		desk.closing.cancelAll()
+		settle(window)
+		guard failed.isEmpty else { return fail("drawn", failed.joined(separator: "; ")) }
+		print("check drawn: ok")
+		return true
+	}
+
+	/// A terminal closed from the sidebar leaves it at once and comes back with Undo, and nothing goes to the computer;
+	/// let run out, the close goes out with the panes it had.
+	private static func closingUndoes() -> Bool {
+		let (window, _, link) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("close", "no desk") }
+		Closing.seconds = (quiet: 0.6, busy: 1.0)
+		defer { Closing.seconds = (quiet: 6, busy: 10) }
+		let closes = { link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.count { $0["do"] as? String == "close" } }
+		guard let entry = Lineup([computer]).terminals.first(where: { $0.name == "logs" }) else { return fail("close", "no terminal logs in the sidebar") }
+		var failed: [String] = []
+		desk.closing.close(entry, undo: nil)
+		if Lineup([computer]).entry(for: entry.item) != nil { failed.append("still in the sidebar while closing") }
+		if desk.closing.pending.first?.wasBusy != true { failed.append("journalctl runs in it, and it was not said") }
+		desk.closing.undo(desk.closing.pending[0].id)
+		settle(window)
+		settle(window)
+		if closes() != 0 { failed.append("Undo sent a close") }
+		if Lineup([computer]).entry(for: entry.item) == nil { failed.append("not back after Undo") }
+		desk.closing.close(entry, undo: nil)
+		settle(window)
+		settle(window)
+		if closes() != 1 { failed.append("let run out, \(closes()) closes went out") }
+		guard failed.isEmpty else { return fail("close", failed.joined(separator: "; ")) }
+		print("check close: ok")
+		return true
+	}
+
+	private static func escape(in window: NSWindow) -> NSEvent {
+		NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
 	}
 
 	/// A long conversation with more before it opens at its end, and stays there when the todos show above the message
@@ -174,10 +532,13 @@ import SwiftUI
 		let link = Scripted.link()
 		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { link })
 		let computer = Computer(.here, remote: remote)
+		lastComputer = computer
 		Task { await remote.start() }
 		let workspace = Workspace()
 		workspace.open(.terminal(computer: computer.id, id: terminal))
-		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let desk = Desk(computers: [computer])
+		lastDesk = desk
+		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
 		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 		window.contentView = host
 		settle(window)

@@ -51,6 +51,9 @@ import OmpKit
 			let ttys = Set(sessions.compactMap(\.tty))
 			terminals += remote.terminals.filter { !$0.panes.contains { ttys.contains($0.tty) } }.map { Entry(computer: computer, kind: .terminal($0)) }
 		}
+		// What was closed and can still be undone is not listed.
+		let shown = { (entry: Entry) in !entry.computer.hidden.contains { entry.matches($0) } }
+		(needsYou, working, ready, terminals) = (needsYou.filter(shown), working.filter(shown), ready.filter(shown), terminals.filter(shown))
 	}
 
 	/// The entry that shows in the sidebar as this item, also after its session moved to another process.
@@ -60,8 +63,12 @@ import OmpKit
 extension Lineup.Entry {
 	func matches(_ item: Item) -> Bool {
 		switch (kind, item) {
+		// A session with a conversation is that conversation, in whatever process it runs now: another conversation in its
+		// old process is another session. One without is its process.
 		case (.session(let session), .session(let id, let conversation, let pid)):
-			return id == computer.id && (session.pid == pid || conversation != nil && conversation == session.sessionId)
+			guard id == computer.id else { return false }
+			if let conversation { return session.sessionId == conversation }
+			return session.pid == pid
 		case (.terminal(let terminal), .terminal(let id, let terminalID)): return id == computer.id && terminal.id == terminalID
 		default: return false
 		}

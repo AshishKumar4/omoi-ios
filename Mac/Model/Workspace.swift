@@ -15,12 +15,39 @@ enum Item: Codable, Hashable {
 	}
 }
 
+/// What is dragged to a part: a row of the sidebar, or a part by its header (from this window or another). The drag
+/// carries `token` as its text, so that a part takes only this drag, not one from elsewhere.
+struct Dragged {
+	let token: String
+	let visit: Visit
+	/// A part that moves: it leaves its place once it is dropped elsewhere.
+	let part: (workspace: Workspace, id: UUID)?
+}
+
 /// One part of the window beside the sidebar.
 struct Part: Codable, Hashable, Identifiable {
 	var id = UUID()
 	var item: Item?
 	/// A session shows its terminal in place of its conversation.
 	var showsTerminal = false
+	/// Of a terminal, the pane the user gave the keyboard here, with its process: it keeps it when the part moves.
+	var pane: Terminal.Pane.Named?
+
+	/// What it shows, as its history keeps it.
+	var visit: Visit { Visit(item: item, showsTerminal: showsTerminal, pane: pane) }
+}
+
+/// What a part showed once: Back and Forward go between them, as a browser's tab does.
+struct Visit: Codable, Hashable {
+	var item: Item?
+	var showsTerminal = false
+	var pane: Terminal.Pane.Named?
+}
+
+/// What a part showed before what it shows now, and what Back left.
+struct History: Hashable {
+	var back: [Visit] = []
+	var forward: [Visit] = []
 }
 
 /// How the parts share the window.
@@ -103,6 +130,26 @@ indirect enum Arrangement: Codable, Hashable {
 	private(set) var sidebarAsked = 0
 	/// What a sheet asks for now.
 	var asking: Asking?
+	/// The session's facts show at the right, until they are hidden again.
+	var inspects = false
+
+	/// Each ask finds, or goes to the next or the one before, in what the part with the keyboard shows.
+	private(set) var finds = 0
+	private(set) var find = Find.open
+
+	enum Find { case open, next, previous }
+
+	func ask(_ find: Find) {
+		self.find = find
+		finds += 1
+		if find == .open { findsInTerminal += 1 }
+	}
+	/// What each part showed, for Back and Forward; it lives as long as the window.
+	private(set) var histories: [UUID: History] = [:]
+	/// Parts closed in this window, the last one last, for Reopen Closed.
+	private(set) var closed: [Visit] = []
+	/// What was shown last, newest first, for Open Recent.
+	private(set) var recent: [Item] = []
 	/// Parts as they were when the app started: their terminals only look, until the user goes into them. A window that
 	/// another screen sizes now is not taken back because the app started again.
 	private(set) var restored: Set<UUID> = []
@@ -115,6 +162,12 @@ indirect enum Arrangement: Codable, Hashable {
 		case changes(computer: String, pid: Int)
 		case todos(computer: String, pid: Int)
 		case agents(computer: String, pid: Int, first: String?)
+		/// What is left of the accounts of a computer.
+		case usage(computer: String)
+		/// Pairing a PC, an ssh host or this Mac, as at the first start.
+		case addComputer
+		/// The controls of a session, at its list of models.
+		case model(computer: String, pid: Int)
 		var id: Self { self }
 	}
 
@@ -126,6 +179,42 @@ indirect enum Arrangement: Codable, Hashable {
 
 	var parts: [Part] { layout.parts }
 	var focused: Part? { parts.first { $0.id == focus } }
+
+	/// What a part shows now: in the part with the keyboard, what the sidebar's keys look at, without it being opened.
+	/// The part, the title, the toolbar, the menus and closing all read it here, so they never act on another.
+	func showing(_ part: Part) -> Visit { part.id == focus && preview != nil ? Visit(item: preview) : part.visit }
+
+	/// What the part with the keyboard shows now.
+	var showing: Visit? { focused.map { showing($0) } }
+
+	/// What a part draws, as the views that draw it tell, never as a list names it: File > Close ends exactly that.
+	struct Drawn {
+		/// What one view draws, and which view it is.
+		struct Told: Equatable {
+			let what: Closing.What
+			let view: UUID
+		}
+
+		/// The process and conversation of the `Session` on screen, as a conversation or as its terminal.
+		var session: Told?
+		/// The window and the panes its screens draw.
+		var terminal: Told?
+	}
+
+	private(set) var drawn: [UUID: Drawn] = [:]
+
+	/// A view of the part draws this now, or nothing. Only the view that told the last word takes it back: a view on its
+	/// way out says nothing over the one that came in its place, also when both show the same `Session`, which moved.
+	func draws(_ what: Closing.What?, by view: UUID, in part: UUID, at slot: WritableKeyPath<Drawn, Drawn.Told?>) {
+		var drawn = drawn[part] ?? Drawn()
+		if let what {
+			drawn[keyPath: slot] = Drawn.Told(what: what, view: view)
+		} else {
+			guard drawn[keyPath: slot]?.view == view else { return }
+			drawn[keyPath: slot] = nil
+		}
+		self.drawn[part] = drawn
+	}
 
 	/// The user went into the part: what it shows is theirs to size and type into.
 	func enter(_ part: UUID) {
@@ -143,9 +232,42 @@ indirect enum Arrangement: Codable, Hashable {
 			if zoomed != nil { zoomed = shown.id }
 			return
 		}
-		change(focus) { part in
+		show(Visit(item: item, showsTerminal: terminal), in: focus)
+	}
+
+	/// The part shows that, and what it showed before goes into its history: Back leads there again.
+	private func show(_ visit: Visit, in id: UUID) {
+		guard let part = parts.first(where: { $0.id == id }), part.visit != visit else { return }
+		var history = histories[id] ?? History()
+		if part.item != nil { history.back.append(part.visit) }
+		history.forward = []
+		histories[id] = history
+		if let item = visit.item { recent = [item] + recent.filter { $0 != item }.prefix(9) }
+		change(id) { part in
 			var part = part
-			(part.item, part.showsTerminal) = (item, terminal)
+			(part.item, part.showsTerminal, part.pane) = (visit.item, visit.showsTerminal, visit.pane)
+			return .part(part)
+		}
+	}
+
+	var canGoBack: Bool { canGoBack(in: focus) }
+	var canGoForward: Bool { histories[focus]?.forward.isEmpty == false }
+	func canGoBack(in id: UUID) -> Bool { histories[id]?.back.isEmpty == false }
+
+	/// The part shows again what it showed before.
+	func back(in id: UUID? = nil) { step(id ?? focus, from: \.back, to: \.forward) }
+
+	/// The part with the keyboard shows again what Back left.
+	func forward() { step(focus, from: \.forward, to: \.back) }
+
+	private func step(_ id: UUID, from: WritableKeyPath<History, [Visit]>, to: WritableKeyPath<History, [Visit]>) {
+		guard var history = histories[id], let visit = history[keyPath: from].popLast(), let part = parts.first(where: { $0.id == id }) else { return }
+		preview = nil
+		history[keyPath: to].append(part.visit)
+		histories[id] = history
+		change(id) { part in
+			var part = part
+			(part.item, part.showsTerminal, part.pane) = (visit.item, visit.showsTerminal, visit.pane)
 			return .part(part)
 		}
 	}
@@ -154,11 +276,7 @@ indirect enum Arrangement: Codable, Hashable {
 	/// then: an answer that comes late replaces nothing the user has moved on to.
 	func open(_ item: Item, in part: UUID, replacing old: Item?) {
 		guard let target = parts.first(where: { $0.id == part }), target.item == old else { return }
-		change(part) { part in
-			var part = part
-			(part.item, part.showsTerminal) = (item, false)
-			return .part(part)
-		}
+		show(Visit(item: item), in: part)
 	}
 
 	/// In a new part beside the one with the keyboard; one that shows it already only takes the keyboard.
@@ -178,6 +296,8 @@ indirect enum Arrangement: Codable, Hashable {
 	/// Closes the part with the keyboard; false when it is the only one, which the window closes with.
 	func closePart() -> Bool {
 		guard parts.count > 1, let focused else { return false }
+		if focused.item != nil { closed.append(focused.visit) }
+		histories[focused.id] = nil
 		let frames = layout.frames()
 		change(focused.id) { _ in nil }
 		zoomed = nil
@@ -209,16 +329,122 @@ indirect enum Arrangement: Codable, Hashable {
 
 	enum Side { case left, right, up, down }
 
+	var canReopen: Bool { !closed.isEmpty }
+
+	/// The part closed last comes back beside the one with the keyboard, with what it showed.
+	func reopenClosed() {
+		guard let visit = closed.popLast() else { return }
+		split(.across)
+		show(visit, in: focus)
+	}
+
+	/// What was dropped on a part: on an edge, a new part on that side shows it; in the middle, the part shows it. False
+	/// when the part is gone meanwhile, and nothing was placed.
+	@discardableResult func place(_ visit: Visit, at id: UUID, on side: Side?) -> Bool {
+		guard parts.contains(where: { $0.id == id }) else { return false }
+		guard let side else {
+			enter(id)
+			show(visit, in: id)
+			return true
+		}
+		let new = Part()
+		let axis: Arrangement.Axis = side == .left || side == .right ? .across : .down
+		change(id) { old in side == .left || side == .up ? .split(axis, .part(new), .part(old), share: 0.5) : .split(axis, .part(old), .part(new), share: 0.5) }
+		zoomed = nil
+		focus = new.id
+		show(visit, in: new.id)
+		return true
+	}
+
+	/// A part dragged here from its place, in this window or another: it shows here, and leaves its old place only once
+	/// it is here and if it still shows what was dragged.
+	func move(_ visit: Visit, from source: (workspace: Workspace, id: UUID), to id: UUID, on side: Side?) {
+		// Onto itself: nothing moves.
+		guard source.workspace !== self || source.id != id else { return }
+		let stillShows = source.workspace.parts.first { $0.id == source.id }.map { $0.item == visit.item && $0.showsTerminal == visit.showsTerminal } ?? false
+		if place(visit, at: id, on: side), stillShows { source.workspace.remove(source.id) }
+	}
+
+	/// The pane of a terminal the user gave the keyboard in a part: kept with it, also when it moves.
+	func choose(_ pane: Terminal.Pane.Named?, in id: UUID) {
+		guard let part = parts.first(where: { $0.id == id }), part.pane != pane else { return }
+		change(id) { part in
+			var part = part
+			part.pane = pane
+			return .part(part)
+		}
+	}
+
+	/// A part leaves its place, as it moves elsewhere: nothing of it is closed, and its room goes to the others.
+	func remove(_ id: UUID) {
+		histories[id] = nil
+		restored.remove(id)
+		change(id) { _ in nil }
+		if zoomed == id { zoomed = nil }
+	}
+
+	/// The parts in one of the usual shapes: the part with the keyboard first, then the others in their order, and new
+	/// empty ones where there are too few. What does not fit any more can be reopened (⇧⌘T).
+	func arrange(_ shape: Shape) {
+		var kept = (focused.map { [$0] } ?? []) + parts.filter { $0.id != focus }
+		while kept.count < shape.count { kept.append(Part()) }
+		for extra in kept.dropFirst(shape.count) {
+			if extra.item != nil { closed.append(extra.visit) }
+			histories[extra.id] = nil
+		}
+		let p = kept.prefix(shape.count).map { Arrangement.part($0) }
+		zoomed = nil
+		layout = switch shape {
+		case .one: p[0]
+		case .two: .split(.across, p[0], p[1], share: 0.5)
+		case .twoStacked: .split(.down, p[0], p[1], share: 0.5)
+		case .three: .split(.across, p[0], .split(.across, p[1], p[2], share: 0.5), share: 1.0 / 3)
+		case .four: .split(.across, .split(.down, p[0], p[2], share: 0.5), .split(.down, p[1], p[3], share: 0.5), share: 0.5)
+		}
+	}
+
+	enum Shape: CaseIterable {
+		case one, two, twoStacked, three, four
+
+		var count: Int {
+			switch self {
+			case .one: 1
+			case .two, .twoStacked: 2
+			case .three: 3
+			case .four: 4
+			}
+		}
+
+		var name: String {
+			switch self {
+			case .one: "One Part"
+			case .two: "Two Side by Side"
+			case .twoStacked: "Two Stacked"
+			case .three: "Three Side by Side"
+			case .four: "Four"
+			}
+		}
+
+		/// A small picture of it.
+		var symbol: String {
+			switch self {
+			case .one: "rectangle"
+			case .two: "rectangle.split.2x1"
+			case .twoStacked: "rectangle.split.1x2"
+			case .three: "rectangle.split.3x1"
+			case .four: "square.split.2x2"
+			}
+		}
+	}
+
 	func toggleZoom() { zoomed = zoomed == nil && parts.count > 1 ? focus : nil }
 
 	/// The session in the part with the keyboard shows its terminal, or its conversation again.
+	/// Of what the part shows: a previewed session opens with it.
 	func toggleTerminal() {
-		change(focus) { part in
-			guard case .session = part.item else { return .part(part) }
-			var part = part
-			part.showsTerminal.toggle()
-			return .part(part)
-		}
+		guard let part = focused, let visit = showing, case .session = visit.item else { return }
+		preview = nil
+		show(Visit(item: visit.item, showsTerminal: !visit.showsTerminal), in: part.id)
 	}
 
 	func setShare(_ path: [Bool], _ share: Double) { layout = layout.sharing(path, min(max(share, 0.15), 0.85)) }
@@ -236,7 +462,7 @@ indirect enum Arrangement: Codable, Hashable {
 	/// The entry after or before the one in the part with the keyboard, in the order of the sidebar.
 	func step(_ by: Int, in all: [Lineup.Entry]) {
 		guard !all.isEmpty else { return }
-		let here = focused?.item.flatMap { item in all.firstIndex { $0.matches(item) } }
+		let here = showing?.item.flatMap { item in all.firstIndex { $0.matches(item) } }
 		open(all[here.map { ($0 + by + all.count) % all.count } ?? (by > 0 ? 0 : all.count - 1)].item)
 	}
 	func toggleSlimSidebar() { sidebar = sidebar == .slim ? .full : .slim }

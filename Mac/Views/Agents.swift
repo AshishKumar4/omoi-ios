@@ -9,6 +9,7 @@ struct AgentsSheet: View {
 	let session: Session
 	@State private var chosen: String?
 	@Environment(\.dismiss) private var dismiss
+	@Environment(\.sheetClose) private var sheetClose
 
 	init(computer: String, session: Session, first: String?) {
 		self.computer = computer
@@ -38,8 +39,19 @@ struct AgentsSheet: View {
 			.background(Color.page)
 		}
 		.frame(minWidth: 860, minHeight: 560)
-		.overlay(alignment: .topTrailing) {
-			Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.faint).padding(12).keyboardShortcut(.cancelAction)
+		.safeAreaInset(edge: .top, spacing: 0) {
+			VStack(spacing: 0) {
+				HStack {
+					Text("Agents").font(.system(size: 13, weight: .semibold))
+					Text("\(agents.count { $0.isRunning }) of \(agents.count) working").font(.system(size: 12)).foregroundStyle(Color.quiet)
+					Spacer()
+					Button("Done") { dismiss(sheetClose) }.keyboardShortcut(.cancelAction).help("Done (Esc)")
+				}
+				.padding(.horizontal, 16)
+				.frame(height: 44)
+				Divider()
+			}
+			.background(Color.page)
 		}
 	}
 }
