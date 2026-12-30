@@ -140,7 +140,9 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|CDHash"
 
+      # A check that hangs is ended here, not after the job's 90 minutes.
       - name: Checks in an offscreen window
+        timeout-minutes: 6
         run: |
           set -o pipefail
           mkdir -p home
@@ -158,6 +160,7 @@ jobs:
 
       - name: Pictures of every state
         if: inputs.version == ''
+        timeout-minutes: 15
         continue-on-error: true
         run: |
           CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/shots" 2>&1 | tail -60
@@ -165,6 +168,7 @@ jobs:
 
       - name: How a long conversation scrolls
         if: inputs.version == ''
+        timeout-minutes: 10
         continue-on-error: true
         run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/measure" measure 2>&1 | grep -E "^measure" || echo "this build does not measure"
 
