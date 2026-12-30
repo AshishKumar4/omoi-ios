@@ -500,9 +500,10 @@ import SwiftUI
 		let (window, remote, scroll, _) = longConversation()
 		defer { window.close() }
 		guard let scroll, let paper = scroll.documentView else { return fail("still", "no conversation shows") }
-		scroll.contentView.scroll(to: NSPoint(x: 0, y: paper.frame.height / 2))
-		scroll.reflectScrolledClipView(scroll.contentView)
+		// Up into the middle as a reader goes there: only the reader's own scroll stops following the end.
+		for _ in 0..<6 { scroll.scrollPageUp(nil) }
 		settle(window)
+		guard paper.frame.height - scroll.contentView.bounds.maxY > 1000 else { return fail("still", "six pages up left the sight \(Int(paper.frame.height - scroll.contentView.bounds.maxY)) above the end") }
 		guard let (key, top) = underTheEye(in: window, scroll) else { return fail("still", "no text in sight") }
 		let earlier = (1...10).flatMap { number in
 			["user", "assistant"].map { role in
