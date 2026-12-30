@@ -202,14 +202,22 @@ jobs:
           tail -n 3 pictures-*.log
           ls out/pictures | wc -l
 
+      - name: The measuring tool, optimized as the app is
+        id: fast
+        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme OmoiShots -configuration Release -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-measure.log 2>&1 ||
+            { grep -E "error:" build-measure.log | sort -u | head -40; exit 1; }
+
       - name: How a long conversation opens, scrolls and grows, and what the app takes at rest
         # Also after a check failed: a red check costs neither the pictures nor the numbers. A limit that does not hold
         # fails the run.
-        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
+        if: (success() || failure()) && steps.fast.outcome == 'success' && inputs.version == ''
         timeout-minutes: 10
         run: |
           set -o pipefail
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure"
+          CFFIXED_USER_HOME=$PWD/home derived/Build/Products/Release/OmoiShots.app/Contents/MacOS/OmoiShots "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure"
           ! grep -q "^measure .*FAILED" measure.log
 
       # Also after a build that failed: what it did build shortens the next one.

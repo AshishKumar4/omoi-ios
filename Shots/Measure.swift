@@ -159,22 +159,22 @@ import SwiftUI
 	/// Where a wheel step's time goes: another conversation, scrolled the same way while the system samples the process;
 	/// apart from the numbers, which sampling would slow.
 	private static func scrollingSampled() {
-		let (window, _, scroll) = conversation(pairs: 80)
-		defer { window.close() }
-		guard let scroll else { return }
-		scroll.scrollPageUp(nil)
-		guard let sample = sampling("scroll", seconds: 6) else { return }
-		var top = scroll.contentView.bounds.minY
-		while top > 0, sample.isRunning {
-			top = max(0, top - 120)
-			scroll.contentView.scroll(to: CGPoint(x: 0, y: top))
-			scroll.reflectScrolledClipView(scroll.contentView)
-			window.displayIfNeeded()
-			CATransaction.flush()
-			RunLoop.main.run(mode: .default, before: .now)
-			RunLoop.main.run(until: .now + 0.012)
+		guard let sample = sampling("scroll", seconds: 8) else { return }
+		// One conversation after the other, each read up for the first time, for as long as the system samples.
+		while sample.isRunning {
+			let (window, _, scroll) = conversation(pairs: 80)
+			defer { window.close() }
+			guard let scroll else { return }
+			scroll.scrollPageUp(nil)
+			var top = scroll.contentView.bounds.minY
+			while top > 0, sample.isRunning {
+				top = max(0, top - 120)
+				_ = frame(window) {
+					scroll.contentView.scroll(to: CGPoint(x: 0, y: top))
+					scroll.reflectScrolledClipView(scroll.contentView)
+				}
+			}
 		}
-		while sample.isRunning { RunLoop.main.run(until: .now + 0.1) }
 	}
 
 	private static func cpuSeconds() -> Double {
