@@ -191,7 +191,8 @@ jobs:
         if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
         timeout-minutes: 10
         run: |
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure" || echo "this build does not measure"
+          set -o pipefail
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure"
           ! grep -q "^measure .*FAILED" measure.log
 
       # Also after a build that failed: what it did build shortens the next one.
