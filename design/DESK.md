@@ -39,6 +39,17 @@ Mac app  <- TLS WebSocket ->     omp remote serve            a PC paired as the 
 - **Keys.** Text goes as text, other keys by their tmux names. Option writes characters, as everywhere on a Mac, unless it is set to be Meta. The user's tmux prefix works for what the app does alone: another pane (by its side, next, before, last), zoom, the next, previous, last or numbered window of the session, finding, scrolling back, back to the list. A key bound to a tmux command runs nothing on the PC, and the prefix says so in one line: what follows a command can only reach the right pane once the PC puts the keys and the commands of a window in one order (contract 3b). The keys are read again at each connection, which also ends a prefix typed before.
 - **Selecting and copying** are the app's: the lines are here, and `wrapped` tells which belong together. ⌘F finds in the history. ⌘-click opens a link.
 
+## A conversation
+
+- **The list.** A conversation is the Mac's own list (`Mac/Views/Transcript.swift`): an `NSTableView` of SwiftUI rows in an `NSScrollView`, so it scrolls with the system's momentum, bounce and scroller and lays out only what is in sight. A row is measured once for each width and each change of what it shows: the rows in sight before they are drawn, the others guessed from their text or their height at another width and measured 4 ms at a time, nearest to the sight first.
+- **Following the end.** The reader who reads the end sees what comes. Only the reader's own scroll stops that (wheel, trackpad, keys, scroller); growth, a smaller window or a reload never do. Scrolling the end into sight follows again.
+- **The place holds.** When a page comes in above, a row is measured or the window gets another width, the row the reader sees begin stays where it begins.
+- **Keys.** Space and Shift-Space, Page Up and Down, Home and End, ⌘↑ and ⌘↓ and the arrows move the conversation, also from within its text.
+- **Selecting and commenting.** Each paragraph, block of code and cell is a piece of TextKit 2 text (`Pieces.swift`), and one selection (`Selecting.swift`) goes over all of them: drag, double and triple click, Shift, ⌘A, across messages. At a selection, a bubble offers Comment and Copy; typing writes the comment, Return keeps it, Esc lets go. A commented text is marked, and a click on the mark opens its comment again. A whole message, block of code or table has a comment at its edge. The system's menu is on the right click.
+- **A waiting message** can be changed before the agent reads it (contract 3e): a double click, Edit in its menu or ↑ in an empty message field make it a field in its place. Return keeps the change, Esc leaves it as it was; if the agent had it already, the new text goes into the message field.
+- **Attaching.** The paper clip has Photos… and Choose Files…; a picture pasted or dropped anywhere on the conversation goes with the message being written. Dictation is the iPhone's (`Shared/Chat/Dictation.swift`).
+- **Opening.** The first frame shows the local copy. Each step is a signpost in Points of Interest (`dev.omp-remote.mac`): open, rows and measure.
+
 ## One fact each
 
 What the review of Home and of the Linux app taught, as rules of this app:
@@ -74,6 +85,8 @@ What the review of Home and of the Linux app taught, as rules of this app:
 ## How it is proven
 
 The owner works at the Mac, so nothing is ever opened on its screen. `scripts/desk.sh shots` draws the real windows offscreen, with made-up computers, into pictures of the size of a window, dark and light. A made-up computer on the wire (`Shots/Scripted.swift`) answers as `omp remote stdio` does, so the terminals in the pictures go through the same decoding and drawing as real ones.
+
+`OmoiShots <folder> checks` drives the real window through what must hold (following the end, the place under the eye, keys, comments, drops), and `measure` times a conversation of 160 messages: opening it, each step of a wheel, each word of a reply, and what the app takes of a core at rest with a window on a screen. CI runs both on every build (`.github/workflows/mac.yml`).
 
 The model is tested against a real `omp remote stdio` of a test home with a scripted model (`Core/Tests/OmpKitTests/StdioTests.swift`): a session followed and written to, a pipe closed and opened again, a terminal started, typed into, split with a key's command and closed. `FixtureTests` reads every frame the service recorded, and replays its recorded screen step by step.
 

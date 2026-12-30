@@ -69,8 +69,8 @@ struct Dock: View {
 		let changes = session.turns.last?.steps.flatMap { $0.facts.changes ?? [] } ?? []
 		VStack(spacing: 7) {
 			if let retry = status.retry { RetryBanner(retry: retry) }
-			ForEach(Array((status.steering ?? []).enumerated()), id: \.offset) { _, text in queued(text, .steering, "Next") }
-			ForEach(Array((status.followUp ?? []).enumerated()), id: \.offset) { _, text in queued(text, .followUp, "After this") }
+			ForEach(Array((status.steering ?? []).enumerated()), id: \.offset) { _, text in WaitingLine(text: text, queue: .steering, label: "Next", submission: nil, session: session) }
+			ForEach(Array((status.followUp ?? []).enumerated()), id: \.offset) { _, text in WaitingLine(text: text, queue: .followUp, label: "After this", submission: nil, session: session) }
 			if !agents.isEmpty || done < tasks.count || !changes.isEmpty {
 				ScrollView(.horizontal) {
 					HStack(spacing: 7) {
@@ -110,19 +110,6 @@ struct Dock: View {
 		Button(action: action) { HStack(spacing: 8) { content() }.padding(.horizontal, 12).frame(height: 36).glassEffect(.regular.tint(.page.opacity(0.6)).interactive(), in: .capsule) }
 			.buttonStyle(.plain)
 			.accessibilityLabel(label)
-	}
-
-	private func queued(_ text: String, _ queue: Wire.QueuedMessageQueue, _ label: String) -> some View {
-		HStack(spacing: 9) {
-			Tag(text: label, icon: "text.append", color: .accent)
-			Text(text).font(.text(14)).lineLimit(1)
-			Spacer(minLength: 4)
-			Button("Take back", systemImage: "xmark.circle.fill") { Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: text, queue: queue)) } }
-				.labelStyle(.iconOnly).foregroundStyle(Color.faint).buttonStyle(.plain)
-		}
-		.padding(.horizontal, 12)
-		.frame(height: 40)
-		.glassEffect(.regular.tint(.page.opacity(0.6)), in: .rect(cornerRadius: 15))
 	}
 }
 
@@ -176,5 +163,58 @@ struct TodosSheet: View {
 				}
 			}
 		}
+	}
+}
+
+/// A message in the PC's line, a thumb away. One with a number can be changed in its place before the agent reads it
+/// (CONTRACT 3e): a double click or Edit in its menu make it a field.
+struct WaitingLine: View {
+	let text: String
+	let queue: Wire.QueuedMessageQueue
+	let label: String
+	/// Its number, where it has one.
+	let submission: String?
+	let session: Session
+	@State private var changing: String?
+	@State private var outcome: String?
+	@Environment(\.keepsInField) private var keepsInField
+
+	private var canChange: Bool { submission != nil && session.isCurrent }
+
+	var body: some View {
+		VStack(alignment: .trailing, spacing: 6) {
+			if changing != nil {
+				WaitingField(text: Binding(get: { changing ?? "" }, set: { changing = $0 }), save: save) { changing = nil }
+			} else {
+				HStack(spacing: 9) {
+					Tag(text: label, icon: "text.append", color: .accent)
+					Text(text).font(.text(14)).lineLimit(1)
+					Spacer(minLength: 4)
+					Button("Take back", systemImage: "xmark.circle.fill", action: takeBack).labelStyle(.iconOnly).foregroundStyle(Color.faint).buttonStyle(.plain)
+				}
+				.padding(.horizontal, 12)
+				.frame(height: 40)
+				.glassEffect(.regular.tint(.page.opacity(0.6)), in: .rect(cornerRadius: 15))
+				.contentShape(.rect)
+				.onTapGesture(count: 2) { if canChange { change() } }
+				.contextMenu {
+					if canChange { Button("Edit", systemImage: "pencil", action: change) }
+					Button("Take Back", systemImage: "xmark.circle", action: takeBack)
+				}
+			}
+			if let outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
+		}
+	}
+
+	private func change() { (changing, outcome) = (text, nil) }
+
+	private func takeBack() { Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: text, queue: queue)) } }
+
+	private func save() {
+		guard let new = changing, let submission else { return }
+		changing = nil
+		// The pictures of a message of this app's go with it again.
+		let images = session.outbox.first { $0.id.uuidString == submission }?.images ?? []
+		Task { outcome = await session.change(waiting: submission, from: text, to: new, images: images, keepsInField: keepsInField) }
 	}
 }

@@ -556,9 +556,10 @@ import SwiftUI
 		let (window, remote, scroll, _) = longConversation()
 		defer { window.close() }
 		guard let scroll, let paper = scroll.documentView else { return fail("still", "no conversation shows") }
-		scroll.contentView.scroll(to: NSPoint(x: 0, y: paper.frame.height / 2))
-		scroll.reflectScrolledClipView(scroll.contentView)
+		// Up into the middle as a reader goes there: only the reader's own scroll stops following the end.
+		for _ in 0..<6 { scroll.scrollPageUp(nil) }
 		settle(window)
+		guard paper.frame.height - scroll.contentView.bounds.maxY > 1000 else { return fail("still", "six pages up left the sight \(Int(paper.frame.height - scroll.contentView.bounds.maxY)) above the end") }
 		guard let (key, top) = underTheEye(in: window, scroll) else { return fail("still", "no text in sight") }
 		let earlier = (1...10).flatMap { number in
 			["user", "assistant"].map { role in
@@ -571,10 +572,12 @@ import SwiftUI
 			return fail("still", "a page above moved the text under the eye by \(place(of: key, in: window).map { Int($0 - top) } ?? 9999) points")
 		}
 		guard let (row, rowTop) = underTheEye(in: window, scroll, firstOfRow: true) else { return fail("still", "no row in sight") }
+		let before = (top: scroll.contentView.bounds.minY, height: paper.frame.height)
 		window.setContentSize(NSSize(width: 980, height: 800))
 		settle(window)
 		guard let after = place(of: row, in: window), abs(after - rowTop) < 2 else {
-			return fail("still", "a narrower window moved the row under the eye by \(place(of: row, in: window).map { Int($0 - rowTop) } ?? 9999) points")
+			let moved = place(of: row, in: window).map { Int($0 - rowTop) } ?? 9999
+			return fail("still", "a narrower window moved the row under the eye by \(moved) points (\(row.row); sight from \(Int(before.top)) to \(Int(scroll.contentView.bounds.minY)), list from \(Int(before.height)) to \(Int(paper.frame.height)) high)")
 		}
 		print("check still: ok")
 		return true

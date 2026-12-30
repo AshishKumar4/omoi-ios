@@ -27,10 +27,6 @@ struct ConversationPane: View {
 				// At what is selected, wherever it is scrolled to.
 				.overlay { SelectionBubble() }
 				.readsTexts(in: conversation) { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
-				.environment(\.keepsInField) { [computer, session] text in
-					let key = Drafts.key(computer: computer.id, session: session)
-					Drafts.shared[key].text = [Drafts.shared[key].text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
-				}
 				.overlay(alignment: .bottom) { toTheEnd }
 				.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView().controlSize(.small) } } }
 			foot
@@ -41,6 +37,11 @@ struct ConversationPane: View {
 		}
 		.background(Color.page)
 		.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+		// A change that came too late for a waiting message, in the list or the dock, goes into the message field.
+		.environment(\.keepsInField) { [computer, session] text in
+			let key = Drafts.key(computer: computer.id, session: session)
+			Drafts.shared[key].text = [Drafts.shared[key].text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+		}
 		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 		// Pictures dropped anywhere on the conversation go with the message being written.
 		.dropDestination(for: Data.self) { items, _ in

@@ -10,6 +10,31 @@ import SwiftUI
 		opening()
 		scrolling()
 		growing()
+		resting()
+	}
+
+	/// What the app takes of one core while a conversation is in front, its agent working and then ready. Animations run
+	/// only in a window on a screen, so this needs a screen, as a runner has one.
+	private static func resting() {
+		NSApp.setActivationPolicy(.accessory)
+		for working in [true, false] {
+			let (window, remote, _) = conversation(pairs: 20, working: working)
+			window.setFrame(CGRect(x: 0, y: 0, width: 1000, height: 700), display: true)
+			window.orderFrontRegardless()
+			RunLoop.main.run(until: .now + 2)
+			let (cpu, start) = (cpuSeconds(), CACurrentMediaTime())
+			RunLoop.main.run(until: .now + 10)
+			let share = (cpuSeconds() - cpu) / (CACurrentMediaTime() - start) * 100
+			print(String(format: "measure rest: %.1f %% of one core over 10 s, agent %@, window visible: %@", share, working ? "working" : "ready", window.occlusionState.contains(.visible) ? "yes" : "no"))
+			window.close()
+			withExtendedLifetime(remote) {}
+		}
+	}
+
+	private static func cpuSeconds() -> Double {
+		var usage = rusage()
+		getrusage(RUSAGE_SELF, &usage)
+		return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
 	}
 
 	/// From opening the long conversation to its rows laid out and drawn, three times: what the reader waits for.
@@ -26,6 +51,9 @@ import SwiftUI
 				let scroll = window.contentView?.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width }
 				if (scroll?.documentView?.frame.height ?? 0) > 2000 { break }
 			}
+			// The rows that came in this pass are drawn too.
+			window.displayIfNeeded()
+			CATransaction.flush()
 			times.append((CACurrentMediaTime() - start) * 1000)
 			window.close()
 		}
@@ -83,7 +111,7 @@ import SwiftUI
 	}
 
 	/// A conversation of `pairs` questions and answers, each answer with a paragraph, a table and code, open in a window.
-	private static func conversation(pairs: Int, settles: Bool = true) -> (NSWindow, Remote, NSScrollView?) {
+	private static func conversation(pairs: Int, settles: Bool = true, working: Bool = false) -> (NSWindow, Remote, NSScrollView?) {
 		let remote = Remote(name: "studio", copy: "measure-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
 		let answer = """
 			Here is the plan for step %d, as the tests asked for it.
@@ -110,7 +138,7 @@ import SwiftUI
 			}
 		}
 		let json = String(decoding: (try? JSONSerialization.data(withJSONObject: entries)) ?? Data("[]".utf8), as: UTF8.self)
-		remote.demo(11, entries: json, status: #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
+		remote.demo(11, entries: json, status: #"{"title":"Fix the retry bug","working":\#(working),"model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
 		let computer = Computer(.here, remote: remote)
 		Task { await remote.start() }
 		let workspace = Workspace()
