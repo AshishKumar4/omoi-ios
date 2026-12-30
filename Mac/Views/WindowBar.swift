@@ -26,6 +26,7 @@ struct DeskToolbar: ToolbarContent {
 			}
 			.controlGroupStyle(.navigation)
 		}
+		ToolbarItem(placement: .navigation) { TitleLine(title: focus.title, detail: focus.detail) }
 		ToolbarItemGroup(placement: .primaryAction) {
 			if let row = focus.session, focus.item?.agent == nil, focus.computer?.terminal(of: row) != nil {
 				Picker("Show", selection: Binding(get: { workspace.showing?.showsTerminal == true }, set: { if $0 != (workspace.showing?.showsTerminal == true) { workspace.toggleTerminal() } })) {
@@ -33,9 +34,10 @@ struct DeskToolbar: ToolbarContent {
 					Label("Terminal", systemImage: "apple.terminal").tag(true)
 				}
 				.pickerStyle(.segmented)
+				.labelStyle(.iconOnly)
 				.help("Conversation or terminal (⌘J)")
 			}
-			if let row = focus.session { SessionFacts(row: row) { workspace.inspects = true } }
+			if let row = focus.session, row.runningAgents > 0 || row.contextPercent != nil || (row.cost ?? 0) > 0 { SessionFacts(row: row) { workspace.inspects = true } }
 			if focus.session?.status == .working {
 				Button { focus.stop() } label: { Label("Stop", systemImage: "stop.circle") }
 					.help("Stop what it does (⌘.)")
@@ -87,22 +89,18 @@ struct DeskToolbar: ToolbarContent {
 	/// The window's title: the session, its agent, or the terminal; the system's own for an empty part.
 	var title: String { item?.agent ?? session?.label.name ?? terminal?.title ?? "Omoi" }
 
-	/// Below it: the project, the computer, and how it stands.
-	var subtitle: String {
-		guard let computer else { return desk.computers.count == 1 ? desk.computers[0].name : "" }
+	/// Quietly beside the title: the project, the computer when there are several, and a computer that is not reached.
+	/// How a session stands shows in the sidebar.
+	var detail: String {
+		guard let computer else { return "" }
 		var parts: [String] = []
 		if let session {
 			if item?.agent != nil { parts.append("agent of \(session.label.name)") }
 			parts.append(session.folder)
-			parts.append(computer.name)
-			parts.append(session.status == .asking ? "asks you" : session.problem != nil ? "stopped" : session.status == .working ? "working" : "ready")
 		} else if let terminal {
 			parts.append(computer.remote.short(terminal.cwd))
-			parts.append(computer.name)
-			if let command = terminal.command { parts.append(command) }
-		} else {
-			parts.append(computer.name)
 		}
+		if desk.computers.count > 1 { parts.append(computer.name) }
 		if case .away = computer.condition { parts.append("away") } else if computer.condition == .reconnecting { parts.append("connecting") }
 		return parts.joined(separator: " · ")
 	}
@@ -113,22 +111,43 @@ struct DeskToolbar: ToolbarContent {
 	}
 }
 
-/// A session's facts that fit a toolbar: its agents, the context it uses, what it cost. A click shows them all.
+/// The title of the toolbar: what the part with the keyboard shows, and its project quietly beside it, on one line that
+/// ends with "…" when the bar is narrow, and is never cut.
+private struct TitleLine: View {
+	let title: String
+	let detail: String
+
+	var body: some View {
+		(Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+			+ Text(detail.isEmpty ? "" : "   \(detail)").font(.system(size: 12)).foregroundStyle(.secondary))
+			.lineLimit(1)
+			.truncationMode(.tail)
+			.frame(minWidth: 60, maxWidth: 520, alignment: .leading)
+			.help(detail.isEmpty ? title : "\(title) · \(detail)")
+			.accessibilityAddTraits(.isHeader)
+	}
+}
+
+/// A session's facts that fit a toolbar, as one plain line: its agents, the context it uses, what it cost. A click shows
+/// them all in the inspector.
 private struct SessionFacts: View {
 	let row: HubSession
 	let open: () -> Void
 
 	var body: some View {
 		Button(action: open) {
-			HStack(spacing: 10) {
-				if row.runningAgents > 0 { Label("\(row.runningAgents)", systemImage: "person.2.fill") }
-				if let context = row.contextPercent { Label("\(context)%", systemImage: "gauge.with.dots.needle.50percent") }
-				if let cost = row.cost, cost > 0 { Text(cost, format: .currency(code: "USD").precision(.fractionLength(2))) }
-			}
-			.font(.system(size: 12).monospacedDigit())
-			.labelStyle(.titleAndIcon)
+			Text(line).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
 		}
+		.buttonStyle(.plain)
 		.help(help)
+	}
+
+	private var line: String {
+		var parts: [String] = []
+		if row.runningAgents > 0 { parts.append(row.runningAgents == 1 ? "1 agent" : "\(row.runningAgents) agents") }
+		if let context = row.contextPercent { parts.append("\(context)%") }
+		if let cost = row.cost, cost > 0 { parts.append(cost.formatted(.currency(code: "USD").precision(.fractionLength(2)))) }
+		return parts.joined(separator: " · ")
 	}
 
 	private var help: String {

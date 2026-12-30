@@ -130,6 +130,12 @@ jobs:
           CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/shots" 2>&1 | tail -60
           ls -la shots | head -60
 
+      - name: The window on the runner's screen, with its real toolbar
+        continue-on-error: true
+        run: |
+          system_profiler SPDisplaysDataType | grep -E "Resolution|Display Type" || true
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/shots" screen 2>&1 | grep -E "wrote|screencapture" | tail -20
+
       - name: How a long conversation scrolls
         continue-on-error: true
         run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/measure" measure 2>&1 | grep -E "^measure" || echo "this build does not measure"

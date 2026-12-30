@@ -10,7 +10,10 @@ import SwiftUI
 //   OmoiShots <folder> checks
 //   OmoiShots road <pairing link> <log file>
 
-NSApplication.shared.setActivationPolicy(.prohibited)
+/// On GitHub's runner only: there the windows of `screen` are put on its screen and taken by the system's screencapture.
+/// Never on anyone's own Mac.
+let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+NSApplication.shared.setActivationPolicy(onRunner && CommandLine.arguments.contains("screen") ? .accessory : .prohibited)
 
 // The paired road in an app bundle: `road <pairing link> <log file>`.
 if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "road" {
@@ -53,8 +56,7 @@ func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
 		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
 		// The toolbar and the title, as the app's window has them.
 		host.sceneBridgingOptions = [.toolbars, .title]
-		let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar], backing: .buffered, defer: false)
-		window.toolbarStyle = .unified
+		let window = deskWindow(size: size)
 		window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 		window.contentView = host
 		window.setContentSize(size)
@@ -111,14 +113,60 @@ func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
 	return picture
 }
 
-/// A sheet, drawn by itself in a window of its size, dark and light: a sheet is a window of its own. In a small window it
-/// is as large as it asks to be, but never larger than the window, as macOS makes it; what it asks beyond that is cut off.
-@MainActor func shootSheet(_ name: String, size: CGSize = CGSize(width: 620, height: 640), _ make: () -> AnyView) {
+/// A window as the app makes it: the slim bar, whose title is the toolbar's own line.
+@MainActor func deskWindow(size: CGSize) -> NSWindow {
+	let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar], backing: .buffered, defer: false)
+	window.toolbarStyle = .unifiedCompact
+	window.titleVisibility = .hidden
+	return window
+}
+
+/// A sheet, drawn by itself, dark and light: a sheet is a window of its own. It is as large as the app makes it in a
+/// window of 1440×900, and in the small ones: what it wants, but never more than the window has room for.
+@MainActor func shootSheet(_ name: String, wanted: CGSize, _ make: () -> AnyView) {
 	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
-	for (suffix, parent) in sizes(size) {
-		let asks = NSHostingView(rootView: make()).fittingSize
-		let size = suffix.isEmpty ? parent : CGSize(width: min(max(asks.width, size.width), parent.width), height: min(max(asks.height, size.height), parent.height - 28))
-		shootSheet(name + suffix, in: folder, size: size, make)
+	for (suffix, window) in sizes(CGSize(width: 1440, height: 900)) {
+		// Below a slim bar of 38 points.
+		shootSheet(name + suffix, in: folder, size: SheetSize.of(wanted, in: CGSize(width: window.width, height: window.height - 38)), make)
+	}
+}
+
+/// A sheet that is not of the desk's window, as the shortcuts are: at its own size.
+@MainActor func shootSheet(_ name: String, size: CGSize, _ make: () -> AnyView) {
+	guard let folder = Run.folder, Run.wanted.isEmpty || Run.wanted.contains(name) else { return }
+	shootSheet(name, in: folder, size: size, make)
+}
+
+/// The window put on GitHub's screen, in front, and taken there with its title bar and toolbar by the system's own
+/// screencapture: the offscreen pictures draw the bar's glass black. Dark, as the owner has it.
+@MainActor func shootOnScreen(_ name: String, sizes: [CGSize], _ make: () -> (Desk, Workspace)) {
+	guard onRunner, let folder = Run.folder, Run.wanted.contains("screen") else { return }
+	for size in sizes {
+		let (desk, workspace) = make()
+		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
+		host.sceneBridgingOptions = [.toolbars, .title]
+		let window = deskWindow(size: size)
+		window.appearance = NSAppearance(named: .darkAqua)
+		window.contentView = host
+		window.setFrame(CGRect(origin: CGPoint(x: 0, y: 0), size: size), display: true)
+		window.orderFrontRegardless()
+		for _ in 0..<10 {
+			window.displayIfNeeded()
+			CATransaction.flush()
+			RunLoop.main.run(until: .now + 0.25)
+		}
+		let file = folder.appending(path: "screen-\(name)-\(Int(size.width))x\(Int(size.height)).png")
+		let capture = Process()
+		capture.executableURL = URL(filePath: "/usr/sbin/screencapture")
+		capture.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", file.path]
+		do {
+			try capture.run()
+			capture.waitUntilExit()
+			print("wrote", file.lastPathComponent, "window", Int(window.frame.width), "x", Int(window.frame.height), "exit", capture.terminationStatus)
+		} catch {
+			print("screencapture", error)
+		}
+		window.close()
 	}
 }
 

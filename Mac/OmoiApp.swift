@@ -16,7 +16,8 @@ struct OmoiApp: App {
 				.task { await desk.start() }
 				.onChange(of: desk.computers.first?.remote.theme) { _, theme in if let theme { look.pc = theme } }
 		}
-		.windowToolbarStyle(.unified)
+		// The slim bar: the title is the toolbar's own line, with the project quietly beside it.
+		.windowToolbarStyle(.unifiedCompact(showsTitle: false))
 		.defaultSize(width: 1280, height: 820)
 		.commands {
 			DeskCommands(desk: desk)

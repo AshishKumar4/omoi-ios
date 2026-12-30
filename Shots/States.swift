@@ -70,6 +70,22 @@ import SwiftUI
 			window.makeFirstResponder(screen)
 			screen.keyDown(with: prefix)
 		}
+		// On GitHub's screen, with the real bar: one part, two parts, an agent open.
+		let onScreen = [CGSize(width: 1920, height: 1205), CGSize(width: 1440, height: 900), CGSize(width: 790, height: 900), CGSize(width: 640, height: 420)]
+		shootOnScreen("one", sizes: onScreen) { one() }
+		shootOnScreen("two", sizes: onScreen) {
+			let (desk, workspace) = one()
+			workspace.split(.across)
+			workspace.open(item(desk, 5))
+			return (desk, workspace)
+		}
+		shootOnScreen("agent", sizes: onScreen) {
+			let (desk, workspace) = one()
+			desk.computers[0].remote.demo(2, status: Shots.agents)
+			workspace.open(.agent(computer: desk.computers[0].id, conversation: nil, pid: 2, agent: "PoolFinder-0"))
+			workspace.inspects = true
+			return (desk, workspace)
+		}
 		shoot("agent") {
 			let (desk, workspace) = one()
 			let id = desk.computers[0].id
@@ -95,14 +111,14 @@ import SwiftUI
 		}
 		let sheets = computer(.here, "chat")
 		let media = sheets.remote.session(2)
-		shootSheet("sheet-controls") { AnyView(ControlsSheet(remote: sheets.remote, session: media)) }
-		shootSheet("sheet-model") { AnyView(ControlsSheet(remote: sheets.remote, session: media, picksModel: true)) }
-		shootSheet("sheet-changes") { AnyView(ChangesSheet(session: media)) }
-		shootSheet("sheet-todos") { AnyView(TodosSheet(session: media)) }
-		shootSheet("sheet-new-session") { AnyView(NewSessionSheet(remote: sheets.remote) { _ in }) }
-		shootSheet("sheet-new-terminal") { AnyView(NewTerminalSheet(computer: sheets) { _ in }) }
-		shootSheet("sheet-usage") { AnyView(UsageSheet(computer: sheets)) }
-		shootSheet("sheet-add-computer", size: CGSize(width: 680, height: 640)) { AnyView(FirstStart(desk: Desk(computers: [sheets])) {}) }
+		shootSheet("sheet-controls", wanted: SheetSize.controls) { AnyView(ControlsSheet(remote: sheets.remote, session: media)) }
+		shootSheet("sheet-model", wanted: SheetSize.controls) { AnyView(ControlsSheet(remote: sheets.remote, session: media, picksModel: true)) }
+		shootSheet("sheet-changes", wanted: SheetSize.changes) { AnyView(ChangesSheet(session: media)) }
+		shootSheet("sheet-todos", wanted: SheetSize.todos) { AnyView(TodosSheet(session: media)) }
+		shootSheet("sheet-new-session", wanted: SheetSize.newSession) { AnyView(NewSessionSheet(remote: sheets.remote) { _ in }) }
+		shootSheet("sheet-new-terminal", wanted: SheetSize.newTerminal) { AnyView(NewTerminalSheet(computer: sheets) { _ in }) }
+		shootSheet("sheet-usage", wanted: SheetSize.usage) { AnyView(UsageSheet(computer: sheets)) }
+		shootSheet("sheet-add-computer", wanted: SheetSize.addComputer) { AnyView(FirstStart(desk: Desk(computers: [sheets])) {}) }
 		shootSheet("sheet-pair", size: CGSize(width: 520, height: 520)) { AnyView(PairSheet(desk: Desk(computers: [sheets]))) }
 		shootSheet("shortcuts", size: CGSize(width: 480, height: 620)) { AnyView(ShortcutsView()) }
 		shoot("beside") {

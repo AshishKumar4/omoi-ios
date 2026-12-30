@@ -94,9 +94,6 @@ struct PartPane: View {
 	private var item: Item? { workspace.showing(part).item }
 	private var computer: Computer? { item.flatMap { desk.computer($0.computer) } }
 
-	/// The pointer is over the part: a part alone shows its header then.
-	@State private var isHovered = false
-
 	private var hasHeader: Bool { workspace.parts.count > 1 && workspace.zoomed == nil }
 
 	var body: some View {
@@ -104,11 +101,7 @@ struct PartPane: View {
 			if hasHeader { PartHeader(part: part, name: name, desk: desk, workspace: workspace) }
 			content.frame(maxWidth: .infinity, maxHeight: .infinity)
 		}
-			.overlay(alignment: .top) {
-				// Alone, the header comes with the pointer, over what the part shows.
-				if !hasHeader, isHovered, part.item != nil { PartHeader(part: part, name: name, desk: desk, workspace: workspace).background(.bar) }
-			}
-			.onHover { isHovered = $0 }
+			// Alone, a part has no header: the toolbar says what it shows.
 			.frame(maxWidth: .infinity, maxHeight: .infinity)
 			.background(Color.page)
 			// With several parts, the one with the keyboard has an edge in its color.
