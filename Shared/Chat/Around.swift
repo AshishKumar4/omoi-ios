@@ -70,7 +70,7 @@ struct Dock: View {
 		VStack(spacing: 7) {
 			if let retry = status.retry { RetryBanner(retry: retry) }
 			// Every message in line once, in order, by its number where it has one: a row and its field stay with their message.
-			ForEach(WaitingLine.Line.all(in: status)) { WaitingLine(line: $0, session: session) }
+			ForEach(WaitingLine.Line.all(in: status, numbered: session.canEditWaiting)) { WaitingLine(line: $0, session: session) }
 			if !agents.isEmpty || done < tasks.count || !changes.isEmpty {
 				ScrollView(.horizontal) {
 					HStack(spacing: 7) {
@@ -182,8 +182,10 @@ struct WaitingLine: View {
 
 		var label: String { queue == .steering ? "Next" : "After this" }
 
-		static func all(in status: Wire.FollowStatus) -> [Line] {
-			if let waiting = status.waiting {
+		/// The numbered line where the session can change a message in it; else the two lines of whole texts, as an older
+		/// PC tells them.
+		static func all(in status: Wire.FollowStatus, numbered: Bool) -> [Line] {
+			if numbered, let waiting = status.waiting {
 				return waiting.enumerated().map { place, line in
 					Line(id: line.submission ?? "\(place):\(line.text)", text: line.text, queue: line.kind == .steering ? .steering : .followUp, submission: line.submission)
 				}
@@ -201,11 +203,12 @@ struct WaitingLine: View {
 	/// This app's, by its number.
 	private var own: Pending? { line.submission.flatMap { number in session.outbox.first { $0.submission == number } } }
 	private var canChange: Bool { line.submission.map { session.canEdit($0) } == true }
-	/// The PC takes a message back by its whole text: only this app's, whose whole text stands once in the line, until it
-	/// can take one back by its number.
+	/// The PC takes a message back by its whole text: a line of whole texts has it, a numbered line only for a message of
+	/// this app's. Offered only where that text stands once in the line, until the PC takes one back by its number.
+	private var whole: String? { line.submission == nil ? line.text : own?.text }
 	private var canTakeBack: Bool {
-		guard let own else { return false }
-		return ((session.status.steering ?? []) + (session.status.followUp ?? [])).count { $0 == own.text } == 1
+		guard let whole else { return false }
+		return ((session.status.steering ?? []) + (session.status.followUp ?? [])).count { $0 == whole } == 1
 	}
 
 	var body: some View {
@@ -244,7 +247,8 @@ struct WaitingLine: View {
 	}
 
 	private func takeBack() {
-		guard let own else { return }
-		Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: own.text, queue: line.queue)) }
+		guard let whole else { return }
+		Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: whole, queue: line.queue)) }
 	}
+
 }

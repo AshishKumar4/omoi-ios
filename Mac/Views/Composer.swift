@@ -304,6 +304,9 @@ struct Composer: View {
 
 	func current(_ key: String) -> String { moved[key] ?? key }
 
+	/// A draft something began in, empty or not, so that it moves with its session.
+	func register(_ key: String) { if all[current(key)] == nil { all[current(key)] = Draft() } }
+
 	subscript(key: String) -> Draft {
 		get { all[key] ?? Draft() }
 		set { all[key] = newValue }
@@ -343,8 +346,11 @@ extension Data {
 	let session: Session
 	private let key: String
 
+	/// Its draft is there from now on, also when it is empty: a session that learns its conversation meanwhile takes it
+	/// along, and what comes back later finds it there.
 	init(computer: String, session: Session) {
 		(self.computer, self.session, key) = (computer, session, Drafts.key(computer: computer, session: session))
+		Drafts.shared.register(key)
 	}
 
 	/// The draft it began in, wherever that is now.
