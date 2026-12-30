@@ -313,7 +313,7 @@ extension EnvironmentValues {
 
 	/// Nothing is selected any more, and nothing is being written.
 	func letGo() {
-		(anchor, focus, bubble) = (nil, nil, nil)
+		(anchor, focus, bubble, isOverBubble) = (nil, nil, nil, false)
 		(whole, texts) = ([:], [:])
 		select(in: ordered())
 		repaint()
@@ -569,7 +569,17 @@ struct SelectionBubble: View {
 		.fixedSize()
 		.onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
 		.onHover { selecting.isOverBubble = $0 }
-		.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+		.transition(Passing())
+	}
+
+	/// Comes and goes softly. As it goes, a press where it stood is for the text already.
+	private struct Passing: Transition {
+		func body(content: Content, phase: TransitionPhase) -> some View {
+			content
+				.opacity(phase.isIdentity ? 1 : 0)
+				.scaleEffect(phase.isIdentity ? 1 : 0.96, anchor: .topTrailing)
+				.allowsHitTesting(phase.isIdentity)
+		}
 	}
 }
 
