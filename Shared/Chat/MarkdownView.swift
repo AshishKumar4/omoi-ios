@@ -372,9 +372,16 @@ struct WaitingField: View {
 			do {
 				let isChanged = try await session.edit(submission, to: new)
 				text = nil
+				// The agent has it: the session keeps nothing of the change, so it goes back from here.
 				if !isChanged { give(new) }
 			} catch {
-				outcome = "Not changed: \(error.localizedDescription)"
+				// Once the session holds the change, it settles it and gives it back if it did not take (editsNotTaken);
+				// refused before it went, the change is still here, in the field.
+				if session.outbox.contains(where: { $0.submission == submission && $0.editing != nil }) {
+					text = nil
+				} else {
+					outcome = "Not changed: \(error.localizedDescription)"
+				}
 			}
 		}
 	}
