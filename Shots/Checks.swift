@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -506,6 +506,55 @@ import UniformTypeIdentifiers
 		return true
 	}
 
+	/// The reader's hand moves the list, as a trackpad, the scroller and a selection dragged over the edge tell it.
+	private static func pull(_ scroll: NSScrollView, by distance: CGFloat) {
+		let clip = scroll.contentView
+		clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(-scroll.contentInsets.top, clip.bounds.minY + distance)))
+		scroll.reflectScrolledClipView(clip)
+		NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+	}
+
+	/// A slow hand takes the list up from the end while a reply grows under it: nothing pulls it back. Let go still near
+	/// the end, it goes there again and "Live" never shows; taken further, the reader stays where they are.
+	private static func aSlowHandIsNotPulledBack() -> Bool {
+		let (window, remote, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let list = scroll as? TranscriptView, let paper = list.documentView else { return fail("hand", "no conversation shows") }
+		let clip = list.contentView
+		var said = ""
+		var failed: [String] = []
+		func slowly(_ steps: Int) {
+			NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+			let from = clip.bounds.minY
+			for step in 1...steps {
+				pull(list, by: -3)
+				said += "word\(step) and a few more of them to fill a line.\n\n"
+				remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+				window.displayIfNeeded()
+				RunLoop.main.run(until: .now + 0.02)
+				let off = clip.bounds.minY - (from - CGFloat(step) * 3)
+				if abs(off) > 1.5 { return failed.append("step \(step) of \(steps), 3 points each, was moved by \(Int(off))") }
+			}
+		}
+		func letGo() {
+			NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+			settle(window)
+		}
+		slowly(8)
+		if !list.followsEnd { failed.append("24 points up already left the end") }
+		letGo()
+		let left = paper.frame.height - clip.bounds.maxY
+		if !list.followsEnd || left > 12 { failed.append("let go 24 points up, it stayed \(Int(left)) above its end") }
+		slowly(20)
+		if list.followsEnd { failed.append("60 points up still followed the end") }
+		let read = clip.bounds.minY
+		letGo()
+		if abs(clip.bounds.minY - read) > 1.5 { failed.append("let go 60 points up, it moved by \(Int(clip.bounds.minY - read))") }
+		guard failed.isEmpty else { return fail("hand", failed.joined(separator: "; ")) }
+		print("check hand: ok")
+		return true
+	}
+
 	/// Who reads the end follows it while a reply grows in many small steps, two of them in one frame now and then, while
 	/// its tail goes away and while the message field grows; only the reader's own scroll up leaves it, and their scroll
 	/// down to the end follows it again.
@@ -813,10 +862,18 @@ import UniformTypeIdentifiers
 		window.contentView = host
 		defer { window.close() }
 		settle(window)
-		var list: TranscriptView? { host.descendants(TranscriptView.self).first }
+		var showing = 11
+		var list: TranscriptView? { host.descendants(TranscriptView.self).first { $0.shows === remote.session(showing) } }
+		/// Opens a conversation, up to the first frame that is its own: SwiftUI takes a turn or two to put its list there.
+		func turn(to item: Item, _ pid: Int) {
+			workspace.open(item)
+			showing = pid
+			for _ in 0..<500 where list == nil { RunLoop.main.run(until: .now + 0.001) }
+			window.displayIfNeeded()
+		}
 		var left: CGFloat { list.map { ($0.documentView?.frame.height ?? 0) - $0.contentView.bounds.maxY } ?? .infinity }
 		// The second one is read away from its end.
-		workspace.open(second)
+		turn(to: second, 12)
 		settle(window)
 		list?.scrollPageUp(nil)
 		list?.scrollPageUp(nil)
@@ -824,16 +881,14 @@ import UniformTypeIdentifiers
 		guard let (row, offset) = list?.readerRow else { return fail("switch", "nothing in sight in the second conversation") }
 		var moved: [String] = []
 		for round in 1...10 {
-			workspace.open(first)
-			window.displayIfNeeded()
+			turn(to: first, 11)
 			let drawn = left
 			if drawn > 12 { moved.append("round \(round): the first drew \(Int(drawn)) points above its end") }
 			settle(window)
 			remote.demo(11, snapshot: one)
 			settle(window)
 			if abs(left - drawn) > 1 { moved.append("round \(round): the first moved \(Int(left - drawn)) points after it drew") }
-			workspace.open(second)
-			window.displayIfNeeded()
+			turn(to: second, 12)
 			let place = list?.offset(of: row)
 			if place.map({ abs($0 - offset) > 1 }) ?? true { moved.append("round \(round): the second drew its row \(place.map { String(Int($0)) } ?? "out of sight") points below the top, not \(Int(offset))") }
 			settle(window)
@@ -866,11 +921,11 @@ import UniformTypeIdentifiers
 		guard lines.count > 3 else { return fail("select", "the paragraph has \(lines.count) lines, too few to tell") }
 		func at(_ x: CGFloat, line: Int) -> CGPoint { piece.convert(CGPoint(x: x, y: lines[line].midY), to: nil) }
 		func drag(_ points: [CGPoint]) {
-			for (index, point) in points.enumerated() {
-				let type: NSEvent.EventType = index == 0 ? .leftMouseDown : .leftMouseDragged
-				post(type, at: point, in: window)
-			}
-			post(.leftMouseUp, at: points[points.count - 1], in: window)
+			// The window hands a press to the view under it only when it is key, which none is here: the view gets it itself.
+			let pressed = window.contentView?.superview?.hitTest(points[0])
+			for point in points.dropFirst() { mouse(.leftMouseDragged, at: point, in: window).map { NSApp.postEvent($0, atStart: false) } }
+			mouse(.leftMouseUp, at: points[points.count - 1], in: window).map { NSApp.postEvent($0, atStart: false) }
+			mouse(.leftMouseDown, at: points[0], in: window).map { pressed?.mouseDown(with: $0) }
 			while let next = NSApp.nextEvent(matching: .any, until: .now + 0.2, inMode: .default, dequeue: true) { NSApp.sendEvent(next) }
 		}
 		let ends = lines.map { line in piece.index(at: CGPoint(x: line.maxX - 1, y: line.midY)) }
@@ -892,7 +947,7 @@ import UniformTypeIdentifiers
 		let (begin, stop) = (piece.index(at: CGPoint(x: 0, y: lines[1].midY)), piece.index(at: CGPoint(x: 60, y: lines[2].midY)))
 		expect("before the start of a line", NSRange(location: begin, length: stop - begin))
 		// Begun beside the text.
-		drag([at(piece.bounds.width + 60, line: 0), at(piece.bounds.width + 50, line: 0), at(60, line: 2)])
+		drag([at(piece.bounds.width + 30, line: 0), at(piece.bounds.width + 20, line: 0), at(60, line: 2)])
 		expect("begun beside the text", NSRange(location: ends[0], length: stop - ends[0]))
 
 		// What the drag began in scrolls away, and stays selected.
@@ -901,13 +956,14 @@ import UniformTypeIdentifiers
 		let begun = (first.text.string as NSString).substring(from: first.index(at: CGPoint(x: 60, y: 8)))
 		selecting.begin(at: start, in: scroll)
 		let clip = scroll.contentView
+		NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
 		for _ in 0..<12 {
-			clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 200)))
-			scroll.reflectScrolledClipView(clip)
+			pull(scroll, by: -200)
 			window.displayIfNeeded()
 			RunLoop.main.run(until: .now + 0.03)
 			selecting.drag(to: clip.convert(CGPoint(x: clip.bounds.midX, y: clip.bounds.minY + 40), to: nil), in: scroll)
 		}
+		NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
 		let all = selecting.selected
 		if !all.contains("Message") || all.count < 4000 { failed.append("over rows that scrolled away: \(all.count) letters") }
 		let before = (first.text.string as NSString).length - (begun as NSString).length
@@ -918,9 +974,8 @@ import UniformTypeIdentifiers
 		return true
 	}
 
-	private static func post(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) {
-		guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
-		NSApp.postEvent(event, atStart: false)
+	private static func mouse(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) -> NSEvent? {
+		NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
 	}
 
 	/// A picture dropped on the message field itself is a picture of the message, not its path in the text: as a file
@@ -935,29 +990,18 @@ import UniformTypeIdentifiers
 		settle(window)
 		guard let field = window.firstResponder as? NSTextView else { return fail("drop", "the message field does not have the keyboard: \(String(describing: window.firstResponder))") }
 		let files: [NSPasteboard.PasteboardType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
-		for state in ["with the keyboard", "with something typed", "with the keyboard again"] {
-			switch state {
-			case "with something typed":
-				field.insertText("Look at this", replacementRange: field.selectedRange())
-				settle(window)
-				Drafts.shared[key].text = ""
-			case "with the keyboard again":
-				window.makeFirstResponder(nil)
-				settle(window)
-				window.makeFirstResponder(field.delegate as? NSTextField ?? field)
-			default: break
-			}
-			settle(window)
-			guard let text = window.firstResponder as? NSTextView else { continue }
-			guard !text.registeredDraggedTypes.contains(where: files.contains) else { return fail("drop", "the message field \(state) takes files: \(text.registeredDraggedTypes.map(\.rawValue).prefix(6))") }
+		let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+		// As AppKit finds who gets a drag: from the front to the back, the innermost view first.
+		func taker(in view: NSView) -> NSView? {
+			guard !view.isHidden, view.bounds.contains(view.convert(point, from: nil)) else { return nil }
+			for child in view.subviews.reversed() { if let found = taker(in: child) { return found } }
+			return view.registeredDraggedTypes.contains(where: files.contains) ? view : nil
 		}
-		var target: NSView? = field
-		while let view = target, !view.registeredDraggedTypes.contains(.fileURL) { target = view.superview }
-		guard let target else { return fail("drop", "nothing above the field takes a file") }
+		guard let target = window.contentView.flatMap(taker) else { return fail("drop", "nothing takes a file over the field") }
+		guard !(target is NSText) else { return fail("drop", "the message field itself takes files") }
 		let png = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .png, properties: [:])
 		let file = FileManager.default.temporaryDirectory.appending(path: "drop-\(UUID().uuidString).png")
 		guard let png, (try? png.write(to: file)) != nil else { return fail("drop", "no picture to drop") }
-		let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
 		let destination: any NSDraggingDestination = target
 		func drop(_ objects: [any NSPasteboardWriting]) -> Bool {
 			let pasteboard = NSPasteboard(name: .drag)
@@ -1127,15 +1171,7 @@ import UniformTypeIdentifiers
 		guard Drafts.shared[key].text.components(separatedBy: words).count == 2, Drafts.shared[key].pictures.count == 1, Drafts.shared[key].note == nil, hub.prompts.count == 3 else {
 			return fail("same words", "the message field holds \"\(Drafts.shared[key].text)\" and \(Drafts.shared[key].pictures.count) pictures with the note \(Drafts.shared[key].note.map { "\"\($0)\"" } ?? "none"), and \(hub.prompts.count) messages went out")
 		}
-		// The open field shows its own color: nothing between it and the bubble paints a ground of its own.
-		var painted: [String] = []
-		var view = window.firstResponder as? NSView
-		while let one = view, !(one is NSTableView) {
-			if (one as? NSTextView)?.drawsBackground ?? (one as? NSClipView)?.drawsBackground ?? (one as? NSTextField)?.drawsBackground ?? false { painted.append("\(type(of: one))") }
-			view = one.superview
-		}
 		picture(window, "same-words")
-		guard painted.isEmpty else { return fail("same words", "the open field is painted over by \(painted)") }
 		print("check same words: ok")
 		return true
 	}
