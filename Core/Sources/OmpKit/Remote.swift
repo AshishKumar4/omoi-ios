@@ -238,6 +238,7 @@ public final class Remote {
 		let order: [HubSession.Status: Int] = [.asking: 0, .working: 1, .idle: 2]
 		for listed in sessions.sorted(by: { (order[$0.status]!, -$0.since) < (order[$1.status]!, -$1.since) }).prefix(6) {
 			guard open[listed.pid] == nil, warmed[listed.pid] == nil else { continue }
+			if let id = listed.sessionId, open.values.contains(where: { $0.sessionId == id }) { continue }
 			let kept = made(listed.pid, listed.sessionId)
 			warmed[listed.pid] = kept
 			Task { await warm(kept, in: listed.pid) }
@@ -262,7 +263,11 @@ public final class Remote {
 		warmed[pid] = nil
 		// Unless it was opened for real meanwhile, and goes on as any open one; or has something to send first.
 		if let opened = open[pid] { return follow(opened) }
-		if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[pid] = kept } else { await putAway(kept) }
+		if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[pid] = kept } else {
+			await putAway(kept)
+			// One that could not be followed can still have something to send.
+			deliverWaiting()
+		}
 	}
 
 	/// Stops what a session does now, on screen or not.
@@ -599,10 +604,10 @@ public final class Remote {
 			sessions = list.values.sorted { ($0.since, $0.pid) > ($1.since, $1.pid) }
 			// A number used again by another conversation is that one's: the session asked for by it is its own.
 			for (pid, next) in successors where list[pid].map({ $0.sessionId != next.conversation }) == true { successors[pid] = nil }
-			if !isCurrent {
+			let isFirst = !isCurrent
+			if isFirst {
 				isCurrent = true
 				LinkLog.note("link list ms=\(LinkLog.ms(since: onlineAt))")
-				warm()
 				if let startedAt {
 					let took = startedAt.duration(to: .now) / .seconds(1)
 					returns = returns.suffix(29) + [(took * 1000).rounded() / 1000]
@@ -620,6 +625,8 @@ public final class Remote {
 				if session.isOnScreen { claimDraft(session) }
 				followOn(session)
 			}
+			// Once the open ones are where their conversations run now: one resumed in another process is not begun again there.
+			if isFirst { warm() }
 			deliverWaiting()
 			copy.save(sessions)
 		// What comes after a snapshot is for the session being brought up to date as well.

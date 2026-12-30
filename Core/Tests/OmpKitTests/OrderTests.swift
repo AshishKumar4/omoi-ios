@@ -439,3 +439,48 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	#expect(session.conversation.outbox.isEmpty)
 	LocalCopy(id: copy).remove()
 }
+
+/// A session resumed in another process while the line was gone goes on there: it is followed there once, as the one it
+/// was, and not begun a second time by what is brought up to date ahead.
+@Test @MainActor func anOpenSessionResumedElsewhereIsFollowedThereOnce() async throws {
+	let first = HandLink(first: [ready, sessions([(7, "a")])], respond: answering([7: "a"]))
+	// The computer knows no process 7 any more.
+	let follows = answering([8: "a"])
+	let second = HandLink(first: [ready, sessions([(8, "a")])]) { data in
+		(try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["s"] as? Int == 7 ? [#"{"t":"closed","pid":7}"#] : follows(data)
+	}
+	let links = Links([first, second])
+	let remote = Remote(name: "test", copy: "test-\(UUID().uuidString)", connection: Connection(watching: []) { try links.next() })
+	await remote.start()
+	let session = remote.session(7)
+	try await until("the session") { session.isCurrent }
+	first.close()
+	try await until("the loss") { !session.isCurrent }
+	session.send("after the loss")
+	try await until("the session in its new process") { session.isCurrent && session.pid == 8 }
+	try await until("what waited") { second.prompts == ["after the loss"] }
+	try await Task.sleep(for: .milliseconds(200))
+	#expect(remote.session(8) === session)
+	#expect(second.frames.count { $0["s"] as? Int == 8 && ($0["f"] as? [String: Any])?["type"] as? String == "follow" } == 1)
+	#expect(second.prompts == ["after the loss"])
+	await remote.forget()
+}
+
+/// A conversation with something kept to send, whose first follow the computer refuses: it goes out all the same.
+@Test @MainActor func whatIsKeptGoesOutAfterAFollowThatFailed() async throws {
+	let name = "test-\(UUID().uuidString)"
+	try await LocalCopy(id: name).save(Data(#"{"entries":[],"hasMore":false,"outbox":[{"id":"\#(UUID().uuidString)","text":"kept","images":[]}]}"#.utf8), of: "a")
+	let refused = Flag()
+	let follows = answering([7: "a"])
+	let link = HandLink(first: [ready, sessions([(7, "a")])]) { data in
+		guard !refused.isSet, let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let command = frame["f"] as? [String: Any],
+			command["type"] as? String == "follow", let id = command["id"] as? String
+		else { return follows(data) }
+		refused.set()
+		return [#"{"s":7,"f":{"type":"response","id":"\#(id)","command":"follow","success":false,"error":"busy"}}"#]
+	}
+	let remote = computer(link, copy: name)
+	await remote.start()
+	try await until("the kept message") { link.prompts == ["kept"] }
+	await remote.forget()
+}

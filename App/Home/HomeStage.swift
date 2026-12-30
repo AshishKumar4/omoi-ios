@@ -70,7 +70,7 @@ struct HomeStage: View {
 			+ section("Working", .accent, sessions(.working).map(Line.session)) + section("Ready", .quiet, sessions(.ready).map(Line.session)) + terminals
 	}
 
-	private func sessions(_ section: Section) -> [HubSession] { remote.listed.filter { $0.section == section }.compactMap(remote.session(of:)) }
+	private func sessions(_ section: OmoiCore.Section) -> [HubSession] { remote.listed.filter { $0.section == section }.compactMap(remote.session(of:)) }
 
 	var body: some View {
 		NavigationStack(path: $path) {
