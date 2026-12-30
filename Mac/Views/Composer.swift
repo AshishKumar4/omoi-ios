@@ -362,9 +362,12 @@ extension Data {
 	/// The session shows the conversation it began in: only then does what began there go out.
 	var isShown: Bool { Drafts.key(computer: computer, session: session) == Drafts.shared.current(key) }
 
-	/// A change that came too late goes into its message field, after what is there, with a word of why.
-	func keep(_ text: String) {
+	/// Words that did not go into its message field, after what is there: a change that came too late with a word of why,
+	/// a message taken back in time without one, as there is nothing to say then.
+	func keep(_ text: String, why: Session.EditNotTaken.Why = .late) {
 		draft.text = [draft.text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
-		draft.note = "The agent had it already. Your change is here."
+		if why == .late { draft.note = Self.late }
 	}
+
+	static let late = "The agent had it already. Your change is here."
 }

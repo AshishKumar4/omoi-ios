@@ -52,7 +52,7 @@ struct ConversationPane: View {
 		// the field.
 		.onChange(of: session.editsNotTaken, initial: true) { _, changes in
 			for change in changes {
-				Origin(computer: computer.id, session: session).keep(change.edit.text)
+				Origin(computer: computer.id, session: session).keep(change.edit.text, why: change.why)
 				session.forgetEditNotTaken(change.submission)
 			}
 		}
