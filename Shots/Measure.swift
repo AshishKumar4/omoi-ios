@@ -26,6 +26,9 @@ import SwiftUI
 				let scroll = window.contentView?.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width }
 				if (scroll?.documentView?.frame.height ?? 0) > 2000 { break }
 			}
+			// The rows that came in this pass are drawn too.
+			window.displayIfNeeded()
+			CATransaction.flush()
 			times.append((CACurrentMediaTime() - start) * 1000)
 			window.close()
 		}
