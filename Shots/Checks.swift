@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -130,6 +130,38 @@ import SwiftUI
 
 	private static func escape(in window: NSWindow) -> NSEvent {
 		NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+	}
+
+	/// A long conversation with more before it opens at its end, and stays there when the todos show above the message
+	/// field a moment later: neither is the reader scrolling away.
+	private static func aConversationOpensAtItsEnd() -> Bool {
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+		let said = (1...24).flatMap { number in
+			["user", "assistant"].map { role in
+				#"{"type":"message","id":"\#(role)\#(number)","timestamp":"2026-12-29T10:00:00Z","message":{"role":"\#(role)","content":[{"type":"text","text":"\#(String(repeating: "Message \(number) says something of some length. ", count: 14))"}]}}"#
+			}
+		}
+		let status = #""title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}"#
+		remote.demo(11, entries: "[\(said.joined(separator: ","))]", status: "{\(status)}", reply: nil, tools: [:], hasMore: true)
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: nil, pid: 11))
+		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.contentView = host
+		defer { window.close() }
+		settle(window)
+		settle(window)
+		guard let scroll = host.descendants(NSScrollView.self).max(by: { $0.frame.width < $1.frame.width }), let paper = scroll.documentView else { return fail("end", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - scroll.contentView.bounds.maxY }
+		guard paper.frame.height > 2000 else { return fail("end", "the conversation is \(Int(paper.frame.height)) high, too short to tell") }
+		guard left < 40 else { return fail("end", "it opened \(Int(left)) above its end") }
+		remote.demo(11, status: #"{\#(status),"todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]}"#)
+		settle(window)
+		guard left < 40 else { return fail("end", "with the todos it is \(Int(left)) above its end") }
+		print("check end: ok")
+		return true
 	}
 
 	private static func make(_ terminal: String) -> (NSWindow, Workspace, ScriptedLink) {

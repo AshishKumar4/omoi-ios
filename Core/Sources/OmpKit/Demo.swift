@@ -26,7 +26,7 @@
 			problem = reason
 		}
 
-		public func demo(_ pid: Int, entries: String, status: String, reply: Session.Reply?, tools: [String: String]) {
+		public func demo(_ pid: Int, entries: String, status: String, reply: Session.Reply?, tools: [String: String], hasMore: Bool = false) {
 			let connection = Connection(watching: []) { throw LinkError.disconnected }
 			let session = Session(pid: pid, sessionId: nil, connection: connection, copy: LocalCopy(id: "demo-\(name)"))
 			let decoder = JSONDecoder()
@@ -34,8 +34,14 @@
 			session.status = try! decoder.decode(Wire.FollowStatus.self, from: Data(status.utf8))
 			session.reply = reply
 			session.tools = tools.mapValues { Session.RunningTool(output: $0) }
+			session.hasMore = hasMore
 			session.isCurrent = true
 			open[pid] = session
+		}
+
+		/// What the computer tells of an open session later.
+		public func demo(_ pid: Int, status: String) {
+			open[pid]?.status = try! JSONDecoder().decode(Wire.FollowStatus.self, from: Data(status.utf8))
 		}
 
 		/// Writes a reply line by line, and saves it once it is complete.
