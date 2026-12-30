@@ -18,6 +18,8 @@ final class AppModel {
 		#if DEBUG
 			if ProcessInfo.processInfo.environment["OMP_RESET"] != nil { try? Vault.clear() }
 		#endif
+		// What the connection does, where a measure fetches it from the phone.
+		LinkLog.write(to: URL.documentsDirectory.appending(path: "link.log"))
 		do {
 			if let (pc, key) = try Vault.load() { remote = Remote(pc, key: key, network: path(to: pc.endpoint.host)) }
 		} catch {
@@ -27,10 +29,10 @@ final class AppModel {
 
 	/// A Tailscale address is reached through the app's own Tailscale, any other one directly.
 	private func path(to host: String) -> NetworkPath {
-		guard Tailnet.reaches(host) else { return { .ephemeral } }
+		guard Tailnet.reaches(host) else { return { _ in .ephemeral } }
 		let tailnet = tailnet ?? Tailnet(name: "omp-iphone") { page in await MainActor.run { self.joinPage = page } }
 		self.tailnet = tailnet
-		return { try await tailnet.configuration() }
+		return { _ in try await tailnet.configuration() }
 	}
 
 	func connect(with text: String) async {
@@ -106,17 +108,24 @@ final class AppModel {
 		leaving = task
 	}
 
+	/// The app is away: in the background, or not started yet.
+	@ObservationIgnored private var isAway = true
+
+	/// The way back begins at `inactive`, about 0.3 s before `active` (median of 79 returns): the connection starts there.
 	func phase(_ phase: ScenePhase) async {
-		if phase == .active { await tailnet?.resume() }
-		guard let remote else { return }
 		switch phase {
-		case .active:
+		case .inactive, .active:
+			guard isAway else { return }
+			isAway = false
+			await tailnet?.resume()
+			guard let remote else { return }
 			leaving?.cancel()
 			await remote.start()
 			await remote.check()
 		case .background:
-			leave(remote)
-		default: break
+			isAway = true
+			if let remote { leave(remote) }
+		@unknown default: break
 		}
 	}
 }

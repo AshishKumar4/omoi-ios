@@ -1,0 +1,122 @@
+import Foundation
+import Synchronization
+import Testing
+
+@testable import OmpKit
+
+/// The tries a test's computer is asked for, and what each gives: a link at once, one after a while, or none.
+private final class Tries: Sendable {
+	enum Way: Sendable {
+		case link(HandLink, after: Duration = .zero)
+		case never
+		case fails
+	}
+
+	private let state = Mutex<(ways: [Way], misses: [Int])>(([], []))
+
+	init(_ ways: [Way]) { state.withLock { $0.ways = ways } }
+
+	/// The misses each try was made with, in their order.
+	var misses: [Int] { state.withLock { $0.misses } }
+
+	func next(_ misses: Int) async throws -> any Link {
+		let way = state.withLock { state in
+			state.misses.append(misses)
+			return state.ways.isEmpty ? Way.never : state.ways.removeFirst()
+		}
+		switch way {
+		case .link(let link, let after):
+			// A try that ends now gives its link all the same, as a socket greeted just then does.
+			try? await Task.sleep(for: after)
+			return link
+		case .never:
+			try await Task.sleep(for: .seconds(600))
+			throw LinkError.unreachable("no greeting")
+		case .fails: throw LinkError.unreachable("no route")
+		}
+	}
+}
+
+private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","project":"/a","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#
+
+@MainActor private func computer(_ tries: Tries, racing: [Duration] = [.milliseconds(150), .milliseconds(400)], watching: Connection.Watch = []) -> Remote {
+	Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: Connection(watching: watching, racing: racing) { try await tries.next($0) })
+}
+
+/// A try with no greeting gets a second beside it, over a way mended first (misses 1); the first greeted is proved and
+/// the one still trying ends without proving anything, since the PC lets a newer connection replace the older one.
+@Test @MainActor func aSlowTryGetsASecondBesideIt() async throws {
+	let fast = HandLink(first: [ready, list])
+	let tries = Tries([.never, .link(fast)])
+	let remote = computer(tries)
+	await remote.start()
+	try await until("online over the second try") { remote.isCurrent }
+	#expect(tries.misses == [0, 1] && fast.wasOpened)
+	// No third try: one was greeted before its time.
+	try await Task.sleep(for: .milliseconds(500))
+	#expect(tries.misses == [0, 1])
+	await remote.forget()
+}
+
+/// Two greeted: the first is proved, the later one is closed unproved.
+@Test @MainActor func ofTwoGreetedTheLaterIsClosedUnproved() async throws {
+	let (first, second) = (HandLink(first: [ready, list]), HandLink(first: [ready, list]))
+	let tries = Tries([.link(first, after: .milliseconds(250)), .link(second, after: .milliseconds(200))])
+	let remote = computer(tries)
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	try await until("the later one closed") { second.isClosed }
+	#expect(first.wasOpened && !second.wasOpened)
+	await remote.forget()
+}
+
+/// Tries that get no greeting count as misses until one is greeted, across connections.
+@Test @MainActor func missesCountUntilAGreeting() async throws {
+	let link = HandLink(first: [ready, list])
+	let tries = Tries([.fails, .fails, .link(link)])
+	let remote = computer(tries, racing: [.seconds(5)])
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	#expect(tries.misses == [0, 1, 2])
+	await remote.forget()
+}
+
+/// A check reaches another connection while it asks the live one: one that does not answer is replaced by it at once,
+/// with no try of its own; one that answers keeps going, and the other is closed unproved.
+@Test @MainActor func aCheckReachesAnotherConnectionBesideIt() async throws {
+	let (dead, spare) = (HandLink(first: [ready, list], alive: false), HandLink(first: [ready, list]))
+	let tries = Tries([.link(dead), .link(spare)])
+	let remote = computer(tries, watching: [.silence])
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	await remote.check()
+	try await until("online over the spare") { spare.wasOpened && remote.state == .online }
+	#expect(dead.isClosed && tries.misses == [0, 0])
+	await remote.forget()
+
+	let (alive, unneeded) = (HandLink(first: [ready, list]), HandLink(first: [ready, list]))
+	let second = Tries([.link(alive), .link(unneeded)])
+	let other = computer(second, watching: [.silence])
+	await other.start()
+	try await until("online") { other.isCurrent }
+	await other.check()
+	try await until("the spare closed") { unneeded.isClosed }
+	#expect(!unneeded.wasOpened && !alive.isClosed && other.state == .online)
+	await other.forget()
+}
+
+/// The session on screen is followed right after the proof, before the list of the new connection.
+@Test @MainActor func theSessionOnScreenIsFollowedBeforeTheList() async throws {
+	let first = HandLink(first: [ready, list])
+	let again = HandLink(first: [ready])
+	let tries = Tries([.link(first), .link(again)])
+	let remote = computer(tries)
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	_ = remote.session(7)
+	try await until("followed") { first.requests("follow").count == 1 }
+	first.close()
+	try await until("followed again, with no list yet") { again.requests("follow").count == 1 }
+	#expect(!remote.isCurrent)
+	await remote.forget()
+}
