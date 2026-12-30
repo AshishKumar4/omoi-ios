@@ -43,12 +43,16 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	public var runningAgents: Int
 	/// Why its last turn failed.
 	public var problem: String?
+	/// Its last turn stopped on a usage limit of this provider: another of its accounts can go on.
+	public var limit: Limit?
 	/// The question it asks in its terminal only.
 	public var asks: String?
 	/// False for a session of an older omp, which can be read but not written to.
 	public var controllable: Bool
 
 	public var id: Int { pid }
+
+	public struct Limit: Codable, Hashable, Sendable { public var provider: String }
 	public var label: Title { Title(title, name: name, folder: folder) }
 	/// The folder it works in.
 	public var folder: String { project.split(separator: "/").last.map(String.init) ?? project }
@@ -114,10 +118,17 @@ public struct HubRequest: Encodable, Sendable {
 	public var until: Double?
 	public var family: String?
 	public var range: String?
-	public var add: Bool?
 	public var accepted: Bool?
 	public var signIn: String?
-	public var code: String?
+	/// How an account is added: `signIn` or `key`.
+	public var how: String?
+	/// agy only: sign agy itself in again, rather than add one more Google account.
+	public var own: Bool?
+	/// A key to add. It goes to the computer once and never comes back.
+	public var key: String?
+	/// The step of a sign-in that an answer is for, and the answer.
+	public var n: Int?
+	public var text: String?
 	/// What to do with a terminal: `start`, `rename`, `close`, `command`, `bindings`.
 	public var `do`: String?
 	public var terminal: String?
@@ -163,23 +174,89 @@ public struct HubRequest: Encodable, Sendable {
 	public static func release(_ provider: String, _ credentialId: Int, family: String? = nil) -> Self {
 		.init(op: "hold", provider: provider, credentialId: credentialId, held: false, family: family)
 	}
-	/// Sessions use this account; the others of its provider are set aside.
+	/// The accounts of the computer, every provider one signs in to, and which account each takes first.
+	public static let accounts = HubRequest(op: "accounts")
+	/// Sessions take this account first; the others of its provider stay, for when it runs out or is held.
 	public static func use(_ provider: String, _ credentialId: Int) -> Self { .init(op: "use", provider: provider, credentialId: credentialId) }
+	/// Sessions use only this account; the others of its provider are held.
+	public static func useOnly(_ provider: String, _ credentialId: Int) -> Self { .init(op: "useOnly", provider: provider, credentialId: credentialId) }
+	/// Adds an account by its provider's sign-in, or a key; answers `Adding`, and the steps come as frames.
+	public static func add(_ provider: String, signingIn: Bool, accepted: Bool = false, own: Bool = false, key: String? = nil) -> Self {
+		.init(op: "add", provider: provider, accepted: accepted, how: signingIn ? "signIn" : "key", own: own ? true : nil, key: key)
+	}
+	/// What the user typed or pasted for step `n` of a sign-in.
+	public static func reply(_ signIn: String, step n: Int, _ text: String) -> Self { .init(op: "signInReply", signIn: signIn, n: n, text: text) }
+	public static func cancel(_ signIn: String) -> Self { .init(op: "signInCancel", signIn: signIn) }
 	public static func signOut(_ provider: String, _ credentialId: Int) -> Self { .init(op: "signOut", provider: provider, credentialId: credentialId) }
-	/// Signs agy in, or one more account beside its own; answers a `SignIn`.
-	public static func signIn(adding: Bool, accepted: Bool) -> Self { .init(op: "signIn", add: adding, accepted: accepted) }
-	public static func finish(_ signIn: String, with code: String) -> Self { .init(op: "signInCode", signIn: signIn, code: code) }
 	/// Forgets the rate limits OMP waits out; holds stay.
 	public static func unblock(_ provider: String, _ credentialId: Int) -> Self { .init(op: "unblock", provider: provider, credentialId: credentialId) }
 }
 
 // MARK: Answers
 
-/// A sign-in that began: what it puts at risk, until that is accepted, or the page to open.
-public struct SignIn: Codable, Hashable, Sendable {
-	public var warning: String?
-	public var id: String?
+/// An account being added: its steps come as `SignInStep` frames.
+public struct Adding: Decodable, Sendable { public var signIn: String }
+
+/// One step of adding an account, as the computer's sign-in comes to it.
+public struct SignInStep: Codable, Hashable, Sendable {
+	public enum Kind: String, Codable, Sendable {
+		/// A page to open.
+		case open
+		/// Words while it waits, such as a code to type on another page.
+		case progress
+		/// The code, or the address the browser ended on, to paste back.
+		case paste
+		/// A question; `choices` when it is one of them.
+		case ask
+		case done
+		case failed
+	}
+
+	public struct Added: Codable, Hashable, Sendable {
+		public var provider: String
+		public var credentialId: Int?
+		public var label: String
+	}
+
+	public var kind: Kind
 	public var url: String?
+	public var instructions: String?
+	public var message: String?
+	public var placeholder: String?
+	/// Typed hidden, as a key is.
+	public var secret: Bool?
+	public var allowEmpty: Bool?
+	public var choices: [String]?
+	public var account: Added?
+	public var reason: String?
+	/// It waits for what the user types.
+	public var asks: Bool { kind == .paste || kind == .ask }
+}
+
+/// A step of the sign-in `signIn`, numbered from 1.
+public struct SignInFrame: Decodable, Sendable {
+	public var signIn: String
+	public var n: Int
+	public var step: SignInStep
+}
+
+/// The accounts of a computer and the providers one can add an account of.
+public struct Accounts: Codable, Hashable, Sendable {
+	public struct Provider: Codable, Hashable, Sendable, Identifiable {
+		public var id: String
+		public var name: String
+		public var signIn: Bool
+		/// It takes a plain API key too.
+		public var key: Bool
+		/// What signing in puts at risk; shown, and accepted, first.
+		public var warning: String?
+	}
+
+	/// Epoch milliseconds of the reading.
+	public var at: Double
+	public var providers: [Provider]
+	public var accounts: [Usage.Account]
+	public var usage: Usage { Usage(at: at, accounts: accounts) }
 }
 
 public struct Usage: Codable, Hashable, Sendable {
@@ -212,8 +289,14 @@ public struct Usage: Codable, Hashable, Sendable {
 		public var provider: String
 		public var label: String
 		public var credentialId: Int?
-		/// An API key rather than a sign-in.
+		/// An API key rather than a sign-in (`kind` from the computers that tell it).
 		public var isKey: Bool?
+		/// `signIn` or `key`.
+		public var kind: String?
+		/// Its place in the order sessions take accounts in: higher goes first.
+		public var priority: Double?
+		/// A new session of its provider takes this account first.
+		public var inUse: Bool?
 		/// Set aside by hand: no session uses it, until then or until it is released.
 		public var hold: Hold?
 		/// Set aside for one family of models.
@@ -223,6 +306,9 @@ public struct Usage: Codable, Hashable, Sendable {
 		public var problem: String?
 		public var limits: [Limit]
 		public var held: Bool { hold != nil }
+		public var isKeyRow: Bool { kind.map { $0 == "key" } ?? (isKey == true) }
+		/// Rate limits OMP waits out now.
+		public var liveBlocks: [Block] { (blocks ?? []).filter { $0.until > Date.now.timeIntervalSince1970 * 1000 } }
 		/// Percent left of the limit that ends first; one for some of the models counts only where there is no other.
 		public var left: Double? {
 			let general = limits.filter { $0.family == nil }

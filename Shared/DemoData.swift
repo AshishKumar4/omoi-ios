@@ -30,19 +30,25 @@
 				{"provider":"antigravity-cli","label":"ana@example.com","credentialId":6,"limits":[{"label":"Gemini 5 hours","left":93,"resetsAt":\(ahead(4))},{"label":"Gemini week","left":88,"resetsAt":\(ahead(120))},{"label":"Claude and GPT 5 hours","left":100,"family":"Claude and GPT"},{"label":"Claude and GPT week","left":99,"family":"Claude and GPT","resetsAt":\(ahead(140))}]},
 				{"provider":"antigravity-cli","label":"studio@example.com","credentialId":7,"problem":"Signed out of Google","limits":[]}]}
 				"""
+			// The same accounts as a computer that adds and switches them tells them: the one each provider takes first marked.
+			let accounts = usage
+				.replacing(#"{"at":0,"accounts":["#, with: #"{"at":0,"providers":\#(Scripted.providers),"accounts":["#)
+				.replacing(#""credentialId":1,"#, with: #""credentialId":1,"priority":1,"inUse":true,"#)
+				.replacing(#""credentialId":6,"#, with: #""credentialId":6,"inUse":true,"#)
 			let turns = ProcessInfo.processInfo.environment["OMP_TURNS"].flatMap(Double.init)
 			let remote = Remote(
 				demo: try! JSONDecoder().decode([HubSession].self, from: Data(list.utf8)).filter { !name.hasPrefix("/") && turns == nil || $0.pid == 2 }, usage: try! JSONDecoder().decode(Usage.self, from: Data(usage.utf8)))
-			remote.demoAnswer = { request in
+			remote.demoAnswer = { [unowned remote] request in
 				switch request.op {
 				case "usage": Data(usage.utf8)
 				case "settings": ProcessInfo.processInfo.environment["OMP_SETTINGS"].flatMap { try? Data(contentsOf: URL(filePath: $0)) }
-				case "signIn" where request.accepted != true: Data(#"{"warning":"Google does not support this use of its subscription. It may limit or close an account that is used this way."}"#.utf8)
-				case "signIn": Data(#"{"id":"1","url":"https://example.com"}"#.utf8)
-				case "signInCode": Data("{}".utf8)
+				case "accounts": Data(accounts.utf8)
+				case "add": Scripted.started(on: remote)
+				case "use", "useOnly", "hold", "unblock", "signOut", "signInReply", "signInCancel": Data("{}".utf8)
 				default: nil
 				}
 			}
+			remote.demo(accounts: try! JSONDecoder().decode(Accounts.self, from: Data(accounts.utf8)))
 			if let turns { remote.demoTurns(2, every: turns) }
 			let time = { (seconds: Double) in Date.now.addingTimeInterval(seconds).ISO8601Format(.iso8601.year().month().day().time(includingFractionalSeconds: true)) }
 			let past = """

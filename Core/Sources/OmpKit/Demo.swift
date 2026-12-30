@@ -19,6 +19,15 @@
 			sortTerminals()
 		}
 
+		/// The accounts as a computer that can add and switch them tells them.
+		public func demo(accounts: Accounts) {
+			features.insert("accounts")
+			show(accounts)
+		}
+
+		/// The steps an account being added has come to.
+		public func demo(signIn: String, steps: [SignInStep]) { signIns[signIn] = steps }
+
 		/// A computer that cannot be reached, and why.
 		public func demo(away reason: String) {
 			state = .refused(reason)

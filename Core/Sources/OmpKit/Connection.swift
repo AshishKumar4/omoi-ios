@@ -54,6 +54,10 @@ public actor Connection {
 		case problem(String)
 		case sessions(SessionListChange)
 		case terminals(TerminalListChange)
+		/// The computer's accounts, after they changed.
+		case accounts(Accounts)
+		/// A step of adding an account.
+		case signIn(SignInFrame)
 		case screen(ScreenStep)
 		case frame(pid: Int, Wire.RpcNotification)
 		/// The session ended, or could not be opened.
@@ -421,6 +425,8 @@ public actor Connection {
 		case "ready": emit.yield(.ready(try JSONDecoder().decode(Ready.self, from: data)))
 		case "sessions": emit.yield(.sessions(try JSONDecoder().decode(SessionListChange.self, from: data)))
 		case "terminals": emit.yield(.terminals(try JSONDecoder().decode(TerminalListChange.self, from: data)))
+		case "accounts": emit.yield(.accounts(try JSONDecoder().decode(Accounts.self, from: data)))
+		case "signIn": emit.yield(.signIn(try JSONDecoder().decode(SignInFrame.self, from: data)))
 		case "result": if let id = head.id { answer(id, .success(data)) }
 		case "closed":
 			guard let pid = head.pid else { break }

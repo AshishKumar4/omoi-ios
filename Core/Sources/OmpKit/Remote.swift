@@ -30,6 +30,10 @@ public final class Remote {
 	public private(set) var theme: SessionListChange.Theme?
 	/// What is left of each account, as last asked.
 	public internal(set) var usage: Usage?
+	/// The accounts and the providers to add one of, once asked; the computer tells each change after that.
+	public internal(set) var accounts: Accounts?
+	/// The steps of each account being added, by its sign-in, in their order.
+	public internal(set) var signIns: [String: [SignInStep]] = [:]
 	/// Its tmux windows, the most recently active first; only while they are followed.
 	public private(set) var terminals: [Terminal] = []
 	/// Asks for the terminals, now and after each new connection, once the computer can tell them.
@@ -340,6 +344,20 @@ public final class Remote {
 		if let fresh = try? await ask(.usage, for: Usage.self) { usage = fresh }
 	}
 
+	/// Asks for the accounts; from then on the computer tells each change by itself. Throws what keeps it from them.
+	public func refreshAccounts() async throws { show(try await ask(.accounts, for: Accounts.self)) }
+
+	func show(_ accounts: Accounts) {
+		self.accounts = accounts
+		usage = accounts.usage
+	}
+
+	/// Starts adding an account; its steps gather in `signIns` under the answer.
+	public func add(_ request: HubRequest) async throws -> String { try await ask(request, for: Adding.self).signIn }
+
+	/// Forgets the steps of a sign-in once nothing shows them.
+	public func forget(signIn: String) { signIns[signIn] = nil }
+
 	/// A path as the user knows it: under their home folder as `~/…`.
 	public func short(_ path: String) -> String {
 		guard let home, path == home || path.hasPrefix(home + "/") else { return path }
@@ -456,6 +474,9 @@ public final class Remote {
 			change.apply(to: &terminalList)
 			sortTerminals()
 		case .screen(let step): screens[step.v]?.apply(step)
+		case .accounts(let accounts): show(accounts)
+		// One connection keeps their order: step `n` is the `n`th. One that came before the answer to `add` waits there.
+		case .signIn(let frame): signIns[frame.signIn, default: []].append(frame.step)
 		case .sessions(let change):
 			if let theme = change.theme { self.theme = theme }
 			change.apply(to: &list)
