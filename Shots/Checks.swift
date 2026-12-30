@@ -366,6 +366,22 @@ import SwiftUI
 		}
 		desk.closing.problem = nil
 
+		// The pane ends: no close target. Opened again for the new process, it has none either until the first picture of
+		// that opening came, since until then the old lines show.
+		let view = link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.last { $0["op"] as? String == "view" && ($0["pane"] as? [String: Any])?["id"] as? String == "%1" }?["v"] as? String
+		guard let view else { return fail("drawn", "no view of %1") }
+		link.hold("view")
+		link.push(#"{"v":"\#(view)","n":2,"end":"exited"}"#)
+		settle(window)
+		if focus().drawn != nil { failed.append("an ended pane is a close target") }
+		settle(window)
+		let reopened = link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.contains { $0["op"] as? String == "view" && $0["v"] as? String != view && ($0["pane"] as? [String: Any])?["pid"] as? Int == 999 }
+		if !reopened { failed.append("the ended pane was not opened again for its new process") }
+		if focus().drawn != nil { failed.append("a pane opened again is a close target before its first picture") }
+		link.letGo()
+		settle(window)
+		if focus().drawn != .terminal(id: "@1", panes: [respawned.panes[0].named]) { failed.append("after its first picture the terminal draws \(String(describing: focus().drawn))") }
+
 		// Conversation A in process 100 moves to 200, and 100 is used again by B.
 		let row = { (pid: Int, id: String) in #"{"pid":\#(pid),"sessionId":"\#(id)","name":"s\#(pid)","project":"/home/a/shop","status":"idle","since":1,"runningAgents":0,"controllable":true}"# }
 		link.push(#"{"t":"sessions","sessions":[\#(row(100, "A"))]}"#)
