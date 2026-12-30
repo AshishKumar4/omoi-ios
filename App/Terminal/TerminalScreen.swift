@@ -92,6 +92,11 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 	private var selected: String?
 	/// Where a long touch began, a word.
 	private var anchor: (from: Spot, to: Spot)?
+	/// A finger that moves over a program that asked for the mouse turns its wheel, as vi with the mouse on or a pager
+	/// wants; the history scrolls only otherwise.
+	private lazy var wheel = UIPanGestureRecognizer(target: self, action: #selector(wheeled(_:)))
+	/// How far the finger went since the last turn of the wheel.
+	private var wheelRest: CGFloat = 0
 	private static let margin: CGFloat = 6
 
 	init(model: TerminalScreenModel) {
@@ -110,6 +115,9 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 		long.minimumPressDuration = 0.35
 		addGestureRecognizer(long)
 		addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
+		wheel.maximumNumberOfTouches = 1
+		wheel.isEnabled = false
+		addGestureRecognizer(wheel)
 		isAccessibilityElement = true
 		accessibilityLabel = "Terminal"
 		accessibilityIdentifier = "screen"
@@ -171,6 +179,9 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 			contentOffset.y = max(0, contentOffset.y - CGFloat(screen.first - first) * cell.height)
 		}
 		first = screen.first
+		// The program takes the finger's moves while it wants the mouse, and the live end is in sight.
+		let wheels = screen.modes.mouse != nil && isFollowing
+		if wheel.isEnabled != wheels { (wheel.isEnabled, isScrollEnabled) = (wheels, !wheels) }
 		let size = contentSizeFor(screen)
 		if contentSize != size { contentSize = size }
 		follow()
@@ -355,6 +366,23 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 			let x = min(max(spot.column, 0), max(screen.columns - 1, 0))
 			typed(.mouse("press", "left", y, x, ""))
 			typed(.mouse("release", "left", y, x, ""))
+		}
+	}
+
+	/// A cell's height of the finger's move is one turn of the wheel where it is: down shows what is above, as the
+	/// history would.
+	@objc private func wheeled(_ pan: UIPanGestureRecognizer) {
+		guard let screen, screen.modes.mouse != nil, cell.height > 0 else { return }
+		if pan.state == .began { wheelRest = 0 }
+		wheelRest += pan.translation(in: self).y
+		pan.setTranslation(.zero, in: self)
+		let spot = spot(at: pan.location(in: self))
+		let y = min(max(spot.line - screen.top, 0), max(screen.rows - 1, 0))
+		let x = min(max(spot.column, 0), max(screen.columns - 1, 0))
+		while abs(wheelRest) >= cell.height {
+			let up = wheelRest > 0
+			typed(.mouse("press", up ? "wheel-up" : "wheel-down", y, x, ""))
+			wheelRest += up ? -cell.height : cell.height
 		}
 	}
 
