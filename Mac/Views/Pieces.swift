@@ -104,7 +104,8 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 
 	// MARK: Layout
 
-	/// Its size for `width`, or as wide as its longest line.
+	/// Its size for `width`: as wide as its longest line there, so that a text that does not fill the room hugs it, as
+	/// SwiftUI's text does.
 	func fit(width: CGFloat?) -> CGSize {
 		let room = width.flatMap { $0.isFinite && wraps ? $0 : nil }
 		let key = room ?? -1
@@ -112,7 +113,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 		measured.size = CGSize(width: room ?? .greatestFiniteMagnitude, height: 0)
 		measurer.ensureLayout(for: measurer.documentRange)
 		let used = measurer.usageBoundsForTextContainer
-		let size = CGSize(width: room ?? ceil(used.width), height: ceil(max(used.height, 1)))
+		let size = CGSize(width: min(room ?? .greatestFiniteMagnitude, ceil(used.width)), height: ceil(max(used.height, 1)))
 		sizes[key] = size
 		return size
 	}

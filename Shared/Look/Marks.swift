@@ -36,12 +36,12 @@ struct Pulse: View {
 		Circle().fill(.alive)
 			.frame(width: size, height: size)
 			.background {
-				Loop { GlowView() } update: { glow in
+				Loop { GlowView(side: size) } update: { glow in
 					glow.tint(color)
 					glow.isStill = still
 				}
-				.frame(width: size * 2.8, height: size * 2.8)
-				.opacity(still ? 0.6 : 1)
+				// Room for the light at its largest; behind the mark, it takes no room.
+				.frame(width: size * 1.8 + 20, height: size * 1.8 + 20)
 			}
 			.accessibilityLabel("Working")
 	}

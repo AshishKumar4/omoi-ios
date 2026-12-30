@@ -8,11 +8,12 @@ import SwiftUI
 @MainActor enum Measure {
 	static func all() {
 		scrolling()
+		growing()
 	}
 
 	/// From the end to the top, 120 points at a time, as a wheel turns.
 	private static func scrolling() {
-		let (window, scroll) = conversation(pairs: 80)
+		let (window, _, scroll) = conversation(pairs: 80)
 		defer { window.close() }
 		guard let scroll, let paper = scroll.documentView else { return print("measure scroll: no conversation shows") }
 		var steps: [Double] = []
@@ -29,15 +30,39 @@ import SwiftUI
 			// The rest of a frame at 60 a second.
 			RunLoop.main.run(until: .now + 0.012)
 		}
+		report("scroll", steps, over: "\(Int(paper.frame.height)) points")
+	}
+
+	/// A reply that grows at the end of the long conversation a word at a time, as one streams in: how long each word
+	/// takes, from the change to what Core Animation is handed.
+	private static func growing() {
+		let (window, remote, _) = conversation(pairs: 80)
+		defer { window.close() }
+		var said = ""
+		var steps: [Double] = []
+		for word in 0..<120 {
+			said += word % 12 == 11 ? "word\(word).\n\n" : "word\(word) "
+			let start = CACurrentMediaTime()
+			remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+			RunLoop.main.run(mode: .default, before: .now)
+			window.displayIfNeeded()
+			CATransaction.flush()
+			steps.append((CACurrentMediaTime() - start) * 1000)
+			RunLoop.main.run(until: .now + 0.012)
+		}
+		report("grow", steps, over: "120 words of a reply")
+	}
+
+	private static func report(_ name: String, _ steps: [Double], over: String) {
 		let sorted = steps.sorted()
-		guard !sorted.isEmpty else { return print("measure scroll: nothing to scroll") }
+		guard !sorted.isEmpty else { return print("measure \(name): nothing measured") }
 		let mean = sorted.reduce(0, +) / Double(sorted.count)
 		let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
-		print(String(format: "measure scroll: %d steps over %.0f points; mean %.1f ms, p95 %.1f ms, worst %.1f ms, %d over 8 ms", sorted.count, paper.frame.height, mean, p95, sorted.last ?? 0, sorted.count { $0 > 8 }))
+		print(String(format: "measure %@: %d steps over %@; mean %.1f ms, p95 %.1f ms, worst %.1f ms, %d over 8 ms", name, sorted.count, over, mean, p95, sorted.last ?? 0, sorted.count { $0 > 8 }))
 	}
 
 	/// A conversation of `pairs` questions and answers, each answer with a paragraph, a table and code, open in a window.
-	private static func conversation(pairs: Int) -> (NSWindow, NSScrollView?) {
+	private static func conversation(pairs: Int) -> (NSWindow, Remote, NSScrollView?) {
 		let remote = Remote(name: "studio", copy: "measure-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
 		let answer = """
 			Here is the plan for step %d, as the tests asked for it.
@@ -76,6 +101,6 @@ import SwiftUI
 			window.displayIfNeeded()
 			RunLoop.main.run(until: .now + 0.25)
 		}
-		return (window, host.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width })
+		return (window, remote, host.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width })
 	}
 }

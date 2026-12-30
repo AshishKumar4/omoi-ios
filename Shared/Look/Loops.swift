@@ -132,25 +132,33 @@ class LoopView: PlatformView {
 	}
 #endif
 
-/// A soft light that breathes behind a mark.
+/// A soft light that breathes behind a mark: the mark's circle, blurred, growing and fading.
 final class GlowView: LoopView {
-	private let light = CAGradientLayer()
+	private let light = CALayer()
+	/// The mark it is behind, which the light is a blurred copy of.
+	private let side: CGFloat
 
-	override init() {
+	init(side: CGFloat) {
+		self.side = side
 		super.init()
-		light.type = .radial
-		(light.startPoint, light.endPoint) = (CGPoint(x: 0.5, y: 0.5), CGPoint(x: 1, y: 1))
+		// The blur is the circle's own shadow, as wide as SwiftUI's blur of 5 was; at rest it stands mid-breath.
+		(light.shadowOffset, light.shadowRadius, light.shadowOpacity) = (.zero, 5, 1)
+		(light.opacity, light.transform) = (0.6, CATransform3DMakeScale(1.45, 1.45, 1))
 		stage.addSublayer(light)
 	}
 
 	required init?(coder: NSCoder) { nil }
 
-	func tint(_ color: CGColor) { light.colors = [color, color.copy(alpha: 0) ?? color] }
+	func tint(_ color: CGColor) { (light.backgroundColor, light.shadowColor) = (color, color) }
 
-	override func arrange(_ bounds: CGRect) { light.frame = bounds }
+	override func arrange(_ bounds: CGRect) {
+		light.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+		light.cornerRadius = side / 2
+		light.position = CGPoint(x: bounds.midX, y: bounds.midY)
+	}
 
 	override func animate() {
-		light.add(Self.forever("transform.scale", from: 0.6, to: 1, duration: 1.01, reverses: true, timing: .easeInEaseOut), forKey: "breath")
+		light.add(Self.forever("transform.scale", from: 1.1, to: 1.8, duration: 1.01, reverses: true, timing: .easeInEaseOut), forKey: "breath")
 		light.add(Self.forever("opacity", from: 0.35, to: 0.85, duration: 1.01, reverses: true, timing: .easeInEaseOut), forKey: "light")
 	}
 }
