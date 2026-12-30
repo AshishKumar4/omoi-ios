@@ -18,6 +18,8 @@ private final class NumberedPC: Sendable {
 		var reading: Set<String> = []
 		/// The answer to the last removal, the test's to give.
 		var removal: String?
+		/// Changes are made and their answers lost on the way.
+		var losesEditAnswers = false
 	}
 
 	/// What the break before the answer takes away.
@@ -55,6 +57,18 @@ private final class NumberedPC: Sendable {
 			if lost != .nothing { return [] }
 			let answer = #"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"prompt","success":true\#(text.hasPrefix("/compact") ? #","data":{"agentInvoked":false}"# : "")}}"#
 			return (isNew && !text.hasPrefix("/") ? [status(taken)] : []) + [answer]
+		case "edit_queued_message":
+			let submission = command["submission"] as? String ?? ""
+			let text = command["message"] as? String ?? ""
+			let (edited, loses) = state.withLock { state in
+				guard !state.reading.contains(submission), let at = state.taken.firstIndex(where: { $0.submission == submission }) else {
+					return (false, state.losesEditAnswers)
+				}
+				state.taken[at].text = text
+				return (true, state.losesEditAnswers)
+			}
+			if loses { return [] }
+			return [#"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"edit_queued_message","success":true,"data":{"edited":\#(edited)}}}"#]
 		case "remove_waiting_message":
 			let submission = command["submission"] as? String ?? ""
 			let (removed, taken) = state.withLock { state in
@@ -69,6 +83,9 @@ private final class NumberedPC: Sendable {
 		default: return []
 		}
 	}
+
+	/// The answers to changes are lost on the way.
+	func losesEditAnswers() { state.withLock { $0.losesEditAnswers = true } }
 
 	/// The agent has begun on it: it cannot be taken out any more.
 	func reads(_ submission: String) { state.withLock { _ = $0.reading.insert(submission) } }
@@ -310,6 +327,9 @@ private final class Links: Sendable {
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
 	let number = session.outbox[0].submission
 	#expect(session.canEdit(number))
+	// The agent has it already, and the answer that says so is lost.
+	pc.reads(number)
+	pc.losesEditAnswers()
 	let change = Task { try await session.edit(number, to: "new words") }
 	try await until("the change on its way") { session.outbox.first?.editing?.text == "new words" }
 	#expect(!session.canEdit(number))
@@ -357,6 +377,7 @@ private final class Links: Sendable {
 	#expect(try await taking.value)
 	#expect(session.outbox.isEmpty)
 	#expect(session.editsNotTaken.map(\.edit.text) == ["take me back"] && session.editsNotTaken.first?.submission == number)
+	#expect(session.editsNotTaken.first?.why == .takenBack)
 	await LocalCopy(id: name).flush()
 	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.map(\.submission) == [number])
 	#expect(LocalCopy(id: name).conversation("a")?.outbox.isEmpty == true)
@@ -375,5 +396,45 @@ private final class Links: Sendable {
 	link.give(pc.writes(late, as: "too late", entry: "u1"))
 	try await until("its entry") { session.outbox.isEmpty }
 	#expect(session.editsNotTaken.isEmpty)
+	await remote.forget()
+}
+
+/// The agent took the message while it was being changed (CONTRACT 3e): the PC answers that nothing changed, the new
+/// words go back to the message field once, also when its entry then comes in the old words, and nothing goes out again.
+@Test @MainActor func aChangeTheAgentWasFasterThanComesBackOnce() async throws {
+	let pc = NumberedPC()
+	let link = HandLink(first: [ready, listed]) { data in
+		let answer = pc.respond(data)
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let command = frame["f"] as? [String: Any],
+			command["type"] as? String == "follow"
+		else { return answer }
+		return answer + [#"{"s":7,"f":{"type":"ready","supportsEditQueuedMessage":true,"supportsRemoveWaitingMessage":true}}"#]
+	}
+	let name = "test-\(UUID().uuidString)"
+	let remote = computer(link, copy: name)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let session = remote.session(7)
+	try await until("the follow and its ready") { session.isCurrent && session.canEditWaiting }
+	// Three of ours with the same words: only the one asked for is meant, by its number.
+	for _ in 0..<3 { session.send("same words") }
+	try await until("all taken") { session.outbox.count == 3 && session.outbox.allSatisfy(\.isTaken) }
+	let numbers = session.outbox.map(\.submission)
+	pc.reads(numbers[1])
+	#expect(try await session.edit(numbers[1], to: "new words") == false)
+	#expect(session.editsNotTaken.map(\.submission) == [numbers[1]] && session.editsNotTaken.first?.edit.text == "new words")
+	#expect(session.editsNotTaken.first?.why == .late)
+	#expect(session.outbox.map(\.text) == ["same words", "same words", "same words"] && session.outbox.allSatisfy { $0.editing == nil })
+	// The others can still be changed; the one being read has its entry come in the old words.
+	#expect(try await session.edit(numbers[2], to: "third, changed"))
+	link.give(pc.writes(numbers[1], as: "same words", entry: "u1"))
+	try await until("its entry") { session.outbox.count == 2 }
+	#expect(session.editsNotTaken.count == 1)
+	#expect(session.outbox.map(\.text) == ["same words", "third, changed"])
+	// Given back once: gone, also on disk; nothing went out again.
+	session.forgetEditNotTaken(numbers[1])
+	await LocalCopy(id: name).flush()
+	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.isEmpty == true)
+	#expect(pc.prompts.count == 3 && Set(pc.prompts.map(\.submission)) == Set(numbers))
 	await remote.forget()
 }
