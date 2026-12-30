@@ -163,6 +163,20 @@ private struct SessionFacts: View {
 	}
 }
 
+/// The row of the sidebar that a swipe beginning at this point of the window takes. What the window draws at the point
+/// decides: it must be inside a list (a scroll view), and the row only counts with what shows of it inside that list,
+/// so a row scrolled under the list's head or foot, or anything over it, is never taken.
+@MainActor func swipedRow(at point: NSPoint, in window: NSWindow, workspace: Workspace) -> Item? {
+	guard window.attachedSheet == nil, let content = window.contentView, let frame = content.superview, let hit = frame.hitTest(point),
+		let list = hit as? NSScrollView ?? hit.enclosingScrollView
+	else { return nil }
+	// Top left first, as the rows tell where they are.
+	let flip = { (rect: CGRect) in content.isFlipped ? rect : CGRect(x: rect.minX, y: content.bounds.height - rect.maxY, width: rect.width, height: rect.height) }
+	let room = flip(list.convert(list.bounds, to: content))
+	let spot = flip(CGRect(origin: content.convert(point, from: nil), size: .zero)).origin
+	return workspace.swipeRow(at: spot, within: room)
+}
+
 /// Back and Forward by the mouse's side buttons and the trackpad's two-finger swipe, in this window only.
 struct NavigationInput: NSViewRepresentable {
 	let workspace: Workspace
@@ -197,13 +211,7 @@ struct NavigationInput: NSViewRepresentable {
 			monitor = nil
 		}
 
-		/// Where the pointer is, top left first, as the rows tell where they are.
-		private func point(of event: NSEvent) -> CGPoint? {
-			guard let content = event.window?.contentView else { return nil }
-			var point = content.convert(event.locationInWindow, from: nil)
-			if !content.isFlipped { point.y = content.bounds.height - point.y }
-			return point
-		}
+
 
 		private func handle(_ event: NSEvent) -> NSEvent? {
 			switch event.type {
@@ -218,12 +226,13 @@ struct NavigationInput: NSViewRepresentable {
 				// A sideways swipe of two fingers that begins, as the system's "swipe between pages" has it.
 				guard event.phase == .began, NSEvent.isSwipeTrackingFromScrollEventsEnabled, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 2 else { return event }
 				// To the left over a row of the sidebar: the row goes with the fingers, and closes when let go far enough.
-				if event.scrollingDeltaX < 0, let workspace, event.window?.attachedSheet == nil, let start = point(of: event), let row = workspace.swipeRow(at: start) {
+				if event.scrollingDeltaX < 0, let workspace, let window = event.window, let row = swipedRow(at: event.locationInWindow, in: window, workspace: workspace) {
+					let start = event.locationInWindow
 					event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount], dampenAmountThresholdMin: -1, max: 0) { [weak workspace] amount, phase, isComplete, stop in
 						MainActor.assumeIsolated {
 							guard let workspace else { return }
 							// The list moved under the fingers, or something came over it: nothing closes.
-							guard workspace.swipeRow(at: start) == row else {
+							guard swipedRow(at: start, in: window, workspace: workspace) == row else {
 								workspace.swiped = nil
 								stop.pointee = true
 								return
