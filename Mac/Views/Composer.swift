@@ -21,6 +21,8 @@ struct Composer: View {
 	private let drafts = Drafts.shared
 	@State private var commands: [Wire.AvailableSlashCommand] = []
 	@State private var stopping = false
+	/// How wide the field's box is: a narrow one shows less beside the text.
+	@State private var width: CGFloat = 600
 	@State private var isPickingPhotos = false
 	@State private var picked: [PhotosPickerItem] = []
 	@State private var isChoosingFiles = false
@@ -73,7 +75,7 @@ struct Composer: View {
 			}
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
 				Text("›").font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(Color.accent)
-				TextField(dictation.isListening ? "Listening" : dictation.isOn ? "Getting ready to listen" : isWorking ? "Steer \(name)" : "Message \(name)", text: typed, axis: .vertical)
+				TextField(dictation.isListening ? "Listening" : dictation.isOn ? "Getting ready to listen" : (isWorking ? "Steer" : "Message") + (width < 420 ? "" : " \(name)"), text: typed, axis: .vertical)
 					.textFieldStyle(.plain)
 					.font(.system(size: 14))
 					.lineLimit(1...12)
@@ -97,13 +99,18 @@ struct Composer: View {
 					}
 					.onPasteCommand(of: [.image, .fileURL], perform: paste)
 					.accessibilityLabel("Message")
-				microphone
-				attach
-				Button(action: controls) {
-					Text(session.status.model?.name ?? "").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.faint).lineLimit(1)
+				// A narrow field keeps its room for the text: the model is in the controls, paste and drop attach too.
+				if width >= 260 {
+					microphone
+					attach
 				}
-				.buttonStyle(.plain)
-				.help("Session controls")
+				if width >= 420 {
+					Button(action: controls) {
+						Text(session.status.model?.name ?? "").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.faint).lineLimit(1)
+					}
+					.buttonStyle(.plain)
+					.help("Session controls")
+				}
 				if isWorking, isEmpty {
 					Button("Stop", systemImage: "stop.fill") {
 						stopping = true
@@ -120,6 +127,7 @@ struct Composer: View {
 		}
 		.padding(.horizontal, 14)
 		.padding(.vertical, 11)
+		.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
 		.background(Color.card, in: .rect(cornerRadius: 12, style: .continuous))
 		.overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(hasKeyboard ? Color.accent.opacity(0.35) : Color.hair, lineWidth: 0.8) }
 		.photosPicker(isPresented: $isPickingPhotos, selection: $picked, maxSelectionCount: 6, matching: .images)
