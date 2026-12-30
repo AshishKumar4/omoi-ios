@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -690,6 +690,38 @@ import SwiftUI
 		settle(window)
 		settle(window)
 		return (window, workspace, link)
+	}
+
+	/// A time that ticks takes the place a plain text of it would in a row aligned by the first baseline, as the sidebar's
+	/// are: the same height, on the same line, light and dark, at two sizes.
+	private static func aTimeSitsAsText() -> Bool {
+		final class Box { var frame = CGRect.zero }
+		for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+			for size in [11.0, 13.0] {
+				func row(_ time: some View) -> (height: CGFloat, frame: CGRect) {
+					let box = Box()
+					let host = NSHostingView(rootView: HStack(alignment: .firstTextBaseline, spacing: 6) {
+						Text("media").font(.system(size: size + 2, weight: .semibold))
+						time.font(.system(size: size).monospacedDigit())
+							.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.frame = $0 }
+					}
+					.fixedSize())
+					host.appearance = NSAppearance(named: appearance)
+					let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 80), styleMask: [.borderless], backing: .buffered, defer: false)
+					window.contentView = host
+					defer { window.close() }
+					settle(window)
+					return (host.fittingSize.height, box.frame)
+				}
+				let ticking = row(Elapsed(since: (Date.now.timeIntervalSince1970 - 125) * 1000))
+				let plain = row(Text("2m"))
+				guard abs(ticking.height - plain.height) < 0.5, abs(ticking.frame.minY - plain.frame.minY) < 0.5, abs(ticking.frame.height - plain.frame.height) < 0.5 else {
+					return fail("time", "at \(Int(size)) points, \(appearance.rawValue): a ticking time's row is \(ticking.height) high, its time at \(ticking.frame.minY) and \(ticking.frame.height) high; a plain text's \(plain.height), \(plain.frame.minY), \(plain.frame.height)")
+				}
+			}
+		}
+		print("check time: ok")
+		return true
 	}
 
 	private static func settle(_ window: NSWindow) {
