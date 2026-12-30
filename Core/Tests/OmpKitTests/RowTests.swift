@@ -15,7 +15,7 @@ private func rows(_ lines: [String], isWorking: Bool) throws -> [Row] {
 	Row.rows(of: Turn.turns(of: try JSONDecoder().decode([Entry].self, from: Data("[\(lines.joined(separator: ","))]".utf8))), isWorking: isWorking)
 }
 
-/// Each row in a word: what is said, whole; a phase with the number of its steps and thoughts.
+/// Each row in a word: what is said, whole; a phase with the number of its steps, and of its thoughts and remarks.
 private func words(_ rows: [Row]) -> [String] {
 	rows.map { row in
 		switch row {
@@ -23,7 +23,7 @@ private func words(_ rows: [Row]) -> [String] {
 		case .text(_, let text): text
 		case .thoughts(_, let texts, let isNewest): "\(isNewest ? "thinks" : "thought") \(texts.count)"
 		case .work(_, let items):
-			"phase \(items.count { if case .step = $0 { true } else { false } })+\(items.count { if case .thought = $0 { true } else { false } })"
+			"phase \(items.count { if case .step = $0 { true } else { false } })+\(items.count { if case .step = $0 { false } else { true } })"
 		}
 	}
 }
@@ -54,4 +54,18 @@ private let turn = [
 	// The turn ended on it: nothing comes of it any more, and it belongs to the phase.
 	#expect(words(try rows(sofar, isWorking: false)) == ["> Fix it", "phase 1+2"])
 	#expect(words(try rows([turn[0], entry(2, "assistant", thought("Hm")), entry(3, "assistant", text("No."))], isWorking: false)) == ["> Fix it", "thought 1", "No."])
+}
+
+@Test func aLongTurnKeepsWhatItSaidAtLengthAndItsLastWords() throws {
+	let long = Array(repeating: "A finding worth reading.", count: 20).joined(separator: " ")
+	let said = ["Looking.", "The cause is the retry, which reuses no key.", "Now the test:", long, "Running it:", long + " And more.", "Fixed."]
+	let lines = [entry(1, "user", text("Fix it"))] + said.enumerated().flatMap { index, words in
+		[entry(2 + index * 2, "assistant", [text(words), call("c\(index)")].joined(separator: ",")), result(3 + index * 2, of: "c\(index)")]
+	}
+	// While it runs, all of it shows.
+	#expect(try rows(lines, isWorking: true).count { if case .text = $0 { true } else { false } } == said.count)
+	// Seven texts: the two longest, any other long one, and the last. The rest is in the phase it led to.
+	let over = try rows(lines, isWorking: false)
+	#expect(words(over) == ["> Fix it", "phase 3+3", long, "phase 2+1", long + " And more.", "phase 1+0", "Fixed.", "phase 1+0"])
+	#expect(try Array(rows(lines + [entry(30, "user", text("Thanks"))], isWorking: true).prefix(over.count)) == over)
 }

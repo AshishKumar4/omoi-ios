@@ -16,7 +16,8 @@ public enum Row: Identifiable, Hashable, Sendable {
 		}
 	}
 
-	/// A turn reads the same while it runs, once it is over, and after the next message.
+	/// While a turn runs, all it says shows. Once it is over, what it only said in passing goes into the phases
+	/// (``passing(in:)``); the next message changes nothing.
 	///
 	/// - Parameter isWorking: a step without a result is running, if it is one of the last turn.
 	public static func rows(of turns: [Turn], isWorking: Bool) -> [Row] {
@@ -40,8 +41,9 @@ public enum Row: Identifiable, Hashable, Sendable {
 			if !thoughts.isEmpty { rows.append(.thoughts(id: phase[done].id, thoughts, isNewest: isNow)) }
 			phase = []
 		}
+		let passing = isRunning ? [] : passing(in: work)
 		for var item in folded(work) {
-			if case .said(let id, let text) = item {
+			if case .said(let id, let text) = item, !passing.contains(id) {
 				close()
 				rows.append(.text(id: id, text))
 				continue
@@ -59,6 +61,15 @@ public enum Row: Identifiable, Hashable, Sendable {
 		}
 		close(isNow: isRunning)
 		return rows
+	}
+
+	/// Of a long turn, the texts that only led to the next step: not the last one, nor the longest fifth, nor any that is
+	/// long in itself. A turn of a few texts keeps them all.
+	private static func passing(in work: [Turn.Work]) -> Set<String> {
+		let said = work.compactMap { if case .said(let id, let text) = $0 { (id: id, length: text.count) } else { nil } }
+		guard said.count > 3 else { return [] }
+		let earlier = said.dropLast().sorted { $0.length > $1.length }
+		return Set(earlier.dropFirst((said.count + 4) / 5).filter { $0.length < 400 }.map(\.id))
 	}
 
 	/// The same failure again and again, with only news between, is one failure.
@@ -129,7 +140,8 @@ extension [Turn.Work] {
 				case .jobs(let jobs): count("% job finished", jobs.count)
 				default: count("% notice")
 				}
-			default: break
+			case .said: count("% remark")
+			case .thought: break
 			}
 		}
 		let rest = "% other step"
