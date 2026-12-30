@@ -187,6 +187,24 @@ indirect enum Arrangement: Codable, Hashable {
 	/// What the part with the keyboard shows now.
 	var showing: Visit? { focused.map { showing($0) } }
 
+	/// What a part draws, as the views that draw it tell, never as a list names it: File > Close ends exactly that.
+	struct Drawn {
+		/// The process and conversation of the `Session` on screen, as a conversation or as its terminal.
+		var session: Closing.What?
+		/// The window and the panes its screens draw.
+		var terminal: Closing.What?
+	}
+
+	private(set) var drawn: [UUID: Drawn] = [:]
+
+	/// A view of the part draws `now` where it drew `before`: what another view of it drew meanwhile stays.
+	func draws(_ now: Closing.What?, before: Closing.What?, in part: UUID, at slot: WritableKeyPath<Drawn, Closing.What?>) {
+		var drawn = drawn[part] ?? Drawn()
+		guard now != nil || drawn[keyPath: slot] == before else { return }
+		drawn[keyPath: slot] = now
+		self.drawn[part] = drawn
+	}
+
 	/// The user went into the part: what it shows is theirs to size and type into.
 	func enter(_ part: UUID) {
 		if restored.contains(part) { restored.remove(part) }

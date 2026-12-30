@@ -59,7 +59,7 @@ import OmpKit
 		say("terminal: typed and shown", in: log)
 		screen.close()
 		let shown = try required(remote.terminals.first { $0.id == started.id }, "the terminal in the list")
-		_ = try await remote.ask(.close(shown.id, panes: shown.panes))
+		_ = try await remote.ask(.close(shown.id, panes: shown.panes.map(\.named)))
 		try await until("the terminal closed", log: log) { !remote.terminals.contains { $0.id == started.id } }
 		say("terminal closed", in: log)
 	}

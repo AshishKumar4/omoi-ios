@@ -97,7 +97,7 @@
 		try await reach("typing after the restart") { screen.shownText.contains("\nafter-\(run)") }
 		let split = try #require(remote.terminals.first { $0.id == started.id })
 		screen.close()
-		_ = try await remote.ask(.close(split.id, panes: split.panes))
+		_ = try await remote.ask(.close(split.id, panes: split.panes.map(\.named)))
 		try await reach("the closed terminal gone") { !remote.terminals.contains { $0.id == started.id } }
 		await remote.stop()
 
