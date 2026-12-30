@@ -761,7 +761,7 @@ import UniformTypeIdentifiers
 			// What the end's row shows, as it was laid out in the row itself: more than the row is cut off. Beside it, what a
 			// sizer of the check's own makes of it, told only, as its surroundings are not the window's.
 			let has = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).height : 0
-			if list.tailLaidOut > has + 1 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(list.tailLaidOut)) laid out in it (a sizer of its own: \(Int(tailFits().needs))) \(at)") }
+			if list.tailLaidOut > has + 1 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(list.tailLaidOut)) laid out in it (a sizer of its own: \(Int(tailFits().needs))) \(at): \(list.tailNotes.joined(separator: ", "))") }
 		}
 		/// The trackpad touched and let go where the reader is, as a resting hand does.
 		func touch() {
@@ -853,12 +853,15 @@ import UniformTypeIdentifiers
 		let lines = piece.rects(of: NSRange(location: 0, length: whole.length))
 		guard lines.count > 3 else { return fail("select", "the paragraph has \(lines.count) lines, too few to tell") }
 		func at(_ x: CGFloat, line: Int) -> CGPoint { piece.convert(CGPoint(x: x, y: lines[line].midY), to: nil) }
+		/// Who got the last press, and who would after them.
+		var took: [String] = []
 		func drag(_ points: [CGPoint]) {
 			// The window hands a press to the view under it only when it is key, which none is here: the view gets it itself.
 			let pressed = window.contentView?.superview?.hitTest(points[0])
 			for point in points.dropFirst() { mouse(.leftMouseDragged, at: point, in: window).map { NSApp.postEvent($0, atStart: false) } }
 			mouse(.leftMouseUp, at: points[points.count - 1], in: window).map { NSApp.postEvent($0, atStart: false) }
 			mouse(.leftMouseDown, at: points[0], in: window).map { pressed?.mouseDown(with: $0) }
+			took = sequence(first: pressed as NSResponder?, next: { $0?.nextResponder }).prefix(9).map { $0.map { "\(type(of: $0))" } ?? "nothing" }
 			while let next = NSApp.nextEvent(matching: .any, until: .now + 0.2, inMode: .default, dequeue: true) { NSApp.sendEvent(next) }
 		}
 		let ends = lines.map { line in piece.index(at: CGPoint(x: line.maxX - 1, y: line.midY)) }
@@ -867,7 +870,7 @@ import UniformTypeIdentifiers
 		func expect(_ what: String, _ range: NSRange) {
 			let (found, wanted) = (selecting.selected, whole.substring(with: range))
 			if abs((found as NSString).length - range.length) > 1 || !wanted.hasPrefix(found.prefix(20)) {
-				failed.append("\(what): \((found as NSString).length) letters from “\(found.prefix(24))”, not \(range.length) from “\(wanted.prefix(24))”")
+				failed.append("\(what): \((found as NSString).length) letters from “\(found.prefix(24))”, not \(range.length) from “\(wanted.prefix(24))”, pressed on \(took.joined(separator: " < "))")
 			}
 			selecting.letGo()
 		}

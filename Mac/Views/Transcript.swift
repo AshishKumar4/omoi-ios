@@ -218,6 +218,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		next += rows(of: session).map(Item.row)
 		next.append(.tail(tail(of: session)))
 		apply(next)
+		fitTailSoon()
 		loadOlderInSight()
 	}
 
@@ -312,20 +313,36 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		return guess(item, width: rowWidth)
 	}
 
-	/// The end's row as it is laid out shows something of another height than the row has: the row takes it, on the next
-	/// turn, outside any layout of the table or its rows.
+	/// What the end's row shows was laid out at another height than before.
 	private func tailMeasured(_ height: CGFloat) {
 		tailLaidOut = ceil(height)
-		DispatchQueue.main.async { [weak self] in self?.fitTail(ceil(height)) }
+		noteTail("laid out \(tailLaidOut)")
+		fitTailSoon()
 	}
 
-	private func fitTail(_ height: CGFloat) {
-		guard let last = items.indices.last, case .tail = items[last], height >= 1, abs(table.rect(ofRow: last).height - height) > 0.5 else { return }
+	/// The end is measured once more when what it shows is laid out: on the next turn, outside any layout of the table or
+	/// its rows. Measured as it changes, a view can still tell the height of before, and what it is laid out at then is
+	/// told only where that differs from the last time.
+	private func fitTailSoon() { DispatchQueue.main.async { [weak self] in self?.fitTail() } }
+
+	private func fitTail() {
+		guard let last = items.indices.last, case .tail(let version) = items[last], rowWidth > 1 else { return }
+		let height = max(1, ceil(tailCell.size(for: rowWidth).height))
+		guard abs(table.rect(ofRow: last).height - height) > 0.5 else { return }
+		noteTail("fitted \(height)")
 		let anchor = holds
-		heights[items[last].id] = (items[last].version, rowWidth, height)
+		heights[items[last].id] = (version, rowWidth, height)
 		still { table.noteHeightOfRows(withIndexesChanged: [last]) }
 		settle(anchor)
 	}
+
+	#if DEBUG
+		/// What was measured and laid out of the end's row last, for the check that finds it cut off.
+		private(set) var tailNotes: [String] = []
+		private func noteTail(_ note: String) { tailNotes = tailNotes.suffix(11) + [note] }
+	#else
+		private func noteTail(_: @autoclosure () -> String) {}
+	#endif
 
 	private func measure(_ row: Int) -> CGFloat {
 		let item = items[row]
@@ -339,6 +356,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			fits = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
 		}
 		let height = max(1, ceil(fits.height))
+		if case .tail = item { noteTail("measured \(height)") }
 		heights[item.id] = (item.version, width, height)
 		return height
 	}
