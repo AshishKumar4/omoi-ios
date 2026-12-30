@@ -792,10 +792,14 @@ import UniformTypeIdentifiers
 		defer { window.close() }
 		guard let scroll else { return fail("select", "no conversation shows") }
 		func shown() -> [PieceView] {
-			(window.contentView?.descendants(PieceView.self) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.height == $0.bounds.height && $0.text.length > 300 }
+			let sight = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
+			return (window.contentView?.descendants(PieceView.self) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor && sight.contains($0.convert($0.bounds, to: nil)) && $0.text.length > 300 }
 				.sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
 		}
-		guard let piece = shown().last, let selecting = piece.selecting else { return fail("select", "no whole paragraph shows") }
+		guard let piece = shown().last, let selecting = piece.selecting else { 
+			let there = (window.contentView?.descendants(PieceView.self) ?? []).map { "\($0.text.length) letters at \(Int($0.convert($0.bounds, to: nil).minY)), \(Int($0.bounds.height)) high" }
+			return fail("select", "no whole paragraph shows in \(scroll.contentView.bounds.height): \(there.prefix(6))")
+		}
 		let whole = piece.text.string as NSString
 		let lines = piece.rects(of: NSRange(location: 0, length: whole.length))
 		guard lines.count > 3 else { return fail("select", "the paragraph has \(lines.count) lines, too few to tell") }
