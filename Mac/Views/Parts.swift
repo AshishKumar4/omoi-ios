@@ -351,6 +351,8 @@ private struct OpenSession<Content: View>: View {
 	let workspace: Workspace
 	@ViewBuilder let content: (Session) -> Content
 	@State private var session: Session?
+	/// This view, among those the part has had.
+	@State private var me = UUID()
 
 	/// None while it has no conversation: the computer could only be told a process, which can run another by then.
 	private var drawn: Closing.What? { session.flatMap { session in session.sessionId.map { .session(pid: session.pid, sessionId: $0) } } }
@@ -362,9 +364,9 @@ private struct OpenSession<Content: View>: View {
 		.onAppear { session = computer.show(pid) }
 		.onDisappear {
 			if let session { computer.hide(session) }
-			workspace.draws(nil, before: drawn, in: part, at: \.session)
+			workspace.draws(nil, by: me, in: part, at: \.session)
 		}
-		.onChange(of: drawn, initial: true) { before, now in workspace.draws(now, before: before, in: part, at: \.session) }
+		.onChange(of: drawn, initial: true) { _, now in workspace.draws(now, by: me, in: part, at: \.session) }
 	}
 }
 

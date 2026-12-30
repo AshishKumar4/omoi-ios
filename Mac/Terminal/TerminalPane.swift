@@ -21,6 +21,8 @@ struct TerminalPane: View {
 	@State private var control: TerminalControl
 	@State private var host = TerminalHost.Model()
 	@State private var finding: String?
+	/// This view, among those the part has had.
+	@State private var me = UUID()
 	@Environment(\.takesKeyboard) private var takesKeyboard
 	@Environment(\.keyboardAsked) private var keyboardAsked
 
@@ -59,8 +61,8 @@ struct TerminalPane: View {
 		.onChange(of: isFocused) { if isFocused, !looks { host.takeSize() } }
 		.onChange(of: workspace.findsInTerminal) { if isFocused { finding = finding ?? "" } }
 		.onChange(of: host.findAsked) { finding = finding ?? "" }
-		.onChange(of: drawn, initial: true) { before, now in if draws { workspace.draws(now, before: before, in: part, at: \.terminal) } }
-		.onDisappear { if draws { workspace.draws(nil, before: drawn, in: part, at: \.terminal) } }
+		.onChange(of: drawn, initial: true) { _, now in if draws { workspace.draws(now, by: me, in: part, at: \.terminal) } }
+		.onDisappear { if draws { workspace.draws(nil, by: me, in: part, at: \.terminal) } }
 		// The pane with the keyboard is kept with the part: moved elsewhere, the part goes on with it. A terminal only
 		// looked at, as the sidebar's keys show one, is not the part's own.
 		.onChange(of: host.keyboardPane?.named) { _, pane in if !looks, terminal.panes.count > 1 { workspace.choose(pane, in: part) } }

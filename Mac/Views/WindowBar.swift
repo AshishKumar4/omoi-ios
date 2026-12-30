@@ -77,8 +77,8 @@ struct DeskToolbar: ToolbarContent {
 	var drawn: Closing.What? {
 		guard let item, let drawn = workspace.drawn[workspace.focus] else { return nil }
 		switch item {
-		case .session: return drawn.session
-		case .terminal: return drawn.terminal
+		case .session: return drawn.session?.what
+		case .terminal: return drawn.terminal?.what
 		// An agent's page ends nothing: its session is ended from the session.
 		case .agent: return nil
 		}

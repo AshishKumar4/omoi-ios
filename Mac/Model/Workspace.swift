@@ -202,19 +202,30 @@ indirect enum Arrangement: Codable, Hashable {
 
 	/// What a part draws, as the views that draw it tell, never as a list names it: File > Close ends exactly that.
 	struct Drawn {
+		/// What one view draws, and which view it is.
+		struct Told: Equatable {
+			let what: Closing.What
+			let view: UUID
+		}
+
 		/// The process and conversation of the `Session` on screen, as a conversation or as its terminal.
-		var session: Closing.What?
+		var session: Told?
 		/// The window and the panes its screens draw.
-		var terminal: Closing.What?
+		var terminal: Told?
 	}
 
 	private(set) var drawn: [UUID: Drawn] = [:]
 
-	/// A view of the part draws `now` where it drew `before`: what another view of it drew meanwhile stays.
-	func draws(_ now: Closing.What?, before: Closing.What?, in part: UUID, at slot: WritableKeyPath<Drawn, Closing.What?>) {
+	/// A view of the part draws this now, or nothing. Only the view that told the last word takes it back: a view on its
+	/// way out says nothing over the one that came in its place, also when both show the same `Session`, which moved.
+	func draws(_ what: Closing.What?, by view: UUID, in part: UUID, at slot: WritableKeyPath<Drawn, Drawn.Told?>) {
 		var drawn = drawn[part] ?? Drawn()
-		guard now != nil || drawn[keyPath: slot] == before else { return }
-		drawn[keyPath: slot] = now
+		if let what {
+			drawn[keyPath: slot] = Drawn.Told(what: what, view: view)
+		} else {
+			guard drawn[keyPath: slot]?.view == view else { return }
+			drawn[keyPath: slot] = nil
+		}
 		self.drawn[part] = drawn
 	}
 
