@@ -1,10 +1,12 @@
-import Foundation
+import AppKit
 import OmpKit
 import Synchronization
 
 /// A made-up PC whose session knows messages by their numbers (CONTRACT 3c, 3e), for the checks of what waits: it takes
 /// a numbered message into its line and tells the line in `waiting` with the numbers, before its answer; it changes a
-/// message or takes one back by its number; and its session says so in its own `ready`, after each follow.
+/// message or takes one back by its number; and its session says so in its own `ready`, after each follow. Its session
+/// at rest takes a message at once, as an agent that starts a turn: taken, answered, written down. It gives its last
+/// entries with the follow and the earlier ones a page at a time, as the PC does.
 nonisolated final class NumberedHub: Link, Sendable {
 	static let pid = 7
 
@@ -18,16 +20,32 @@ nonisolated final class NumberedHub: Link, Sendable {
 		/// Taken by the agent, and not written down yet: out of the line, still among what the PC took.
 		var withAgent: [Waiting] = []
 		var prompts: [String] = []
+		var isWorking: Bool
 		var frames: [Data] = []
 		var receiver: CheckedContinuation<Data?, Never>?
 		var isClosed = false
 	}
 
-	private let state = Mutex(State())
+	private let state: Mutex<State>
 	/// How a change is answered: false when the agent has the message already.
 	private let isChanged: Bool
+	/// The conversation, oldest first, as entries in JSON, and their ids.
+	private let entries: [String]
+	private let ids: [String]
+	/// How many of the last entries the follow gives.
+	private let shown: Int
 
-	init(changes isChanged: Bool) { self.isChanged = isChanged }
+	/// - Parameters:
+	///   - entries: the conversation, oldest first.
+	///   - isWorking: the agent works, so a message waits in its line; at rest it takes the message at once.
+	///   - shown: how many of the last entries the follow gives; the others come a page at a time.
+	init(changes isChanged: Bool, entries: [String] = NumberedHub.usual, isWorking: Bool = true, shown: Int? = nil) {
+		self.isChanged = isChanged
+		self.entries = entries
+		ids = entries.map { ((try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any])?["id"] as? String ?? "" }
+		self.shown = shown ?? entries.count
+		state = Mutex(State(isWorking: isWorking))
+	}
 
 	/// The words of every message that went out, in their order.
 	var prompts: [String] { state.withLock { $0.prompts } }
@@ -47,17 +65,28 @@ nonisolated final class NumberedHub: Link, Sendable {
 		let submission = command["submission"] as? String ?? ""
 		switch type {
 		case "follow":
-			yield(answer(id, type, #"{"entries":[\#(Self.entries)],"reset":true,"hasMore":false,"status":\#(status())}"#))
+			yield(answer(id, type, #"{"entries":[\#(entries.suffix(shown).joined(separator: ","))],"reset":true,"hasMore":\#(entries.count > shown),"status":\#(status())}"#))
 			yield(#"{"s":\#(Self.pid),"f":{"type":"ready","protocolVersion":1,"supportsEditQueuedMessage":true,"supportsRemoveWaitingMessage":true}}"#)
 		case "prompt":
 			let text = command["message"] as? String ?? ""
-			state.withLock { state in
+			let starts = state.withLock { state in
 				state.prompts.append(text)
-				if !state.line.contains(where: { $0.submission == submission }) { state.line.append(Waiting(submission: submission, text: text)) }
+				guard !state.line.contains(where: { $0.submission == submission }), !state.withAgent.contains(where: { $0.submission == submission }) else { return false }
+				// At rest the agent takes it at once and starts its turn with it.
+				let starts = !state.isWorking
+				if starts { state.withAgent.append(Waiting(submission: submission, text: text)) } else { state.line.append(Waiting(submission: submission, text: text)) }
+				state.isWorking = true
+				return starts
 			}
-			// The status that lists it comes before the answer.
+			// The status that lists it comes before the answer; its entry before the status that drops it (CONTRACT 3c).
 			yield(statusFrame())
 			yield(answer(id, type, nil))
+			if starts {
+				let entry: [String: Any] = ["type": "message", "id": "sent-\(submission)", "timestamp": ISO8601DateFormatter().string(from: .now), "message": ["role": "user", "submission": submission, "content": [["type": "text", "text": text]]]]
+				yield(String(decoding: try JSONSerialization.data(withJSONObject: ["s": Self.pid, "f": ["type": "entry", "entry": entry]]), as: UTF8.self))
+				state.withLock { $0.withAgent.removeAll { $0.submission == submission } }
+				yield(statusFrame())
+			}
 		case "edit_queued_message":
 			let text = command["message"] as? String ?? ""
 			// Changed in its place; or the agent has it already: out of the line, still taken until it is written down.
@@ -75,6 +104,10 @@ nonisolated final class NumberedHub: Link, Sendable {
 			}
 			if isRemoved { yield(statusFrame()) }
 			yield(answer(id, type, #"{"removed":\#(isRemoved)}"#))
+		case "get_history_page":
+			let end = (command["before"] as? String).flatMap(ids.firstIndex(of:)) ?? 0
+			let start = max(0, end - (command["limit"] as? Int ?? 30))
+			yield(answer(id, type, #"{"entries":[\#(entries[start..<end].joined(separator: ","))],"hasMore":\#(start > 0)}"#))
 		case "get_available_commands":
 			yield(answer(id, type, #"{"commands":[]}"#))
 		default:
@@ -123,17 +156,32 @@ nonisolated final class NumberedHub: Link, Sendable {
 
 	/// The session at work, with its line: numbered (`taken`, `waiting`) and whole (`steering`).
 	private func status() -> String {
-		let (line, withAgent) = state.withLock { ($0.line, $0.withAgent) }
+		let (line, withAgent, isWorking) = state.withLock { ($0.line, $0.withAgent, $0.isWorking) }
 		let taken = (line + withAgent).map { #"{"submission":"\#($0.submission)","text":"\#($0.text)"}"# }.joined(separator: ",")
 		let waiting = line.map { #"{"text":"\#($0.text)","kind":"steering","submission":"\#($0.submission)"}"# }.joined(separator: ",")
 		let steering = line.map { #""\#($0.text)""# }.joined(separator: ",")
-		return #"{"sessionId":"a","title":"Fix the retry bug","working":true,"model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"taken":[\#(taken)],"waiting":[\#(waiting)],"steering":[\#(steering)]}"#
+		return #"{"sessionId":"a","title":"Fix the retry bug","working":\#(isWorking),"model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"taken":[\#(taken)],"waiting":[\#(waiting)],"steering":[\#(steering)]}"#
 	}
 
 	private func statusFrame() -> String { #"{"s":\#(Self.pid),"f":{"type":"status","status":\#(status())}}"# }
 
-	private static let entries = [
+	static let usual = [
 		#"{"type":"message","id":"u1","timestamp":"2026-12-30T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Retries charge twice when the provider times out. Fix it."}]}}"#,
 		#"{"type":"message","id":"a1","timestamp":"2026-12-30T10:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"The retry reuses no idempotency key, so a late answer and its retry both charge. I am adding one key per order and a test with a provider that answers late."}]}}"#,
-	].joined(separator: ",")
+	]
+}
+
+extension NumberedHub {
+	/// Its session open in the app's window, as the owner sees it: the window, the session and the computer's id.
+	@MainActor func opened(width: CGFloat, height: CGFloat) -> (NSWindow, Session, String) {
+		let remote = Remote(name: "studio", copy: "hub-\(UUID().uuidString)", connection: Connection(watching: []) { self })
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: "a", pid: Self.pid))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.isReleasedWhenClosed = false
+		window.contentView = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		return (window, remote.session(Self.pid), computer.id)
+	}
 }

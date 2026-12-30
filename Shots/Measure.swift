@@ -9,9 +9,11 @@ import SwiftUI
 	static func all() {
 		opening()
 		scrolling()
+		scrollingBothWays()
 		scrollingSampled()
 		rowsByKind()
 		growing()
+		sending()
 		resting()
 	}
 
@@ -249,6 +251,119 @@ import SwiftUI
 		report("grow", steps, over: "120 words of a reply")
 	}
 
+	/// Up and down apart, over a stretch of turns that fold, each with its steps, a table and code. Up, rows above get
+	/// their height as they come into sight, and earlier pages come in at the top as the PC sends them; down, neither.
+	private static func scrollingBothWays() {
+		let hub = NumberedHub(changes: true, entries: work(turns: 80, steps: 4), isWorking: false, shown: 60)
+		let (window, session, _) = hub.opened(width: 1440, height: 900)
+		defer { window.close() }
+		for _ in 0..<8 {
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.25)
+		}
+		guard let scroll = window.contentView?.descendants(TranscriptView.self).first, let paper = scroll.documentView else { return print("measure scroll up: FAILED: no conversation shows") }
+		// Away from the end as a reader goes: only the reader's own scroll stops following it.
+		scroll.scrollPageUp(nil)
+		let start = CACurrentMediaTime()
+		var up: [Double] = []
+		// To the top, where no earlier page is left; pages that never come end it after a minute.
+		while scroll.contentView.bounds.minY > 0 || session.hasMore, CACurrentMediaTime() - start < 60 {
+			up.append(frame(window) { scroll.contentView.scroll(to: CGPoint(x: 0, y: max(0, scroll.contentView.bounds.minY - 120))) })
+		}
+		report("scroll up, turns that fold, pages coming in", up, over: "\(Int(paper.frame.height)) points\(session.hasMore ? ", FAILED: earlier pages did not all come" : "")")
+		var down: [Double] = []
+		let end = { paper.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height }
+		while scroll.contentView.bounds.minY < end() - 1, CACurrentMediaTime() - start < 120 {
+			down.append(frame(window) { scroll.contentView.scroll(to: CGPoint(x: 0, y: min(end(), scroll.contentView.bounds.minY + 120))) })
+		}
+		report("scroll down, turns that fold", down, over: "\(Int(paper.frame.height)) points")
+	}
+
+	/// One frame at 60 a second: the change, drawn and handed to Core Animation, then what the run loop does in the rest
+	/// of the frame (a page coming in, rows measured beyond sight). Its work in ms: the change and every pass of the run
+	/// loop that did something.
+	private static func frame(_ window: NSWindow, _ change: () -> Void) -> Double {
+		let start = CACurrentMediaTime()
+		change()
+		window.displayIfNeeded()
+		CATransaction.flush()
+		RunLoop.main.run(mode: .default, before: .now)
+		var work = CACurrentMediaTime() - start
+		while CACurrentMediaTime() - start < 1.0 / 60 {
+			let pass = CACurrentMediaTime()
+			RunLoop.main.run(mode: .default, before: .now)
+			window.displayIfNeeded()
+			CATransaction.flush()
+			let took = CACurrentMediaTime() - pass
+			if took > 0.0005 { work += took }
+		}
+		return work * 1000
+	}
+
+	/// A message sent at the end of a long turn of work, as the owner sends it: every frame from Return until the list is
+	/// still again, and when the message stands in sight. The turn before it folds then: one of 30 steps and one of 300
+	/// show whether that grows with the turn. Then once more while the system samples.
+	private static func sending() {
+		let words = "Run the payment tests again"
+		for (steps, isSampled) in [(30, false), (300, false), (300, true)] {
+			let hub = NumberedHub(changes: true, entries: work(turns: 10, steps: 0) + work(turns: 1, steps: steps, lines: 60, from: 11), isWorking: false)
+			let (window, session, _) = hub.opened(width: 1440, height: 900)
+			defer { window.close() }
+			// Open a while, as the owner's is: its rows are measured.
+			for _ in 0..<20 {
+				window.displayIfNeeded()
+				RunLoop.main.run(until: .now + 0.25)
+			}
+			guard let list = window.contentView?.descendants(TranscriptView.self).first, session.turns.count == 11 else { return print("measure send: FAILED: the conversation did not open") }
+			let sample = isSampled ? sampling("send", seconds: 3) : nil
+			var frames: [Double] = []
+			var inSight: Double?
+			let start = CACurrentMediaTime()
+			session.send(words)
+			while CACurrentMediaTime() - start < 3 {
+				let frame = CACurrentMediaTime()
+				RunLoop.main.run(mode: .default, before: .now)
+				window.displayIfNeeded()
+				CATransaction.flush()
+				let now = CACurrentMediaTime()
+				frames.append((now - frame) * 1000)
+				if inSight == nil, let turn = session.turns.last, turn.prompt?.text == words, let top = list.offset(of: turn.id), top >= 0, top < list.contentView.bounds.height {
+					inSight = (now - start) * 1000
+				}
+			}
+			if let sample { while sample.isRunning { RunLoop.main.run(until: .now + 0.1) } }
+			guard !isSampled else { continue }
+			let (longest, slow) = (frames.max() ?? 0, frames.filter { $0 > 16 })
+			let failed = (inSight ?? .infinity) > 50 || longest > 50
+			print(String(format: "measure send after %d steps: %@message in sight after %@; longest frame %.1f ms, %d frames over 50 ms, %d over 16 ms, %.0f ms in those", steps, failed ? "FAILED: " : "", inSight.map { String(format: "%.1f ms", $0) } ?? "never", longest, frames.count { $0 > 50 }, slow.count, slow.reduce(0, +)))
+		}
+	}
+
+	/// Entries of a conversation, in JSON, oldest first: `turns` questions from `first` on, each answered after `steps`
+	/// steps of work (a thought, a command and its result of `lines` lines) with a paragraph, a table and code. The
+	/// earlier turns fold; the last stays open.
+	private static func work(turns: Int, steps: Int, lines: Int = 12, from first: Int = 1) -> [String] {
+		let dates = ISO8601DateFormatter()
+		var clock = Date(timeIntervalSince1970: 1_798_000_000 + Double(first) * 3600)
+		var entries: [[String: Any]] = []
+		func add(_ id: String, _ message: [String: Any]) {
+			clock += 7
+			entries.append(["type": "message", "id": id, "timestamp": dates.string(from: clock), "message": message])
+		}
+		for turn in first..<(first + turns) {
+			add("u\(turn)", ["role": "user", "content": [["type": "text", "text": "Step \(turn): what is left of the plan, and where?"]]])
+			for step in 0..<steps {
+				let call = "call\(turn).\(step)"
+				let thought = "The suite for part \(step) of step \(turn) is next: it shows whether a retry still charges twice."
+				add("c\(turn).\(step)", ["role": "assistant", "content": [["type": "thinking", "thinking": thought], ["type": "toolCall", "id": call, "name": "bash", "arguments": ["command": "bun test test/part\(step).test.ts"]]]])
+				let output = (1...lines).map { "test/part\(step).test.ts > case \($0) of the retries passed in \($0 * 3) ms" }.joined(separator: "\n")
+				add("r\(turn).\(step)", ["role": "toolResult", "toolCallId": call, "toolName": "bash", "isError": false, "content": [["type": "text", "text": output]]])
+			}
+			add("a\(turn)", ["role": "assistant", "content": [["type": "text", "text": String(format: answer, turn)]]])
+		}
+		return entries.map { String(decoding: try! JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+	}
+
 	private static func report(_ name: String, _ steps: [Double], over: String) {
 		let sorted = steps.sorted()
 		guard !sorted.isEmpty else { return print("measure \(name): nothing measured") }
@@ -257,30 +372,32 @@ import SwiftUI
 		print(String(format: "measure %@: %d steps over %@; mean %.1f ms, p95 %.1f ms, worst %.1f ms, %d over 8 ms", name, sorted.count, over, mean, p95, sorted.last ?? 0, sorted.count { $0 > 8 }))
 	}
 
+	/// An answer with a paragraph, a table and code; `%d` is its step.
+	private static let answer = """
+		Here is the plan for step %d, as the tests asked for it.
+
+		| Step | What | Where | Time |
+		|---|---|---|---|
+		| 1 | Read the retries | `billing/retry.ts` | 5 min |
+		| 2 | Fix the double charge when the provider times out | `billing/charge.ts` | 20 min |
+		| 3 | Test it with a provider that answers late | `billing/tests/charge.test.ts` | 10 min |
+
+		```ts
+		export async function charge(order: Order): Promise<Receipt> {
+		  const key = idempotencyKey(order)
+		  return await provider.charge(order.total, { key, timeout: 30_000 })
+		}
+		```
+
+		Then **every test passes**, and the provider sees one charge for each order, also after a retry.
+		"""
+
 	/// A conversation of `pairs` questions and answers, each answer with a paragraph, a table and code, open in a window.
 	private static func conversation(pairs: Int, settles: Bool = true) -> (NSWindow, Remote, NSScrollView?) {
 		let remote = Remote(name: "studio", copy: "measure-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
-		let answer = """
-			Here is the plan for step %d, as the tests asked for it.
-
-			| Step | What | Where | Time |
-			|---|---|---|---|
-			| 1 | Read the retries | `billing/retry.ts` | 5 min |
-			| 2 | Fix the double charge when the provider times out | `billing/charge.ts` | 20 min |
-			| 3 | Test it with a provider that answers late | `billing/tests/charge.test.ts` | 10 min |
-
-			```ts
-			export async function charge(order: Order): Promise<Receipt> {
-			  const key = idempotencyKey(order)
-			  return await provider.charge(order.total, { key, timeout: 30_000 })
-			}
-			```
-
-			Then **every test passes**, and the provider sees one charge for each order, also after a retry.
-			"""
 		var entries: [[String: Any]] = []
 		for number in 1...pairs {
-			for (role, text) in [("user", "Step \(number): what is left of the plan, and where?"), ("assistant", String(format: answer, number))] {
+			for (role, text) in [("user", "Step \(number): what is left of the plan, and where?"), ("assistant", String(format: Self.answer, number))] {
 				entries.append(["type": "message", "id": "\(role)\(number)", "timestamp": "2026-12-29T10:00:00Z", "message": ["role": role, "content": [["type": "text", "text": text]]]])
 			}
 		}

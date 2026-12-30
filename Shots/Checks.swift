@@ -924,17 +924,9 @@ import SwiftUI
 	/// A conversation of the numbered PC, open in a window: its session, the PC, and its computer.
 	private static func numbered(changes: Bool) -> (NSWindow, Session, NumberedHub, String) {
 		let hub = NumberedHub(changes: changes)
-		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { hub })
-		let computer = Computer(.here, remote: remote)
-		Task { await remote.start() }
-		let workspace = Workspace()
-		workspace.open(.session(computer: computer.id, conversation: "a", pid: NumberedHub.pid))
-		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
-		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-		window.isReleasedWhenClosed = false
-		window.contentView = host
+		let (window, session, computer) = hub.opened(width: 1200, height: 800)
 		settle(window)
-		return (window, remote.session(NumberedHub.pid), hub, computer.id)
+		return (window, session, hub, computer)
 	}
 
 	/// Up to ten seconds for what the PC and the app do in turn.
