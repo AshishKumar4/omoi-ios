@@ -548,13 +548,16 @@ public final class Remote {
 	/// proof, under the number the list had before, one round trip earlier. One that ended meanwhile is refused, and the
 	/// list then tells where it went or that it ended. What the answer means is the session's to conclude, once its own
 	/// snapshot came (CONTRACT 3d), as for any follow.
+	///
+	/// Whether the session is current is the core's to know: it hears the follow after all the connection told before,
+	/// such as a loss the app saw a moment ago, and asks only when it is not.
 	private func follow(_ session: Session) {
 		guard mayFollow(session) else { return }
 		session.conversation.follow()
 	}
 
 	private func mayFollow(_ session: Session) -> Bool {
-		open[session.pid] === session && list[session.pid] != nil && !session.isCurrent && (isCurrent || state == .online && session.isOnScreen)
+		open[session.pid] === session && list[session.pid] != nil && (isCurrent || state == .online && session.isOnScreen)
 	}
 
 	private func receive(_ event: Connection.Event) {
