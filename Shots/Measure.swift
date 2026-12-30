@@ -44,7 +44,7 @@ import SwiftUI
 				RunLoop.main.run(mode: .default, before: .now)
 				window.displayIfNeeded()
 				CATransaction.flush()
-				if let list = host.descendants(TranscriptView.self).first(where: { $0.shows === remote.session(pid) }), (list.documentView?.frame.height ?? 0) > 900 { break }
+				if let list = host.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first(where: { $0.shows === remote.session(pid) }), (list.documentView?.frame.height ?? 0) > 900 { break }
 			}
 			let took = (CACurrentMediaTime() - start) * 1000
 			// The reader looks at it for a while; rows out of sight are measured meanwhile.
@@ -315,7 +315,7 @@ import SwiftUI
 			window.displayIfNeeded()
 			RunLoop.main.run(until: .now + 0.25)
 		}
-		guard let scroll = window.contentView?.descendants(TranscriptView.self).first, let paper = scroll.documentView else { return print("measure scroll up: FAILED: no conversation shows") }
+		guard let scroll = window.contentView?.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first, let paper = scroll.documentView else { return print("measure scroll up: FAILED: no conversation shows") }
 		// Away from the end as a reader goes: only the reader's own scroll stops following it.
 		scroll.scrollPageUp(nil)
 		let start = CACurrentMediaTime()
@@ -374,7 +374,7 @@ import SwiftUI
 				window.displayIfNeeded()
 				RunLoop.main.run(until: .now + 0.25)
 			}
-			guard let list = window.contentView?.descendants(TranscriptView.self).first, session.turns.count == 11 else { return print("measure send: FAILED: the conversation did not open") }
+			guard let list = window.contentView?.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first, session.turns.count == 11 else { return print("measure send: FAILED: the conversation did not open") }
 			let sample = isSampled ? sampling("send", seconds: 4) : nil
 			var frames: [Double] = []
 			var inSight: Double?

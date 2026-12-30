@@ -567,7 +567,7 @@ import UniformTypeIdentifiers
 		let (window, session, _) = NumberedHub(changes: true, entries: entries, isWorking: false, shown: 20).opened(width: 1000, height: 700)
 		defer { window.close() }
 		settle(window)
-		guard let list = window.contentView?.descendants(TranscriptView.self).first else { return fail("earlier", "no conversation shows") }
+		guard let list = window.contentView?.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first else { return fail("earlier", "no conversation shows") }
 		var failed: [String] = []
 		list.scrollPageUp(nil)
 		var rounds = 0
@@ -768,7 +768,7 @@ import UniformTypeIdentifiers
 		window.orderFrontRegardless()
 		defer { window.close() }
 		settle(window)
-		guard let list = host.descendants(TranscriptView.self).first else { return fail("piled", "no conversation shows") }
+		guard let list = host.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first else { return fail("piled", "no conversation shows") }
 		var failed: [String] = []
 		var steps = 0
 		func look(_ at: String) {
@@ -903,7 +903,7 @@ import UniformTypeIdentifiers
 		defer { window.close() }
 		settle(window)
 		settle(window)
-		guard let list = host.descendants(TranscriptView.self).first, let table = list.documentView as? NSTableView else { return fail("live", "no conversation shows") }
+		guard let list = host.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first, let table = list.documentView as? NSTableView else { return fail("live", "no conversation shows") }
 		let session = remote.session(11)
 		let key = Drafts.key(computer: computer.id, session: session)
 		let sizer = NSHostingController(rootView: AnyView(EmptyView()))
@@ -1042,7 +1042,7 @@ import UniformTypeIdentifiers
 		defer { window.close() }
 		settle(window)
 		var showing = 11
-		var list: TranscriptView? { host.descendants(TranscriptView.self).first { $0.shows === remote.session(showing) } }
+		var list: TranscriptView? { host.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first { $0.shows === remote.session(showing) } }
 		/// Opens a conversation, up to the first frame that is its own: SwiftUI takes a turn or two to put its list there.
 		func turn(to item: Item, _ pid: Int) {
 			workspace.open(item)
@@ -1076,6 +1076,10 @@ import UniformTypeIdentifiers
 			settle(window)
 			if let now = list?.offset(of: row), let place, abs(now - place) > 1 { moved.append("round \(round): the second moved \(Int(now - place)) points after it drew") }
 		}
+		// Left ones stay in the window, hidden, each once.
+		let lists = host.descendants(TranscriptView.self)
+		if lists.count > 2 { moved.append("\(lists.count) lists are in the window for two conversations") }
+		if let shown = list, abs(shown.frame.width - (shown.superview?.bounds.width ?? 0)) > 1 { moved.append("the list is \(Int(shown.frame.width)) wide in \(Int(shown.superview?.bounds.width ?? 0))") }
 		guard moved.isEmpty else { return fail("switch", "\(moved.count) moves; \(moved.prefix(3).joined(separator: "; "))") }
 		print("check switch: ok")
 		return true

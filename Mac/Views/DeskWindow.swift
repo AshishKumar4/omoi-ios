@@ -58,8 +58,9 @@ struct DeskWindow: View {
 		.focusedSceneValue(\.workspace, workspace)
 		// The toolbar has its own line with the project beside it.
 		.background { WindowTitle(desk: desk, workspace: workspace) }
+		.background { Shelf().frame(width: 0, height: 0).accessibilityHidden(true) }
 		.onAppear(perform: restore)
-		.onChange(of: try? JSONEncoder().encode(workspace.saved)) { _, data in if hasRestored { saved = data } }
+		.background { Saving(workspace: workspace) { if hasRestored { saved = $0 } } }
 	}
 
 	private func restore() {
@@ -67,6 +68,15 @@ struct DeskWindow: View {
 		guard !hasRestored, let saved, let kept = try? JSONDecoder().decode(Workspace.Saved.self, from: saved) else { return }
 		workspace.restore(kept)
 	}
+}
+
+/// Tells what the window shows, for the next start, whenever that changes. A view of its own: the window is not made
+/// anew for it with every switch.
+private struct Saving: View {
+	let workspace: Workspace
+	let keep: (Data?) -> Void
+
+	var body: some View { Color.clear.onChange(of: try? JSONEncoder().encode(workspace.saved)) { _, data in keep(data) } }
 }
 
 /// The edge of the sidebar, to make it wider or narrower.
