@@ -134,7 +134,14 @@ jobs:
           name: omoi-mac-${{ github.sha }}
           path: |
             Omoi.zip
-            shots/*.png
             checks.log
             build-*.log
+          if-no-files-found: warn
+
+      - name: The pictures, as files of their own
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-${{ github.sha }}
+          path: shots
           if-no-files-found: warn
