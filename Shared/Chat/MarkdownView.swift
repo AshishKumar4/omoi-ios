@@ -24,7 +24,7 @@ struct MarkdownView: View, Equatable {
 			VStack(alignment: .leading, spacing: 12) {
 				ForEach(parts) { part in
 					switch part {
-					case .words(let blocks): MacText(text: text, blocks: blocks, isWet: isWet && part.id == parts.last?.id, size: size, fills: fills, source: source, clicked: clicked)
+					case .words(let blocks): MacText(blocks: blocks, isWet: isWet && part.id == parts.last?.id, size: size, fills: fills, source: source, clicked: clicked)
 					case .block(let index, let block): MacBlock(block: block, index: index, size: size)
 					}
 				}
@@ -251,7 +251,6 @@ private struct CodeBlock: View {
 			}
 		}
 
-		let text: String
 		let blocks: [(index: Int, block: MarkdownBlock)]
 		let isWet: Bool
 		let size: CGFloat
@@ -261,7 +260,7 @@ private struct CodeBlock: View {
 		@Environment(\.row) private var row
 
 		private static let kept = Remembered<[Part]>()
-		private static let placements = Remembered<Placement>()
+		private static let letters = Remembered<NSAttributedString>()
 
 		/// What is written now changes with every word, and is not kept.
 		static func parts(of text: String, isWet: Bool) -> [Part] { isWet ? split(text) : kept(text) { split(text) } }
@@ -279,22 +278,30 @@ private struct CodeBlock: View {
 		}
 
 		var body: some View {
-			let look = Look.shared
-			let key = isWet ? nil : "\(row ?? "")\u{0}\(blocks[0].index)\u{0}\(size)\u{0}\(look.size)\u{0}\(look.themes)\u{0}\(fills)\u{0}\(source ?? "")\u{0}\(text)"
-			PlacedTexts(clicked: clicked) { room in
-				guard let key else { return place(in: room) }
-				return Self.placements("\(room)\u{0}\(key)") { place(in: room) }
-			}
+			// Read here, so that another size or theme sets the words anew.
+			let look = "\(size)\u{0}\(Look.shared.size)\u{0}\(Look.shared.themes)"
+			PlacedTexts(clicked: clicked) { place(in: $0, look: look) }
 		}
 
-		private func place(in room: CGFloat) -> Placement {
+		private func place(in room: CGFloat, look: String) -> Placement {
 			var (cells, marks): ([Placement.Cell], [Placement.Mark]) = ([], [])
 			var (y, widest): (CGFloat, CGFloat) = (0, 0)
-			/// A text from `x` on; it is as high as it says.
-			func set(_ index: Int, _ styled: String, _ font: NSFont, color: Color = .ink, spacing: CGFloat, x: CGFloat = 0) -> CGFloat {
-				let letters = Lettering.letters(MarkdownView.inline(styled), font: font, color: color)
-				letters.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: spacing), range: NSRange(location: 0, length: letters.length))
-				if isWet, index == blocks.last?.index { Lettering.drying(letters, color: color) }
+			/// A text from `x` on, set as its `kind` of block is; it is as high as it says.
+			func set(_ index: Int, _ kind: String, _ styled: String, _ font: NSFont, color: Color = .ink, spacing: CGFloat, x: CGFloat = 0) -> CGFloat {
+				func made() -> NSMutableAttributedString {
+					let letters = Lettering.letters(MarkdownView.inline(styled), font: font, color: color)
+					letters.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: spacing), range: NSRange(location: 0, length: letters.length))
+					return letters
+				}
+				let letters: NSAttributedString
+				if isWet, index == blocks.last?.index {
+					// The only one that changes with every word.
+					let wet = made()
+					Lettering.drying(wet, color: color)
+					letters = wet
+				} else {
+					letters = Self.letters("\(kind)\u{0}\(look)\u{0}\(styled)", make: made)
+				}
 				let needs = Measurer.room(of: letters, width: max(40, room - x)).size
 				cells.append(.init(key: PieceKey(row: row ?? "", path: [index]), text: letters, source: source, frame: CGRect(x: x, y: y, width: max(40, room - x), height: needs.height)))
 				widest = max(widest, x + needs.width)
@@ -303,10 +310,10 @@ private struct CodeBlock: View {
 			for (position, (index, block)) in blocks.enumerated() {
 				if position > 0 { y += 12 }
 				switch block {
-				case .paragraph(let text): y += set(index, text, Lettering.text(size), spacing: 4.5)
+				case .paragraph(let text): y += set(index, "paragraph", text, Lettering.text(size), spacing: 4.5)
 				case .heading(let level, let text):
 					y += 7
-					y += set(index, text, Lettering.text(level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5, .bold), color: MarkdownView.heading(level), spacing: 4.5)
+					y += set(index, "heading \(level)", text, Lettering.text(level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5, .bold), color: MarkdownView.heading(level), spacing: 4.5)
 				case .item(let depth, let marker, let text):
 					let left = CGFloat(depth) * 18 + 2
 					let line = Lettering.text(size).ascender - Lettering.text(size).descender
@@ -316,9 +323,9 @@ private struct CodeBlock: View {
 						marks.append(.label(label, CGPoint(x: left, y: y + 2)))
 						x = left + max(19, ceil(label.size().width))
 					}
-					y += max(line, set(index, text, Lettering.text(size), spacing: 3.5, x: x + 9))
+					y += max(line, set(index, "item", text, Lettering.text(size), spacing: 3.5, x: x + 9))
 				case .quote(let text):
-					let height = set(index, text, Lettering.text(size).italic, color: .quiet, spacing: 3.5, x: 13)
+					let height = set(index, "quote", text, Lettering.text(size).italic, color: .quiet, spacing: 3.5, x: 13)
 					marks.append(.bar(CGRect(x: 0, y: y, width: 3, height: height), .accent.opacity(0.7)))
 					y += height
 				case .rule:
