@@ -174,13 +174,22 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private func rows(of session: Session) -> [Row] { Row.rows(of: session.turns, isWorking: session.status.working == true) }
 
 	/// What the end of the list shows now, as a number that changes with it.
+	/// All that LiveTail reads: "Thinking" once a tool's result came, the newest notice, and where each waiting message
+	/// stands and what can be done with it. One left out showed in run 52818432755: the end's row 14 points high for the
+	/// 31 of "Thinking", until its own height told it a turn later.
 	private func tail(of session: Session) -> Int {
 		var hasher = Hasher()
 		hasher.combine(session.reply)
 		hasher.combine(session.outbox)
 		hasher.combine(session.status.working)
 		hasher.combine(session.status.compacting)
+		hasher.combine(LiveTail.isWaiting(in: session))
 		hasher.combine(session.notices.last?.text)
+		hasher.combine(session.notices.last?.isProblem)
+		hasher.combine(session.status.waiting)
+		hasher.combine(session.status.taken)
+		hasher.combine(session.canEditWaiting)
+		hasher.combine(session.canRemoveWaiting)
 		return hasher.finalize()
 	}
 

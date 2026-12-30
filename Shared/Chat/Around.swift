@@ -29,7 +29,9 @@ struct LiveTail: View {
 
 	private var said: Int { (session.reply?.blocks.last { $0.kind == .text }?.text.count ?? 0) / 28 }
 	/// The model was asked and has not begun to answer.
-	private var isWaiting: Bool {
+	private var isWaiting: Bool { Self.isWaiting(in: session) }
+
+	static func isWaiting(in session: Session) -> Bool {
 		guard session.status.working == true, session.reply?.blocks.isEmpty != false else { return false }
 		return session.turns.last?.steps.last.map { $0.result != nil } ?? true
 	}
