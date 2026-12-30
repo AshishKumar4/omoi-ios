@@ -9,6 +9,7 @@ import SwiftUI
 	static func all() {
 		opening()
 		scrolling()
+		scrollingSampled()
 		growing()
 		resting()
 	}
@@ -80,11 +81,40 @@ import SwiftUI
 	/// The system's sample of this process for a few seconds, while the run loop goes on: a call tree for each thread,
 	/// into the measure's folder.
 	private static func sample(_ name: String, seconds: Int) {
-		guard let folder = Run.folder else { return }
+		guard let sample = sampling(name, seconds: seconds) else { return }
+		while sample.isRunning { RunLoop.main.run(until: .now + 0.1) }
+	}
+
+	private static func sampling(_ name: String, seconds: Int) -> Process? {
+		guard let folder = Run.folder else { return nil }
 		let sample = Process()
 		sample.executableURL = URL(filePath: "/usr/bin/sample")
 		sample.arguments = [String(getpid()), String(seconds), "-mayDie", "-file", folder.appending(path: "\(name)-sample.txt").path]
-		do { try sample.run() } catch { return print("measure sample: \(error)") }
+		do { try sample.run() } catch {
+			print("measure sample: \(error)")
+			return nil
+		}
+		return sample
+	}
+
+	/// Where a wheel step's time goes: another conversation, scrolled the same way while the system samples the process;
+	/// apart from the numbers, which sampling would slow.
+	private static func scrollingSampled() {
+		let (window, _, scroll) = conversation(pairs: 80)
+		defer { window.close() }
+		guard let scroll else { return }
+		scroll.scrollPageUp(nil)
+		guard let sample = sampling("scroll", seconds: 6) else { return }
+		var top = scroll.contentView.bounds.minY
+		while top > 0, sample.isRunning {
+			top = max(0, top - 120)
+			scroll.contentView.scroll(to: CGPoint(x: 0, y: top))
+			scroll.reflectScrolledClipView(scroll.contentView)
+			window.displayIfNeeded()
+			CATransaction.flush()
+			RunLoop.main.run(mode: .default, before: .now)
+			RunLoop.main.run(until: .now + 0.012)
+		}
 		while sample.isRunning { RunLoop.main.run(until: .now + 0.1) }
 	}
 

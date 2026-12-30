@@ -207,6 +207,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			// Their hosting views take what they show now when they are measured, those in sight just below.
 			still { table.noteHeightOfRows(withIndexesChanged: changed) }
 		} else {
+			witness("reloaded")
 			table.reloadData()
 		}
 		settle(anchor)
@@ -461,7 +462,22 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	/// A table moves its rows to their new heights; here they are there at once.
+	#if DEBUG
+		/// Once, where the table or its sight changes while the table asks its delegate: AppKit only warns that it
+		/// happened ("reentrant operation in its NSTableView delegate"), not where.
+		private static var isWitnessed = false
+
+		private func witness(_ what: String) {
+			guard asked > 0, !Self.isWitnessed else { return }
+			Self.isWitnessed = true
+			print("transcript: \(what) while the table asks its delegate\n" + Thread.callStackSymbols.prefix(40).joined(separator: "\n"))
+		}
+	#else
+		private func witness(_ what: String) {}
+	#endif
+
 	private func still(_ change: () -> Void) {
+		witness("heights noted")
 		NSAnimationContext.beginGrouping()
 		NSAnimationContext.current.duration = 0
 		change()
@@ -469,6 +485,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	private func move(to y: CGFloat) {
+		witness("the list moved itself")
 		isMoving = true
 		defer { isMoving = false }
 		contentView.scroll(to: NSPoint(x: 0, y: y))
@@ -477,6 +494,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	/// The sight moved, by the reader or by the list: an earlier page may be in sight now.
 	@objc private func scrolled() {
+		witness("the sight moved")
 		guard asked == 0 else {
 			// The table moved while it asked its delegate: it is told of new heights once it is done.
 			guard !isScrollLate else { return }
@@ -536,6 +554,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The table got a new width: every row's height is a guess now, those in sight are measured at once, and the row under
 	/// the eye stays where it is, as its rows still stand at their old heights here.
 	@objc private func resized() {
+		witness("the table changed its frame")
 		guard asked == 0 else {
 			guard !isResizeLate else { return }
 			isResizeLate = true
