@@ -809,6 +809,25 @@ import UniformTypeIdentifiers
 		}
 		settle(window)
 		look("at rest")
+		// The lid is closed and the line breaks: once it is back, the computer sends only the newest page, which takes the
+		// place of all there was, and earlier ones come in again; most of it while the window is not to be seen.
+		let all = Stretch.messages(330)
+		for round in 0..<12 {
+			let end = 330 - (round % 3) * 8
+			if round % 4 != 3 { round % 2 == 0 ? window.orderOut(nil) : window.miniaturize(nil) }
+			remote.demo(11, snapshot: "[\(all[(end - 24)..<end].joined(separator: ","))]")
+			RunLoop.main.run(until: .now + 0.02)
+			for page in 1...5 {
+				remote.demo(11, earlier: "[\(all[(end - 24 - page * 40)..<(end - 24 - (page - 1) * 40)].joined(separator: ","))]", hasMore: true)
+				RunLoop.main.run(until: .now + 0.02)
+				if page % 2 == 0 { hand(-700, "round \(round) away, page \(page)") }
+			}
+			if window.isMiniaturized { window.deminiaturize(nil) }
+			window.makeKeyAndOrderFront(nil)
+			look("round \(round), back after the line broke")
+			settle(window)
+			look("round \(round), back and at rest")
+		}
 		guard failed.isEmpty else { return fail("piled", "\(failed.count) of \(steps) steps; \(failed.first ?? ""); last \(failed.last ?? "")") }
 		print("check piled: ok, \(steps) steps")
 		return true
