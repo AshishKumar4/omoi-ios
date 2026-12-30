@@ -36,9 +36,8 @@ private struct LookTab: View {
 			}
 			Slider(value: $look.size, in: 0.75...1.4, step: 0.05) { Text("Text size") }
 			Picker("Conversations show", selection: $look.detail) {
-				Text("Everything").tag(Look.Detail.everything)
-				Text("Steps").tag(Look.Detail.steps)
-				Text("Answers").tag(Look.Detail.answers)
+				Text("Answers, with the work between them on one line").tag(Look.Detail.steps)
+				Text("Every step and thought").tag(Look.Detail.everything)
 			}
 			Toggle(isOn: $optionIsMeta) {
 				Text("Option is Meta in terminals")

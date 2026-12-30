@@ -3,61 +3,61 @@ import Foundation
 /// A piece of the conversation as a list shows it.
 public enum Row: Identifiable, Hashable, Sendable {
 	case prompt(id: String, Turn.Prompt)
-	/// One thought after another, without anything between them; the newest ones are what it works on now.
+	/// Thoughts that no step came of, or not yet: the newest ones are what it works on now.
 	case thoughts(id: String, [String], isNewest: Bool)
+	/// What the model said, wherever in its turn: always there to read.
 	case text(id: String, String)
-	/// Everything done between two pieces of text, in order.
+	/// A phase: everything done and thought between two pieces of text, in order.
 	case work(id: String, [Turn.Work])
-	/// An earlier turn, folded down to its answer.
-	case past(Turn, isOpen: Bool)
 
 	public var id: String {
 		switch self {
 		case .prompt(let id, _), .thoughts(let id, _, _), .text(let id, _), .work(let id, _): id
-		case .past(let turn, _): "\(turn.id).past"
 		}
 	}
 
-	/// - Parameters:
-	///   - isWorking: a step without a result is running, if it is one of the last turn.
-	///   - foldsAll: the last turn folds too, once it is over.
-	///   - isOpen: whether a folded turn shows its work.
-	public static func rows(of turns: [Turn], isWorking: Bool, foldsAll: Bool = false, isOpen: (Turn) -> Bool) -> [Row] {
+	/// A turn reads the same while it runs, once it is over, and after the next message.
+	///
+	/// - Parameter isWorking: a step without a result is running, if it is one of the last turn.
+	public static func rows(of turns: [Turn], isWorking: Bool) -> [Row] {
 		var rows: [Row] = []
 		for turn in turns {
 			if let prompt = turn.prompt { rows.append(.prompt(id: turn.id, prompt)) }
-			let isLast = turn.id == turns.last?.id
-			let answer = turn.answerStart
-			// An answer that took no work has nothing to fold.
-			guard !isLast || foldsAll && !isWorking, turn.work[..<answer].contains(where: { if case .event = $0 { false } else { true } }) else {
-				rows += self.rows(of: turn.work, isOver: !isLast || !isWorking)
-				continue
-			}
-			let isOpen = isOpen(turn)
-			rows.append(.past(turn, isOpen: isOpen))
-			rows += self.rows(of: isOpen ? turn.work : Array(turn.work[answer...]), isOver: true)
-		}
-		if isWorking, let last = rows.lastIndex(where: { if case .thoughts = $0 { true } else { false } }), case .thoughts(let id, let texts, _) = rows[last] {
-			rows[last] = .thoughts(id: id, texts, isNewest: true)
+			rows += self.rows(of: turn.work, isRunning: isWorking && turn.id == turns.last?.id)
 		}
 		return rows
 	}
 
-	private static func rows(of work: [Turn.Work], isOver: Bool) -> [Row] {
+	private static func rows(of work: [Turn.Work], isRunning: Bool) -> [Row] {
 		var rows: [Row] = []
-		for item in folded(work) {
-			switch item {
-			case .thought(let id, let text, _):
-				if case .thoughts(let first, let texts, _)? = rows.last { rows[rows.count - 1] = .thoughts(id: first, texts + [text], isNewest: false) } else { rows.append(.thoughts(id: id, [text], isNewest: false)) }
-			case .said(let id, let text): rows.append(.text(id: id, text))
-			case .step(var step):
-				step.isOver = isOver
+		var phase: [Turn.Work] = []
+		/// What came since the last text is a phase, if anything was done in it. While the turn runs, the thoughts after
+		/// its last step are not part of one yet.
+		func close(isNow: Bool = false) {
+			let done = phase.lastIndex { if case .thought = $0 { false } else { true } }.map { isNow ? $0 + 1 : phase.count } ?? 0
+			if done > 0 { rows.append(.work(id: "\(phase[0].id).work", Array(phase[..<done]))) }
+			let thoughts = phase[done...].compactMap { if case .thought(_, let text, _) = $0 { text } else { nil } }
+			if !thoughts.isEmpty { rows.append(.thoughts(id: phase[done].id, thoughts, isNewest: isNow)) }
+			phase = []
+		}
+		for var item in folded(work) {
+			if case .said(let id, let text) = item {
+				close()
+				rows.append(.text(id: id, text))
+				continue
+			}
+			if case .step(var step) = item {
+				step.isOver = !isRunning
 				// Waiting for nothing says nothing.
 				if step.kind == .wait, !step.isRunning, !step.failed { continue }
-				add(.step(step), to: &rows)
-			case .event: add(item, to: &rows)
+				item = .step(step)
 			}
+			if item.standsAlone {
+				close()
+				rows.append(.work(id: "\(item.id).work", [item]))
+			} else { phase.append(item) }
 		}
+		close(isNow: isRunning)
 		return rows
 	}
 
@@ -81,16 +81,6 @@ public enum Row: Identifiable, Hashable, Sendable {
 			folded.append(.event(event))
 		}
 		return folded
-	}
-
-	private static func add(_ item: Turn.Work, to rows: inout [Row]) {
-		guard case .work(let first, var items)? = rows.last, !item.standsAlone, !items[0].standsAlone else {
-			return rows.append(.work(id: "\(item.id).work", [item]))
-		}
-		// Taken out first, the list is not copied for each item.
-		rows.removeLast()
-		items.append(item)
-		rows.append(.work(id: first, items))
 	}
 }
 
