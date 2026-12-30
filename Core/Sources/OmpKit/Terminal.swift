@@ -237,11 +237,6 @@ public struct ScreenStep: Decodable, Sendable {
 	public var sizes: Bool?
 	/// Closed, changed, or a sentence for the user; nothing follows.
 	public var end: String?
-	/// A view that follows (CONTRACT 3b) goes on with this pane, the one tmux made active once its own ended: what is
-	/// typed goes there from this step on.
-	public var pane: Terminal.Pane.Named?
-	/// Input for the pane that ended was dropped.
-	public var lost: Bool?
 }
 
 /// History lines, as `{id, op:"lines"}` answers them: their numbers in place of rows.

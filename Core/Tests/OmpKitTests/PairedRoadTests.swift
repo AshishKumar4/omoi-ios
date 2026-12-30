@@ -7,7 +7,7 @@
 	@testable import OmpKit
 
 	/// A pairing link of a real `omp remote serve` with its own home, tmux server and scripted model
-	/// (a runner gives it in `OMP_PAIRED_LINK`). Lines `OMOI RESTART`, `OMOI STOP` and `OMOI START` ask the runner to restart the
+	/// (`scripts/paired-road.sh`). Lines `OMOI RESTART`, `OMOI STOP` and `OMOI START` ask the runner to restart the
 	/// service, to stop it and to start it.
 	private let pairedLink = ProcessInfo.processInfo.environment["OMP_PAIRED_LINK"]
 

@@ -11,11 +11,10 @@ private struct Key: DeviceKey {
 	func sign(_ message: Data) throws -> Data { try key.signature(for: message).rawRepresentation }
 }
 
-/// What the PC answers after a break: what came since, or its newest page when it cannot tell. Asking: from the session's
-/// file, while the session itself is asked (an early follow).
-@MainActor private func answer(_ session: Session, in conversation: String, came texts: [String] = [], left: Int = 0, isAll: Bool = true, asking: Bool = false) throws {
+/// What the PC answers after a break: what came since, or its newest page when it cannot tell.
+@MainActor private func answer(_ session: Session, in conversation: String, came texts: [String] = [], left: Int = 0, isAll: Bool = true) throws {
 	let entries = texts.map { #"{"type":"message","id":"\#(UUID().uuidString)","message":{"role":"user","content":[{"type":"text","text":"\#($0)","elided":\#(left)}]}}"# }
-	let frame = #"{"type":"snapshot","snapshot":{"entries":[\#(entries.joined(separator: ","))],"reset":\#(!isAll),"hasMore":false,"status":{"sessionId":"\#(conversation)"\#(asking ? #","asking":true"# : "")}}}"#
+	let frame = #"{"type":"snapshot","snapshot":{"entries":[\#(entries.joined(separator: ","))],"reset":\#(!isAll),"hasMore":false,"status":{"sessionId":"\#(conversation)"}}}"#
 	session.receive(try JSONDecoder().decode(Wire.RpcNotification.self, from: Data(frame.utf8)))
 }
 
@@ -57,27 +56,13 @@ private struct Key: DeviceKey {
 	try await isOver()
 	session.discard(session.outbox[0].id)
 
-	// It arrived; or nothing tells, since this PC may have taken it and write it down later: the owner decides.
+	// It arrived; or it did not, and goes out again by itself.
 	try await breaks(sending: "one")
 	try answer(session, in: "a", came: ["one"])
 	try #require(session.outbox.isEmpty)
 	try await breaks(sending: "two")
 	try answer(session, in: "a", came: ["something else"])
-	try #require(session.outbox.map(\.text) == ["two"] && session.outbox[0].problem != nil && !session.outbox[0].sent)
-	session.discard(session.outbox[0].id)
-
-	// The PC answers from the file while it asks the session: nothing is concluded until the session answers itself. Found
-	// in that page, it arrived; found nowhere, the owner decides, as above, but only then.
-	try await breaks(sending: "three")
-	try answer(session, in: "a", came: ["three"], asking: true)
-	try #require(session.isAsking && session.outbox.map(\.text) == ["three"] && session.outbox[0].sent && session.outbox[0].problem == nil)
-	try answer(session, in: "a")
-	try #require(!session.isAsking && session.outbox.isEmpty)
-	try await breaks(sending: "four")
-	try answer(session, in: "a", asking: true)
-	try #require(session.outbox.map(\.text) == ["four"] && session.outbox[0].sent && session.outbox[0].problem == nil)
-	try answer(session, in: "a")
-	try #require(session.outbox.map(\.text) == ["four"] && session.outbox[0].problem != nil && !session.outbox[0].sent)
+	try #require(session.outbox.map(\.text) == ["two"] && session.outbox[0].problem == nil)
 	session.discard(session.outbox[0].id)
 
 	// The start alone does not make it the same message, and where nothing is certain the owner is asked.
@@ -113,9 +98,7 @@ private struct Key: DeviceKey {
 	try #require(session.outbox.map(\.text) == ["for a"])
 
 	// A copy that cannot be read while the phone is locked is not replaced, and comes first once it can be.
-	var locked = Pending(text: "before the lock")
-	locked.sent = true
-	copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: [locked]), of: "c")
+	copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: [Pending(text: "before the lock", sent: true)]), of: "c")
 	await copy.flush()
 	let file = copy.file(of: "c").path
 	try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
@@ -127,9 +110,6 @@ private struct Key: DeviceKey {
 	#expect(copy.conversation("c")?.outbox.map(\.text) == ["before the lock"])
 	session.openClosedCopy()
 	try #require(session.outbox.map(\.text) == ["before the lock", "while locked"])
-	// What came of the one sent before, the next follow tells; this PC cannot, so the owner decides.
-	try #require(session.outbox[0].sent && session.outbox[0].problem == nil)
-	try answer(session, in: "c", isAll: false)
 	try #require(session.outbox[0].problem != nil && session.outbox[1].problem == nil)
 	#expect(copy.conversation("c")?.outbox.count == 2)
 }

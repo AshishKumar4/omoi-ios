@@ -31,8 +31,6 @@ public struct Entry: Codable, Hashable, Sendable, Identifiable {
 		public var display: Bool?
 		public var summary: String?
 		public var cost: Double?
-		/// The number an app gave the message this came of (CONTRACT 3c).
-		public var submission: String?
 	}
 
 	public struct Block: Codable, Hashable, Sendable {
@@ -77,8 +75,6 @@ public struct Entry: Codable, Hashable, Sendable, Identifiable {
 	}
 
 	public var blocks: [Block] { message?.content ?? content ?? [] }
-	/// The number an app gave the message this came of.
-	var submitted: String? { message?.submission }
 	public var text: String { blocks.compactMap { $0.type == "text" ? $0.text : nil }.joined(separator: "\n\n") }
 	public var date: Date? { timestamp.flatMap { try? Date($0, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)) } }
 }

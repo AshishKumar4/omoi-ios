@@ -77,11 +77,6 @@ public final class Screen {
 	public private(set) var sizes: Bool
 	/// Input that went out and did not arrive, since the connection broke as it went.
 	public private(set) var lost = 0
-	/// Input the computer dropped, since its pane ended as it went.
-	public private(set) var dropped = 0
-	/// Goes on with the pane tmux makes active when its own ends, while the window lives (CONTRACT 3b); one that does not
-	/// ends with its pane.
-	public let follows: Bool
 	/// It has shown since it was opened.
 	public private(set) var hasShown = false
 	/// Why it ended; nothing follows.
@@ -102,11 +97,10 @@ public final class Screen {
 	private var sending: Task<Void, Never>?
 	private static var made = 0
 
-	public init(_ pane: Terminal.Pane, in remote: Remote, sizes: Bool, follows: Bool = false) {
+	public init(_ pane: Terminal.Pane, in remote: Remote, sizes: Bool) {
 		self.pane = pane
 		self.remote = remote
 		self.sizes = sizes
-		self.follows = follows
 	}
 
 	/// Shows the pane at this size; with `sizes`, the window takes it.
@@ -118,7 +112,7 @@ public final class Screen {
 		self.view = view
 		(ended, hasShown) = (nil, false)
 		remote.screens[view] = self
-		send(Opening(v: view, pane: pane.named, columns: columns, rows: rows, sizes: sizes, follows: follows ? true : nil))
+		send(Opening(v: view, pane: pane.named, columns: columns, rows: rows, sizes: sizes))
 	}
 
 	/// Opens the pane again, as after a lost connection or once it runs something else. It only looks then: meanwhile the
@@ -159,8 +153,7 @@ public final class Screen {
 	/// Sends what was typed; false when nothing can take it now, which the user is to see.
 	@discardableResult public func send(_ input: [ScreenInput]) -> Bool {
 		guard let view, takesInput, !input.isEmpty else { return false }
-		// A view that follows names the pane the user saw: what was on its way when the pane changed is dropped there.
-		send(Typed(v: view, pane: follows ? pane.named : nil, input: input)) { [weak self] in self?.lost += 1 }
+		send(Typed(v: view, input: input)) { [weak self] in self?.lost += 1 }
 		return true
 	}
 
@@ -194,16 +187,8 @@ public final class Screen {
 
 	func apply(_ step: ScreenStep) {
 		guard step.v == view else { return }
-		var change = Change()
-		// Its pane ended, and it goes on with the one tmux made active, whose screen comes in this step: the history kept
-		// was the other one's. The styles stay: the view numbers them once for all its panes.
-		if let next = step.pane, next != pane.named {
-			pane = remote.terminals.lazy.flatMap(\.panes).first { $0.named == next } ?? Terminal.Pane(id: next.id, pid: next.pid, tty: "", active: true)
-			(history, asked) = ([:], [])
-			change.all = true
-		}
-		if step.lost == true { dropped += 1 }
 		if pictured != view { (history, styles, pictured) = ([:], [0: .plain], view) }
+		var change = Change()
 		if let size = step.size, size.count == 2 {
 			(columns, rows) = (size[0], size[1])
 			lines = Array(repeating: TerminalLine(), count: rows)
@@ -276,8 +261,6 @@ public final class Screen {
 		var columns: Int
 		var rows: Int
 		var sizes: Bool
-		/// Only when it does: a computer before it knows no such field.
-		var follows: Bool?
 	}
 
 	private struct Resize: Encodable, Sendable {
@@ -292,7 +275,6 @@ public final class Screen {
 
 	private struct Typed: Encodable, Sendable {
 		var v: String
-		var pane: Terminal.Pane.Named?
 		var input: [ScreenInput]
 	}
 

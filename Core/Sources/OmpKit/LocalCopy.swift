@@ -11,9 +11,6 @@ struct LocalCopy: Sendable {
 		/// The last line of the transcript it goes up to; without it the PC sends the conversation anew.
 		var leaf: String?
 		var outbox: [Pending]
-		/// The entry the app knew last before a break whose history is not read yet: until it is, nothing waiting is taken
-		/// for taken back or for never arrived, also after a restart.
-		var gap: String?
 	}
 
 	private static let conversations = 30
@@ -206,16 +203,12 @@ public struct StartingNote: Codable, Hashable, Sendable {
 
 /// A message the conversation does not show yet.
 public struct Pending: Codable, Hashable, Sendable, Identifiable {
-	/// Also its number for the PC (`submission`): made once, the same for every try.
 	public var id = UUID()
 	public var text: String
 	/// JPEG.
 	public var images: [Data] = []
-	/// It went out, and may have arrived.
+	/// It went out, but the connection was lost before the answer.
 	var sent = false
-	/// The last try carried its number to a session that knows numbers: the PC takes it once, so it may go again by itself.
-	/// One that did not (an older omp, or a copy of an app before numbers) never does: the owner decides.
-	var isNumbered = false
 	public var problem: String?
 	/// Why it waits, and goes by itself once that is over.
 	public internal(set) var waits: Waits?
@@ -234,91 +227,16 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 			}
 		}
 	}
-	/// The PC took it, and has not written it down yet: a session that has to compact first, or is slow to begin, writes
-	/// it down much later.
+	/// The PC took it, and has not told of it yet: a session that has to compact first, or is slow to begin, writes it
+	/// down much later.
 	public internal(set) var isTaken = false
-	/// The PC told of it among what it took (`taken`). Gone from there without its entry, it was taken back at the
-	/// terminal.
-	var isListed = false
-	/// Taken back at the terminal: it goes again only when the user says so.
-	public internal(set) var isTakenBack = false
-	/// Nothing tells whether it arrived: it goes again only when the user says so.
-	public internal(set) var isInDoubt = false
-	/// In an older session: a user message came after it was taken, which may be this one in other words. The agent's
-	/// answer after it tells that it is in the conversation.
-	var isFollowed = false
-	/// A change of it that went to the PC and whose outcome is not known yet: kept on disk until it is (CONTRACT 3e).
-	public internal(set) var editing: Edit?
-	/// It went out before a break whose history is not all read yet: until it is, nothing is concluded of it.
-	var isBeforeGap = false
 
-	/// New words, and pictures where they change: none keeps them, an empty list takes them away.
-	public struct Edit: Codable, Hashable, Sendable {
-		public var text: String
-		public var images: [Data]?
-	}
-
-	/// What the PC said of it is kept, each part as it comes: after a restart only what it never had goes again by itself.
-	/// Why it waits, and what the conversation showed of an older session's, are only true while the app runs.
-	private enum CodingKeys: String, CodingKey { case id, text, images, sent, isNumbered, problem, isTaken, isListed, isTakenBack, isInDoubt, editing, isBeforeGap }
-
-	public init(text: String, images: [Data] = []) {
-		self.text = text
-		self.images = images
-	}
-
-	/// Copies written before a field was there have none of it.
-	public init(from decoder: any Decoder) throws {
-		let values = try decoder.container(keyedBy: CodingKeys.self)
-		id = try values.decode(UUID.self, forKey: .id)
-		text = try values.decode(String.self, forKey: .text)
-		images = try values.decodeIfPresent([Data].self, forKey: .images) ?? []
-		sent = try values.decodeIfPresent(Bool.self, forKey: .sent) ?? false
-		isNumbered = try values.decodeIfPresent(Bool.self, forKey: .isNumbered) ?? false
-		problem = try values.decodeIfPresent(String.self, forKey: .problem)
-		isTaken = try values.decodeIfPresent(Bool.self, forKey: .isTaken) ?? false
-		isListed = try values.decodeIfPresent(Bool.self, forKey: .isListed) ?? false
-		isTakenBack = try values.decodeIfPresent(Bool.self, forKey: .isTakenBack) ?? false
-		isInDoubt = try values.decodeIfPresent(Bool.self, forKey: .isInDoubt) ?? false
-		editing = try values.decodeIfPresent(Edit.self, forKey: .editing)
-		isBeforeGap = try values.decodeIfPresent(Bool.self, forKey: .isBeforeGap) ?? false
-	}
-
-	/// Its number for the PC.
-	public var submission: String { id.uuidString }
-	/// A command, a template or a skill, also one asked for within the text: it goes without a number, and leaves no
-	/// trace by one (CONTRACT 3c).
-	var isCommand: Bool { text.hasPrefix("/") || text.contains("/skill:") }
-
-	/// The owner decides whether it goes again: "Send again", not "Try again".
-	public var asks: Bool { isTakenBack || isInDoubt }
+	/// Why it waits is only true while the app runs.
+	private enum CodingKeys: String, CodingKey { case id, text, images, sent, problem }
 
 	/// Nothing tells whether it has arrived, so the owner decides.
-	mutating func doubt(_ why: String = "The connection broke off while it was sent. It may have arrived.") {
-		(sent, isTaken, isListed, isFollowed, isInDoubt) = (false, false, false, false, true)
-		problem = why
-	}
-
-	/// The words and pictures of a user entry are this message's: the PC cuts long texts, and counts in UTF-16, so also
-	/// within a character.
-	func matches(_ words: String, cut left: Int, pictures: Int) -> Bool {
-		guard images.count == pictures, !words.isEmpty || pictures > 0 else { return false }
-		return text.utf16.starts(with: words.utf16) && text.utf16.count == words.utf16.count + left
-	}
-
-	/// Goes out again by itself: it is known not to be on the PC, or the PC takes it once only.
-	mutating func again() {
-		(sent, isTaken, isListed, isFollowed, isInDoubt, problem) = (false, false, false, false, false, nil)
-	}
-
-	/// It left what the PC took without coming into the conversation: the user took it back at the terminal.
-	mutating func takenBack() {
-		(sent, isTaken, isListed, isFollowed, isTakenBack) = (false, false, false, false, true)
-		problem = "Taken back at the terminal."
-	}
-
-	/// The user asked for it to go again.
-	mutating func retry() {
-		(problem, isTakenBack, isInDoubt) = (nil, false, false)
+	mutating func doubt() {
+		sent = false
+		problem = "The connection broke off while it was sent. It may have arrived."
 	}
 }
