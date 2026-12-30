@@ -22,9 +22,9 @@ The app talks only to your PC, over your own Tailscale network. [How it connects
 
 The Mac app shows the sessions and terminals of each computer it reaches, in one window: the sidebar at the left, and one or more parts beside it. A part shows a conversation, drawn as on the iPhone, or a terminal, drawn from the screen the computer keeps. My tmux prefix and keys work in its terminals.
 
-It reaches this Mac with `omp remote stdio`, any other computer with `ssh -T <host> omp remote stdio` through my own ssh, and a PC paired as the iPhone pairs. [Its design](design/DESK.md) says more.
+It reaches a PC paired as the iPhone pairs, over Tailscale; any other computer with `ssh -C -T <host> omp remote stdio` through my own ssh; and this Mac with `omp remote stdio`, where omp is on it. [Its design](design/DESK.md) says more.
 
-To build it, run `scripts/desk.sh build` on the PC. Then open `~/omp-build/omoi-mac/derived/Build/Products/Release/Omoi.app` on the Mac, and add computers in its settings. It needs macOS 26.
+To build it, run `scripts/desk.sh build` on the PC. Then open `~/omp-build/omoi-mac/derived/Build/Products/Release/Omoi.app` on the Mac. The first time it asks to pair a PC: run `omp remote pair` there, and paste the link it shows. The Mac's key for the pairing is made in its Secure Enclave and kept in the app's own settings, so no keychain asks for a password, also not after a new build. It needs macOS 26.
 
 ## Where it stands
 

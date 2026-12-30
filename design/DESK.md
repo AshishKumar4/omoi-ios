@@ -28,6 +28,9 @@ Mac app  <- TLS WebSocket ->     omp remote serve            a PC paired as the 
 - **Idle costs nothing.** A pipe has no network to doubt. The watch of silence stays with the paired socket; an SSH link is asked whether it still answers only when the way out of the Mac changed.
 - **Pairing** keeps the Mac's key in the Secure Enclave and its wrapping in the app's own settings: it is useless on another Mac, and no keychain dialog ever comes.
 
+- **First start.** With no computer, the window asks to pair a PC: the command to run there, then its link pasted or a picture of its code dropped. Then ssh hosts, and this Mac only when omp is on it: a Mac without omp shows no broken computer.
+- **Liveness.** A paired PC and an ssh computer are both asked whether they still answer when the way out of the Mac changes and after a silence; the question does not wait behind a write a full pipe holds up. A computer that will not open a session (it allows 8 per client) is asked again after a wait that doubles, up to 30 s.
+
 ## Terminals
 
 - **No emulator here.** The computer keeps each screen and sends what changed. `Screen` applies the steps, keeps the lines that scroll away as history under their numbers, and acknowledges each step. The view draws with Core Text: each cell where the computer put it, a glyph that falls back to another font included.
