@@ -16,7 +16,9 @@ struct TerminalHost: NSViewRepresentable {
 		/// The screen with the keyboard shows the program as it is now; until then nothing typed goes anywhere.
 		var isShown = false
 		var keyboardPane: Terminal.Pane?
-		/// The panes its screens draw, each with its process: a pane run again shows the old one until it ended.
+		/// The panes its screens draw, each with its process: what File > Close Terminal ends. None while a pane is ended,
+		/// or opened and without the first picture of that opening yet: until then it still shows the lines of the one
+		/// before, of a process that may be gone.
 		var drawn: [Terminal.Pane.Named] = []
 		/// Each time something typed could not be sent.
 		var refused = 0
@@ -320,7 +322,8 @@ final class TerminalWindowView: NSView {
 		let looks = panes.count == 1 && (sizing.flatMap { panes[$0]?.screen }.map { !$0.sizes && $0.hasShown } ?? false)
 		if state.onlyLooks != looks { state.onlyLooks = looks }
 		if state.keyboardPane != screen?.pane { state.keyboardPane = screen?.pane }
-		let drawn = panes.values.map(\.screen.pane.named).sorted { $0.id < $1.id }
+		let isDrawn = panes.values.allSatisfy { $0.screen.hasShown && $0.screen.ended == nil }
+		let drawn = isDrawn ? panes.values.map(\.screen.pane.named).sorted { $0.id < $1.id } : []
 		if state.drawn != drawn { state.drawn = drawn }
 	}
 

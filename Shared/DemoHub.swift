@@ -57,24 +57,25 @@
 		func send(_ json: Data) async throws {
 			received.withLock { $0.append(json) }
 			guard let frame = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return }
+			var answers: [Data] = []
 			if frame["op"] as? String == "view", let view = frame["v"] as? String, let pane = (frame["pane"] as? [String: Any])?["id"] as? String {
 				// A view that gives the window its size gets it, as tmux would.
 				let size = frame["sizes"] as? Bool == true ? (frame["columns"] as? Int, frame["rows"] as? Int) : (nil, nil)
 				for step in screens[pane] ?? [] {
 					var step = step.replacing("VIEW", with: view)
 					if case let (columns?, rows?) = size { step = step.replacing(/"size":\[\d+,\d+\]/, with: #""size":[\#(columns),\#(rows)]"#) }
-					yield(Data(step.utf8))
+					answers.append(Data(step.utf8))
 				}
 			} else if let id = frame["id"] as? String {
 				let data = frame["op"] as? String == "terminal" && frame["do"] as? String == "bindings" ? Scripted.bindings : "{}"
-				let answer = Data(#"{"t":"result","id":"\#(id)","data":\#(data)}"#.utf8)
-				let isHeld = held.withLock { held in
-					guard let op = frame["op"] as? String, held.ops.contains(op) else { return false }
-					held.answers.append(answer)
-					return true
-				}
-				if !isHeld { yield(answer) }
+				answers.append(Data(#"{"t":"result","id":"\#(id)","data":\#(data)}"#.utf8))
 			}
+			let isHeld = held.withLock { held in
+				guard let op = frame["op"] as? String, held.ops.contains(op) else { return false }
+				held.answers += answers
+				return true
+			}
+			if !isHeld { for answer in answers { yield(answer) } }
 		}
 
 		func receive() async throws -> Data {
