@@ -211,6 +211,7 @@ jobs:
             checks.log
             measure.log
             build-*.log
+            out/checks/
             out/measure/
           if-no-files-found: warn
 
