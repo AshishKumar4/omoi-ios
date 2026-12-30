@@ -1066,7 +1066,15 @@ import UniformTypeIdentifiers
 		guard Drafts.shared[key].text.components(separatedBy: words).count == 2, Drafts.shared[key].pictures.count == 1, Drafts.shared[key].note == nil, hub.prompts.count == 3 else {
 			return fail("same words", "the message field holds \"\(Drafts.shared[key].text)\" and \(Drafts.shared[key].pictures.count) pictures with the note \(Drafts.shared[key].note.map { "\"\($0)\"" } ?? "none"), and \(hub.prompts.count) messages went out")
 		}
+		// The open field shows its own color: nothing between it and the bubble paints a ground of its own.
+		var painted: [String] = []
+		var view = window.firstResponder as? NSView
+		while let one = view, !(one is NSTableView) {
+			if (one as? NSTextView)?.drawsBackground ?? (one as? NSClipView)?.drawsBackground ?? (one as? NSTextField)?.drawsBackground ?? false { painted.append("\(type(of: one))") }
+			view = one.superview
+		}
 		picture(window, "same-words")
+		guard painted.isEmpty else { return fail("same words", "the open field is painted over by \(painted)") }
 		print("check same words: ok")
 		return true
 	}

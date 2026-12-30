@@ -406,7 +406,7 @@ struct WaitingField: View {
 			do {
 				let isChanged = try await session.edit(submission, to: new)
 				text = nil
-				if !isChanged { outcome = "The agent has it already. Your change goes back into the message field." }
+				if !isChanged { outcome = "Too late: your change goes back into the message field." }
 			} catch {
 				let isHeld = session.outbox.contains { $0.submission == submission && $0.editing != nil }
 				let isGivenBack = session.editsNotTaken.contains { $0.submission == submission }
