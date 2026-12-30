@@ -113,6 +113,12 @@ public final class Session {
 	}
 	/// The next try of a message that could not be written down.
 	@ObservationIgnored private var again: Task<Void, Never>?
+	/// What came while the PC asked the session and answered from its file: a message on its way found in there arrived,
+	/// once the session itself answered.
+	@ObservationIgnored private var heard: [Entry] = []
+	/// The PC answered from the session's file and asks the session meanwhile (CONTRACT 3d): the conversation shows, the
+	/// user can write, and nothing is concluded of messages on their way until the session itself answers.
+	public var isAsking: Bool { status.asking == true }
 	/// The phone keeps a copy, which an empty conversation has to replace.
 	private var isKept = false
 	/// The folder it works in, as the list said: with its process, it names what was written before it knew its
@@ -149,8 +155,9 @@ public final class Session {
 
 	/// Opens the session, or continues after a lost connection with what is new since then.
 	func follow() async throws {
-		// The snapshot is applied in its place among the frames: a frame sent after it is never undone by it.
-		try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf), in: pid, opens: true) { [weak self] snapshot in
+		// The snapshot is applied in its place among the frames: a frame sent after it is never undone by it. Early: a busy
+		// session opens at once from its file; a PC without it answers as before.
+		try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf, early: true), in: pid, opens: true) { [weak self] snapshot in
 			self?.apply(snapshot)
 		}
 	}
@@ -253,10 +260,17 @@ public final class Session {
 		}
 		reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
 		leaf = snapshot.leaf ?? received.last?.id ?? leaf
-		arrived(received.filter { !known.contains($0.id) }, queued: queued)
-		// A snapshot after a break can hold the answer: the same as when it comes by itself.
-		answered(received.filter { !known.contains($0.id) })
-		settle(isAll: !snapshot.reset)
+		let new = heard + received.filter { !known.contains($0.id) }
+		if isAsking {
+			// From the file only: the line, and whether the session took what went out, come with its own answer.
+			heard = new
+		} else {
+			heard = []
+			arrived(new, queued: queued)
+			// A snapshot after a break can hold the answer: the same as when it comes by itself.
+			answered(new)
+			settle(isAll: !snapshot.reset)
+		}
 		isCurrent = true
 		save()
 		Task { await deliver() }

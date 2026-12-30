@@ -58,6 +58,9 @@ private struct FactList: View {
 					fact(status.model?.name ?? "–", detail: status.thinkingLevel.map { "thinks \($0.rawValue)" })
 					if let percent = status.contextPercent { gauge("Context", percent, detail: status.contextWindow.map { "of \(Int($0 / 1000))k" }) }
 					if let cost = status.cost { fact(cost.formatted(.currency(code: "USD").precision(.fractionLength(2))), detail: "so far") }
+					// As the terminal's status line tells it.
+					if let cache = status.cacheHitPercent { fact("\(cache.formatted(.number.precision(.fractionLength(0...1))))%", detail: "of the prompt from the cache") }
+					if session.isAsking { quiet("Asking the session; this is its file until it answers.") }
 					Button("Controls…") { workspace.asking = .controls(computer: computer.id, pid: session.pid) }.controlSize(.small)
 				}
 				section("Agents", count: agents.isEmpty ? nil : "\(agents.count { $0.isRunning }) of \(agents.count) working") {
