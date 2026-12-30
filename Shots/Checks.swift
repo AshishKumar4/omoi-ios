@@ -882,9 +882,9 @@ import UniformTypeIdentifiers
 		drag([at(60, line: 2), at(-30, line: 1)])
 		let (begin, stop) = (piece.index(at: CGPoint(x: 0, y: lines[1].midY)), piece.index(at: CGPoint(x: 60, y: lines[2].midY)))
 		expect("before the start of a line", NSRange(location: begin, length: stop - begin))
-		// Begun beside the text.
-		drag([at(piece.bounds.width + 30, line: 0), at(piece.bounds.width + 20, line: 0), at(60, line: 2)])
-		expect("begun beside the text", NSRange(location: ends[0], length: stop - ends[0]))
+		// Begun beside the text, to the left of it: to the right the scroller is near.
+		drag([at(-30, line: 0), at(-20, line: 0), at(60, line: 2)])
+		expect("begun beside the text", NSRange(location: 0, length: stop))
 
 		// What the drag began in scrolls away, and stays selected.
 		guard let first = shown().first else { return fail("select", "nothing shows to scroll from") }
