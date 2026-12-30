@@ -28,8 +28,7 @@ public actor Tailnet {
 	/// Where each step on the way to the PC is told, with how long it took.
 	private let note: (@Sendable (String) -> Void)?
 	private var node: TailscaleNode?
-	/// A start under way, and how many tries wait for it: it is given up only once none waits any more.
-	private var starting: (task: Task<URLSessionConfiguration, any Error>, waiters: Int)?
+	private var starting: Start?
 	/// The page the user was asked to open and has not finished.
 	private var page: URL?
 	/// The node started anew for tries that went unanswered, and no try came through since: another start would not
@@ -69,20 +68,12 @@ public actor Tailnet {
 	/// when a repair before brought no answer either, the node starts anew, once until a try with no miss before it.
 	public func configuration(misses: Int = 0) async throws -> URLSessionConfiguration {
 		// A start under way is joined, whatever it is for.
-		let task = starting?.task ?? Task { try await join(misses: misses) }
-		starting = (task, (starting?.waiters ?? 0) + 1)
-		defer { if starting?.task == task { starting = nil } }
+		let start = starting ?? Start(Task { try await join(misses: misses) })
+		starting = start
+		start.arrive()
+		defer { if starting === start { starting = nil } }
 		// A try is cancelled when another one came through: what it started must not undo that one's way.
-		return try await withTaskCancellationHandler { try await task.value } onCancel: {
-			Task { await self.giveUp(task) }
-		}
-	}
-
-	/// A try that waited for `task` was cancelled: the start goes on for the others, and stops once none waits.
-	private func giveUp(_ task: Task<URLSessionConfiguration, any Error>) {
-		guard let start = starting, start.task == task else { return }
-		starting = (task, start.waiters - 1)
-		if start.waiters == 1 { task.cancel() }
+		return try await withTaskCancellationHandler { try await start.task.value } onCancel: { start.depart() }
 	}
 
 	/// The app is in front again: a sign-in that is not through shows its page again.
@@ -129,13 +120,13 @@ public actor Tailnet {
 				exhausted = try await node.mend() == .repairedAgain && !restarted
 			}
 			if !running || exhausted {
+				await ask(nil)
 				// The node goes with every connection through it.
 				try Task.checkCancellation()
 				if exhausted {
 					restarted = true
 					log("restart misses=\(misses)")
 				}
-				await ask(nil)
 				try? await close()
 			}
 		}
@@ -177,6 +168,24 @@ public actor Tailnet {
 		return try TailscaleNode(
 			config: Configuration(hostName: name, path: folder.path(percentEncoded: false), authKey: nil, controlURL: kDefaultControlURL),
 			logger: note == nil && !Self.console ? nil : TailscaleLog(note: note, console: Self.console))
+	}
+}
+
+/// A start under way, and the tries that wait for it: it is given up the moment none waits any more.
+private final class Start: Sendable {
+	let task: Task<URLSessionConfiguration, any Error>
+	private let waiters = Mutex(0)
+
+	init(_ task: Task<URLSessionConfiguration, any Error>) { self.task = task }
+
+	func arrive() { waiters.withLock { $0 += 1 } }
+
+	/// A waiter was cancelled.
+	func depart() {
+		if waiters.withLock({ waiters in
+			waiters -= 1
+			return waiters == 0
+		}) { task.cancel() }
 	}
 }
 

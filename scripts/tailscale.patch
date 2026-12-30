@@ -20,10 +20,10 @@ index 0fa7286..6c6eb77 100644
  	golang.org/x/term v0.48.0 // indirect
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..f1f7bd6
+index 0000000..3f4f5bb
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,424 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -132,7 +132,9 @@ index 0000000..f1f7bd6
 +// peer answered since the dial began, and whether the way was repaired since
 +// the peer last answered.
 +type way struct {
-+	mu       sync.Mutex
++	mu sync.Mutex
++	// dials is how many dials began, the newest last.
++	dials    uint64
 +	peer     netip.Addr
 +	answered bool
 +	repaired bool
@@ -261,6 +263,10 @@ index 0000000..f1f7bd6
 +	began := time.Now()
 +	ctx, cancel := context.WithTimeout(ctx, dialPatience)
 +	defer cancel()
++	s.way.mu.Lock()
++	s.way.dials++
++	n := s.way.dials
++	s.way.mu.Unlock()
 +	to, err := s.peerAddr(ctx, addr)
 +	if err != nil {
 +		return nil, err
@@ -268,7 +274,10 @@ index 0000000..f1f7bd6
 +	if to.IsValid() {
 +		addr = to.String()
 +		s.way.mu.Lock()
-+		s.way.peer, s.way.answered = to.Addr(), false
++		// A dial that began while this one looked up its peer is the newer one.
++		if s.way.dials == n {
++			s.way.peer, s.way.answered = to.Addr(), false
++		}
 +		s.way.mu.Unlock()
 +		s.reach(ctx, to.Addr())
 +	}
