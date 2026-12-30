@@ -529,7 +529,7 @@ import UniformTypeIdentifiers
 			for step in 1...steps {
 				pull(list, by: -3)
 				said += "word\(step) and a few more of them to fill a line.\n\n"
-				remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+				remote.demo(11, reply: [(.text, said)])
 				window.displayIfNeeded()
 				RunLoop.main.run(until: .now + 0.02)
 				let off = clip.bounds.minY - (from - CGFloat(step) * 3)
@@ -567,7 +567,7 @@ import UniformTypeIdentifiers
 		func grow(_ words: Int) {
 			for word in 0..<words {
 				said += word % 8 == 7 ? "word\(word).\n\n" : "word\(word) "
-				remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+				remote.demo(11, reply: [(.text, said)])
 				// Every other word comes in the same frame as the next.
 				if word % 2 == 1 {
 					window.displayIfNeeded()
@@ -662,7 +662,7 @@ import UniformTypeIdentifiers
 				? "| file | before | after |\n|---|---|---|\n| resize.test.ts | \(step) s | 0.4 s |\n\n```swift\nlet pool = try await sharedPool()\n```\n\n"
 				: "Line \(step) of a reply that grows while it is read.\n\n"
 			let thinking = String(repeating: "It weighs the pool against a fresh one per test. ", count: 12)
-			remote.demo(11, reply: Session.Reply(demo: step < 20 ? [(.thinking, thinking), (.text, text)] : [(.text, text)]))
+			remote.demo(11, reply: step < 20 ? [(.thinking, thinking), (.text, text)] : [(.text, text)])
 		}
 		func working(todos: Bool) {
 			let list = todos ? #","todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]"# : ""
@@ -794,7 +794,7 @@ import UniformTypeIdentifiers
 			else { return fail("live", "message \(index + 80) of the stretch cannot be read") }
 			if message["role"] as? String == "assistant", let content = message["content"] as? [[String: Any]] {
 				// Its blocks as the reply writes them: what it thinks, what it says, the tools it calls.
-				let blocks: [(Session.Reply.Kind, String)] = content.compactMap { block in
+				let blocks: [(BlockKind, String)] = content.compactMap { block in
 					switch block["type"] as? String {
 					case "thinking": (block["thinking"] as? String).map { (.thinking, $0) }
 					case "text": (block["text"] as? String).map { (.text, $0) }
@@ -806,12 +806,12 @@ import UniformTypeIdentifiers
 				let parts = min(24, max(4, total / 150))
 				for part in 1...parts {
 					var left = total * part / parts
-					let shown: [(Session.Reply.Kind, String)] = blocks.compactMap { kind, text in
+					let shown: [(BlockKind, String)] = blocks.compactMap { kind, text in
 						guard left > 0 else { return nil }
 						defer { left -= text.count }
 						return (kind, String(text.prefix(left)))
 					}
-					remote.demo(11, reply: Session.Reply(demo: shown))
+					remote.demo(11, reply: shown)
 					// The owner sends a message while the reply grows: the list glides to the end meanwhile, and a resting
 					// hand touches the trackpad in the middle of that glide.
 					if part == 2, index % 40 == 20 { session.send("And keep the old behaviour for the leak test, round \(index).") }
@@ -1159,7 +1159,7 @@ import UniformTypeIdentifiers
 		}
 		let (first, second, third) = (session.outbox[0], session.outbox[1], session.outbox[2])
 		WaitingEdits.shared.asked = second.id
-		Task { _ = try? await session.takeBack(third.submission) }
+		Task { _ = try? await session.takeBack(third.id) }
 		guard waits(window, until: { session.outbox.count == 2 && Drafts.shared[key].text.contains(words) }) else {
 			return fail("same words", "taken back by its number, the third left \(session.outbox.count) waiting and the field holds \"\(Drafts.shared[key].text)\"")
 		}

@@ -24,9 +24,9 @@ private struct AgentPage: View {
 	let session: Session
 	let id: String
 	/// What the status told last: only the last ended agents stay in it, and one that leaves it keeps its page.
-	@State private var known: Wire.FollowAgent?
+	@State private var known: FollowAgent?
 
-	private var agent: Wire.FollowAgent? { session.status.agents?.first { $0.id == id } ?? known }
+	private var agent: FollowAgent? { session.status.agents?.first { $0.id == id } ?? known }
 
 	var body: some View {
 		VStack(spacing: 0) {
@@ -57,7 +57,7 @@ private struct AgentPage: View {
 		case .completed: "done"
 		case .failed: "failed"
 		case .aborted: "stopped"
-		default: agent.status.rawValue
+		case .pending, .running: "working"
 		}
 	}
 }
@@ -68,7 +68,7 @@ private struct AgentTranscript: View {
 	let session: Session
 	let id: String
 	/// As the status told it last.
-	let agent: Wire.FollowAgent?
+	let agent: FollowAgent?
 	@State private var entries: [Entry] = []
 	@State private var read = 0
 	@State private var message = ""

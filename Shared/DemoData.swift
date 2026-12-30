@@ -122,11 +122,11 @@
 			case "think":
 				remote.demo(
 					2, entries: "[\(past),{\"type\":\"message\",\"id\":\"t\",\"timestamp\":\"\(time(-14))\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Why did it get slow in the first place?\"}]}}]",
-					status: status(true), reply: Session.Reply(demo: [(.thinking, "**Looking at the history**\nThe pool moved into beforeAll in March, when the leak test was added. Before that, one global pool served every file")]), tools: [:])
+					status: status(true), reply: [(.thinking, "**Looking at the history**\nThe pool moved into beforeAll in March, when the leak test was added. Before that, one global pool served every file")], tools: [:])
 			case "write":
 				remote.demo(
 					2, entries: "[\(past),{\"type\":\"message\",\"id\":\"t\",\"timestamp\":\"\(time(-31))\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Why did it get slow in the first place?\"}]}}]",
-					status: status(true), reply: Session.Reply(demo: [(.thinking, "The history has the answer. I will look at when the pool moved."), (.text, "It was the leak test. Until March, one global pool served every file. The leak test needed a clean count of workers, so pool creation moved into `beforeAll`, and from then on **every file paid for its own**.\n\nNobody noticed, because the suite had only 40 files then and each pool took a")]), tools: [:])
+					status: status(true), reply: [(.thinking, "The history has the answer. I will look at when the pool moved."), (.text, "It was the leak test. Until March, one global pool served every file. The leak test needed a clean count of workers, so pool creation moved into `beforeAll`, and from then on **every file paid for its own**.\n\nNobody noticed, because the suite had only 40 files then and each pool took a")], tools: [:])
 			default:
 				remote.demo(2, entries: "[\(past)\(running)]", status: status(true), reply: nil, tools: ["g": "✓ resize keeps the aspect ratio\n✓ strips metadata\n212 of 340 passed"])
 			}

@@ -7,7 +7,7 @@ extension Remote {
 	var runningAgents: Int { sessions.reduce(0) { $0 + $1.runningAgents } }
 }
 
-extension Wire.FollowAgent {
+extension FollowAgent {
 	var isRunning: Bool { status == .running || status == .pending }
 }
 

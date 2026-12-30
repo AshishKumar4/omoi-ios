@@ -27,7 +27,7 @@ private final class LastingPC: Sendable {
 	func written(_ text: String) -> Int { state.withLock { $0.conversation.count { $0.role == "user" && $0.text == text } } }
 
 	/// It had the message before the app's end: taken, and maybe written down since.
-	func had(_ message: Pending, written: Bool) {
+	func had(_ message: KeptMessage, written: Bool) {
 		state.withLock { state in
 			let number = numbers ? message.submission : nil
 			if written { state.conversation.append(Written(id: "u-\(state.conversation.count)", role: "user", text: message.text, submission: number)) } else { state.taken.append((number, message.text)) }
@@ -61,7 +61,7 @@ private final class LastingPC: Sendable {
 				let from = max(0, end - 3)
 				return (Array(state.conversation[from..<end]), from > 0)
 			}
-			return [answer(id, #"{"entries":[\#(entries.map(json).joined(separator: ","))],"hasMore":\#(hasMore)}"#)]
+			return [answer(id, #"{"entries":[\#(entries.map(json).joined(separator: ","))],"leafId":null,"hasMore":\#(hasMore)}"#)]
 		case "prompt":
 			let text = command["message"] as? String ?? ""
 			let number = numbers ? command["submission"] as? String : nil
@@ -129,15 +129,29 @@ private enum Moment: CaseIterable {
 	case takenBackSeen
 }
 
+/// A message in the copy, in the words the apps keep it in.
+struct KeptMessage: Encodable {
+	var id = UUID().uuidString
+	var text = "fix the retry bug"
+	var images: [String] = []
+	var sent = false
+	var isNumbered = false
+	var isTaken = false
+	var isListed = false
+	var isTakenBack = false
+	var problem: String?
+	var submission: String { id }
+}
+
 /// The copy of a message as the app left it at that moment, with or without numbers in its session.
-private func kept(_ moment: Moment, numbers: Bool) -> Pending {
-	var message = Pending(text: "fix the retry bug")
+private func kept(_ moment: Moment, numbers: Bool) -> KeptMessage {
+	var message = KeptMessage()
 	switch moment {
 	case .typed: break
 	case .sentAndLost, .answerLost: (message.sent, message.isNumbered) = (true, numbers)
 	case .listed, .writtenMeanwhile, .writtenLongAgo, .takenBackMeanwhile:
 		(message.sent, message.isNumbered, message.isTaken, message.isListed) = (true, numbers, true, numbers)
-	case .takenBackSeen: message.takenBack()
+	case .takenBackSeen: (message.isTakenBack, message.problem) = (true, "Taken back at the terminal.")
 	}
 	return message
 }
@@ -159,18 +173,18 @@ private func kept(_ moment: Moment, numbers: Bool) -> Pending {
 		}
 		let name = "test-\(UUID().uuidString)"
 		let copy = LocalCopy(id: name)
-		let ready0 = try JSONDecoder().decode(Entry.self, from: Data(#"{"type":"message","id":"e0","message":{"role":"assistant","content":[{"type":"text","text":"Ready."}]}}"#.utf8))
-		copy.save(LocalCopy.Conversation(entries: [ready0], hasMore: false, leaf: "e0", outbox: [message]), of: "a")
-		await copy.flush()
+		let ready0 = #"{"type":"message","id":"e0","message":{"role":"assistant","content":[{"type":"text","text":"Ready."}]}}"#
+		let outbox = String(decoding: try JSONEncoder().encode([message]), as: UTF8.self)
+		try await copy.save(Data(#"{"entries":[\#(ready0)],"hasMore":false,"leaf":"e0","outbox":\#(outbox)}"#.utf8), of: "a")
 
 		let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","project":"/a","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#]) { pc.respond($0) }
 		let remote = computer(link, copy: name)
 		await remote.start()
 		try await until("the list") { remote.isCurrent }
 		let session = remote.session(7)
-		try await until("the follow, \(moment)") { session.isCurrent }
+		try await until("the follow, \(moment)") { session.conversation.isCurrent }
 		// Nothing more goes out by itself, and what waits for the PC is settled.
-		try await until("what goes out, \(moment)") { session.inFlight == nil && !session.isSending }
+		try await until("what goes out, \(moment)") { session.conversation.state.isSettled }
 		// The session writes down what it has.
 		link.give(pc.writes())
 		let outcome: (times: Int, asked: Bool) = switch (moment, numbers) {
@@ -180,12 +194,12 @@ private func kept(_ moment: Moment, numbers: Bool) -> Pending {
 		default: (1, false)
 		}
 		try? await until("the outcome, \(moment)", seconds: 10) {
-			let held = session.outbox.first { $0.text == message.text }
+			let held = session.conversation.outbox.first { $0.text == message.text }
 			return pc.written(message.text) == outcome.times && (held?.asks == true) == outcome.asked && (outcome.times == 0 || held == nil || held?.problem != nil)
 		}
 
 		let times = pc.written(message.text)
-		let held = session.outbox.first { $0.text == message.text }
+		let held = session.conversation.outbox.first { $0.text == message.text }
 		#expect(times <= 1, "twice in the conversation, \(moment), numbers: \(numbers)")
 		#expect(times == 1 || held != nil, "lost, \(moment), numbers: \(numbers)")
 		#expect(times == 0 || held == nil || held?.problem != nil, "in the conversation and still waiting, \(moment), numbers: \(numbers)")

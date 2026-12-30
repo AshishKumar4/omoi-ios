@@ -241,7 +241,7 @@ import SwiftUI
 		for word in 0..<120 {
 			said += word % 12 == 11 ? "word\(word).\n\n" : "word\(word) "
 			let start = CACurrentMediaTime()
-			remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+			remote.demo(11, reply: [(.text, said)])
 			RunLoop.main.run(mode: .default, before: .now)
 			window.displayIfNeeded()
 			CATransaction.flush()

@@ -71,7 +71,7 @@ struct ChatStage: View {
 				for change in changes {
 					keepsHere()(change.edit.text)
 					// A message taken back brings its pictures too; a change of words alone has none to bring.
-					keptPictures += change.edit.images ?? []
+					keptPictures += (change.edit.images ?? []).map(\.data)
 					session.forgetEditNotTaken(change.submission)
 				}
 			}
@@ -142,7 +142,7 @@ struct ChatStage: View {
 							HStack(spacing: 8) {
 								VStack(alignment: .trailing, spacing: 0.5) {
 									Text(session.status.model?.name ?? "").font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
-									Text(remote.isLate ? "reconnecting" : session.status.thinkingLevel?.rawValue ?? "").font(.system(size: 11.5, weight: .medium)).foregroundStyle(remote.isLate ? Color.attention : .of(.magenta2))
+									Text(remote.isLate ? "reconnecting" : session.status.thinkingLevel?.wire.rawValue ?? "").font(.system(size: 11.5, weight: .medium)).foregroundStyle(remote.isLate ? Color.attention : .of(.magenta2))
 								}
 								let used = session.status.contextPercent ?? 0
 								Ring(left: Double(100 - min(used, 100)), width: 3).frame(width: 23, height: 23)

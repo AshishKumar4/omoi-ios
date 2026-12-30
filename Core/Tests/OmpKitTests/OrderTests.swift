@@ -130,6 +130,29 @@ private func answering(_ conversations: [Int: String]) -> @Sendable (Data) -> [S
 	}
 }
 
+/// The copy of a conversation as the shared core wrote it on disk, in the format the apps before it wrote.
+struct Kept: Decodable {
+	struct Message: Decodable {
+		struct Change: Decodable { var text: String }
+		var id: String
+		var text: String
+		var isTaken: Bool?
+		var editing: Change?
+	}
+	struct Words: Decodable { var submission: String }
+	/// A change its cut entry could not tell of.
+	struct Open: Decodable { var edit: Message.Change }
+	var outbox: [Message]
+	var editsNotTaken: [Words]?
+	var editsUnsettled: [Open]?
+
+	/// As it was saved last, also while that is still being written.
+	init?(_ name: String, _ conversation: String) {
+		guard case .bytes(let bytes) = LocalCopy(id: name).found(conversation), let kept = try? JSONDecoder().decode(Kept.self, from: bytes) else { return nil }
+		self = kept
+	}
+}
+
 @MainActor func computer(_ link: HandLink, copy: String = "test-\(UUID().uuidString)") -> Remote {
 	Remote(name: "test", copy: copy, connection: Connection(watching: []) { link })
 }
@@ -145,9 +168,9 @@ private func answering(_ conversations: [Int: String]) -> @Sendable (Data) -> [S
 		let session = remote.session(7)
 		try await until("the follow") { !link.requests("follow").isEmpty }
 		link.give([followed(link.requests("follow")[0], in: 7, conversation: "a", entries: ["before"]), entry("after", in: 7)])
-		try await until("the snapshot") { session.isCurrent }
+		try await until("the snapshot") { session.conversation.isCurrent }
 		try await Task.sleep(for: .milliseconds(20))
-		#expect(session.entries.map(\.id) == ["before", "after"])
+		#expect(session.conversation.entries.map(\.id) == ["before", "after"])
 		await remote.forget()
 	}
 }
@@ -180,15 +203,15 @@ private final class Flag: Sendable {
 	let remote = Remote(name: "test", copy: "test-\(UUID().uuidString)", connection: Connection(watching: []) { try links.next() })
 	await remote.start()
 	let session = remote.session(7)
-	try await until("the session") { session.isCurrent }
+	try await until("the session") { session.conversation.isCurrent }
 	first.close()
-	try await until("the loss") { !session.isCurrent }
-	session.send("after the loss")
+	try await until("the loss") { !session.conversation.isCurrent }
+	session.conversation.send("after the loss")
 	try await until("the new list") { remote.isCurrent }
 	try await Task.sleep(for: .seconds(2))
 	listed.set()
 	second.give([sessions([(7, "a")])])
-	try await until("the session again") { session.isCurrent }
+	try await until("the session again") { session.conversation.isCurrent }
 	try await until("the message") { second.prompts == ["after the loss"] }
 	await remote.forget()
 }
@@ -198,8 +221,7 @@ private final class Flag: Sendable {
 @Test @MainActor func whatWaitsGoesOnceItsSessionIsListed() async throws {
 	let name = "test-\(UUID().uuidString)"
 	let copy = LocalCopy(id: name)
-	copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: [Pending(text: "kept")]), of: "late")
-	await copy.flush()
+	try await copy.save(Data(#"{"entries":[],"hasMore":false,"outbox":[{"id":"\#(UUID().uuidString)","text":"kept","images":[]}]}"#.utf8), of: "late")
 	let link = HandLink(first: [ready, sessions([])], respond: answering([1: "a", 2: "b", 3: "c", 4: "d", 5: "e", 6: "f", 8: "late"]))
 	let remote = computer(link, copy: name)
 	await remote.start()
@@ -207,7 +229,7 @@ private final class Flag: Sendable {
 	// Six newer ones are warmed first.
 	link.give([sessions([(1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e"), (6, "f"), (8, "late")])])
 	try await until("the kept message") { link.prompts == ["kept"] }
-	try await until("the copy with it taken") { copy.conversation("late")?.outbox.map(\.isTaken) == [true] }
+	try await until("the copy with it taken") { Kept(name, "late")?.outbox.map(\.isTaken) == [true] }
 	await remote.forget()
 }
 
@@ -218,18 +240,18 @@ private final class Flag: Sendable {
 	let remote = computer(link, copy: name)
 	await remote.start()
 	let session = remote.session(9)
-	try await until("the session") { session.isCurrent }
+	try await until("the session") { session.conversation.isCurrent }
 	// A folder where its file goes: nothing can be written there.
 	let file = LocalCopy(id: name).file(of: "c")
 	try FileManager.default.createDirectory(at: file.appending(path: "in the way"), withIntermediateDirectories: true)
-	session.send("not written down")
-	try await until("the try") { session.outbox.first?.waits != nil }
+	session.conversation.send("not written down")
+	try await until("the try") { session.conversation.outbox.first?.waits != nil }
 	#expect(link.prompts.isEmpty)
-	#expect(session.outbox.map(\.sent) == [false])
+	#expect(session.conversation.outbox.map(\.sent) == [false])
 	// It goes by itself once it can be written.
 	try FileManager.default.removeItem(at: file)
 	try await until("the message", seconds: 10) { link.prompts == ["not written down"] }
-	try await until("its end") { session.outbox.map(\.isTaken) == [true] }
+	try await until("its end") { session.conversation.outbox.map(\.isTaken) == [true] }
 	await remote.forget()
 }
 
@@ -252,19 +274,19 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	let remote = computer(link, copy: name)
 	await remote.start()
 	let session = remote.session(5)
-	try await until("the session") { session.isCurrent }
-	session.send("first words")
-	try await until("the wait") { session.outbox.first?.waits == .starting }
+	try await until("the session") { session.conversation.isCurrent }
+	session.conversation.send("first words")
+	try await until("the wait") { session.conversation.outbox.first?.isStarting == true }
 	let copy = LocalCopy(id: name)
 	await copy.flush()
 	#expect(link.prompts.isEmpty)
-	#expect(copy.startingNotes().map { "\($0.pid) \($0.folder ?? "") \($0.text)" } == ["5 /a first words"])
+	#expect(copy.startingNotes().map { "\($0.note.pid) \($0.note.folder ?? "") \($0.note.text)" } == ["5 /a first words"])
 
 	// Its conversation is known now.
 	link.give([#"{"s":5,"f":{"type":"status","status":{"sessionId":"n1"}}}"#])
 	try await until("the message") { link.prompts == ["first words"] }
 	// The PC took it; it stays on screen until the conversation shows it.
-	try await until("its end") { session.outbox.map(\.isTaken) == [true] }
+	try await until("its end") { session.conversation.outbox.map(\.isTaken) == [true] }
 	await copy.flush()
 	#expect(copy.startingNotes().isEmpty)
 	await remote.forget()
@@ -276,32 +298,32 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 @Test @MainActor func whatWasWrittenBeforeARestartIsADraft() async throws {
 	let name = "test-\(UUID().uuidString)"
 	let copy = LocalCopy(id: name)
-	copy.note(StartingNote(pid: 5, folder: "/a", messages: [Pending(text: "kept words")]))
-	copy.note(StartingNote(pid: 6, folder: "/gone", messages: [Pending(text: "for a new one")]))
+	for (pid, folder, text) in [(5, "/a", "kept words"), (6, "/gone", "for a new one")] {
+		copy.note(Data(#"{"pid":\#(pid),"folder":"\#(folder)","messages":[{"id":"\#(UUID().uuidString)","text":"\#(text)","images":[]}]}"#.utf8), of: pid)
+	}
 	await copy.flush()
 	let link = HandLink(first: [ready, starting.replacing(#""pid":5,"#, with: #""pid":5,"sessionId":"x","#)], respond: answering([5: "x"]))
 	let remote = computer(link, copy: name)
 	await remote.start()
 	try await until("the list") { remote.isCurrent }
 	let session = remote.session(5)
-	try await until("the session") { session.isCurrent }
-	#expect(session.draft?.text == "kept words" && session.outbox.isEmpty)
+	try await until("the session") { session.conversation.isCurrent }
 	#expect(remote.draftsForNewSessions.map(\.text) == ["for a new one"])
-	let draft = try #require(session.takeDraft())
-	#expect(draft.text == "kept words" && session.draft == nil)
+	let draft = try #require(session.conversation.takeDraft())
+	#expect(draft.text == "kept words" && session.conversation.outbox.isEmpty && session.conversation.takeDraft() == nil)
 	// Until it is sent or let go, a quit does not lose it, and it counts as not sent.
 	await copy.flush()
-	#expect(copy.startingNotes().map(\.pid).sorted() == [5, 6])
+	#expect(copy.startingNotes().map(\.note.pid).sorted() == [5, 6])
 	#expect(await remote.unsent() == 2)
 	// A command of a button is not the draft: its note stays.
-	session.send("/plan")
+	session.conversation.send("/plan")
+	await session.conversation.caughtUp()
 	await copy.flush()
-	#expect(copy.startingNotes().map(\.pid).sorted() == [5, 6])
+	#expect(copy.startingNotes().map(\.note.pid).sorted() == [5, 6])
 	// Sent from the composer, its note goes once the message is noted in its conversation in its place.
-	session.send(draft.text, isComposed: true)
-	await copy.flush()
-	#expect(copy.startingNotes().map(\.pid) == [6])
-	#expect(copy.conversation("x")?.outbox.map(\.text).contains("kept words") == true || link.prompts.contains("kept words"))
+	session.conversation.send(draft.text, isComposed: true)
+	try await until("its note goes") { copy.startingNotes().map(\.note.pid) == [6] }
+	#expect(Kept(name, "x")?.outbox.map(\.text).contains("kept words") == true || link.prompts.contains("kept words"))
 	await remote.forget()
 }
 
@@ -322,7 +344,7 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	try await Task.sleep(for: .seconds(3))
 	// After a refusal, once after 2 s, and none more before 2 + 4 s.
 	#expect(first <= 2 && link.sent(op: "open").count <= first + 1)
-	#expect(!session.isCurrent)
+	#expect(!session.conversation.isCurrent)
 	await remote.forget()
 }
 
@@ -344,47 +366,46 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	await remote.start()
 	try await until("the list") { remote.isCurrent }
 	let session = remote.session(7)
-	try await until("the follow") { session.isCurrent }
+	try await until("the follow") { session.conversation.isCurrent }
 	func sends(_ text: String) async throws {
 		let before = link.prompts.count
-		session.send(text, images: text.isEmpty ? [Data([1, 2, 3])] : [])
-		try await until("it goes out") { link.prompts.count == before + 1 && session.inFlight == nil }
+		session.conversation.send(text, images: text.isEmpty ? [Data([1, 2, 3])] : [])
+		try await until("it goes out") { link.prompts.count == before + 1 && session.conversation.state.isSettled }
 	}
 
 	// The PC has it, and the conversation does not: it stays, also on disk, and does not keep the session open.
 	try await sends("one")
-	#expect(session.outbox.map(\.text) == ["one"] && session.outbox[0].isTaken && !session.isSending)
-	await LocalCopy(id: copy).flush()
-	#expect(LocalCopy(id: copy).conversation("a")?.outbox.map(\.isTaken) == [true])
+	#expect(session.conversation.outbox.map(\.text) == ["one"] && session.conversation.outbox[0].isTaken && session.conversation.state.isSettled)
+	#expect(Kept(copy, "a")?.outbox.map(\.isTaken) == [true])
 	// Nothing told of it when the PC tells all anew, and it does not go out twice.
 	link.give([#"{"s":7,"f":{"type":"snapshot","snapshot":{"entries":[],"reset":false,"hasMore":false,"status":{"sessionId":"a"}}}}"#])
 	try await Task.sleep(for: .milliseconds(50))
-	#expect(session.outbox.map(\.text) == ["one"] && link.prompts == ["one"])
+	#expect(session.conversation.outbox.map(\.text) == ["one"] && link.prompts == ["one"])
 	link.give([user("u1", "one")])
-	try await until("its entry") { session.entries.last?.id == "u1" }
-	#expect(session.outbox.isEmpty)
+	try await until("its entry") { session.conversation.entries.last?.id == "u1" }
+	#expect(session.conversation.outbox.isEmpty)
 
 	// The line on the PC shows it from here on.
 	try await sends("two")
 	link.give([inLine("two")])
-	try await until("the line") { session.outbox.isEmpty }
+	try await until("the line") { session.conversation.outbox.isEmpty }
 
 	// In other words, as a template is: the answer tells that it is in there.
 	try await sends("/template three")
 	link.give([user("u3", "what the template says")])
-	try await until("its entry") { session.entries.last?.id == "u3" }
+	try await until("its entry") { session.conversation.entries.last?.id == "u3" }
 	link.give([entry("answer", in: 7)])
-	try await until("the answer") { session.outbox.isEmpty }
+	try await until("the answer") { session.conversation.outbox.isEmpty }
 
 	// Pictures only: no text finds it; the answer in a snapshot after a break ends it, as one that comes by itself.
 	try await sends("")
-	#expect(session.outbox.map(\.isTaken) == [true])
+	#expect(session.conversation.outbox.map(\.isTaken) == [true])
 	let pictures = #"{"type":"message","id":"u4","message":{"role":"user","content":[{"type":"image","data":"","mimeType":"image/jpeg"}]}}"#
 	link.give([#"{"s":7,"f":{"type":"snapshot","snapshot":{"entries":[\#(pictures),\#(message("after-pictures"))],"reset":false,"hasMore":false,"status":{"sessionId":"a"}}}}"#])
-	try await until("the answer in the snapshot") { session.outbox.isEmpty }
+	try await until("the answer in the snapshot") { session.conversation.outbox.isEmpty }
 
 	// A command never shows.
 	try await sends("/compact now")
-	#expect(session.outbox.isEmpty)
+	#expect(session.conversation.outbox.isEmpty)
 	LocalCopy(id: copy).remove()
 }

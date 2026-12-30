@@ -29,7 +29,7 @@ struct ControlsSheet: View {
 		}
 	}
 
-	private var status: Wire.FollowStatus { session.status }
+	private var status: FollowStatus { session.status }
 
 	/// - Parameter picksModel: opens at its list of models.
 	init(remote: Remote, session: Session, picksModel: Bool = false) {
@@ -132,24 +132,24 @@ struct ControlsSheet: View {
 	}
 
 	/// A step for each level the model has; more thinking fills more of them.
-	private func thinking(_ levels: [Wire.ConfiguredThinkingLevel]) -> some View {
+	private func thinking(_ levels: [ConfiguredThinkingLevel]) -> some View {
 		let current = levels.firstIndex { $0 == status.thinkingLevel }
 		return VStack(alignment: .leading, spacing: 11) {
 			HStack {
 				Heading("Thinking")
 				Spacer()
-				Text(status.thinkingLevel?.rawValue.capitalized ?? "").font(.text(14, .bold)).foregroundStyle(Color.of(.magenta2)).contentTransition(.opacity)
+				Text(status.thinkingLevel?.wire.rawValue.capitalized ?? "").font(.text(14, .bold)).foregroundStyle(Color.of(.magenta2)).contentTransition(.opacity)
 			}
 			HStack(spacing: 5) {
 				ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
-					Button { act("thinking") { try await run(Wire.Command.SetThinkingLevel(level: level)) } } label: {
+					Button { act("thinking") { try await run(Wire.Command.SetThinkingLevel(level: level.wire)) } } label: {
 						RoundedRectangle(cornerRadius: 9, style: .continuous)
 							.fill(index <= (current ?? -1) ? AnyShapeStyle(LinearGradient(colors: [.of(.magenta2), .of(.magenta)], startPoint: .top, endPoint: .bottom).opacity(0.35 + 0.65 * Double(index + 1) / Double(levels.count))) : AnyShapeStyle(Color.ink.opacity(0.1)))
 							.frame(height: 42)
 							.contentShape(.rect)
 					}
 					.buttonStyle(.plain)
-					.accessibilityLabel(level.rawValue)
+					.accessibilityLabel(level.wire.rawValue)
 					.accessibilityAddTraits(index == current ? .isSelected : [])
 				}
 			}

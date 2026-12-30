@@ -22,12 +22,12 @@ public struct Turn: Identifiable, Hashable, Sendable {
 	/// What happened beside the model's own work.
 	public struct Event: Identifiable, Hashable, Sendable {
 		public enum Kind: Hashable, Sendable {
-			case jobs([Facts.Job])
+			case jobs([Job])
 			/// An agent is done, and what it wrote.
-			case report(Facts.Job)
+			case report(Job)
 			case message(from: String, text: String)
-			case advice([Entry.Notice.Note])
-			case files([Entry.Notice.File])
+			case advice([NoticeNote])
+			case files([NoticeFile])
 			case compacted(summary: String)
 			case model(String)
 			case thinking(String)
@@ -61,38 +61,20 @@ public struct Turn: Identifiable, Hashable, Sendable {
 
 	public var steps: [Step] { work.compactMap { if case .step(let step) = $0 { step } else { nil } } }
 
+	/// The turns of `entries`, in order. A tool's result ends its call wherever that stands, in its own turn or an earlier
+	/// one.
 	public static func turns(of entries: [Entry]) -> [Turn] {
-		var building = Building()
-		building.add(entries)
-		return building.turns
-	}
+		/// Where the last call of each number stands: a result belongs to the call before it.
+		var calls: [String: (turn: Int, item: Int)] = [:]
+		var turns: [Turn] = []
+		func add(_ item: Work) { turns[turns.count - 1].work.append(item) }
 
-	/// Turns built as entries come: an entry added after the others is read once, whatever came before it. A tool's
-	/// result ends its call wherever that stands, in its own turn or an earlier one.
-	public struct Building: Sendable {
-		public private(set) var turns: [Turn] = []
-		/// Where each call stands, by its id.
-		private var calls: [String: Place] = [:]
-
-		private struct Place: Sendable {
-			var turn: Int
-			var item: Int
-		}
-
-		public init() {}
-
-		public mutating func add(_ entries: some Sequence<Entry>) {
-			for entry in entries { add(entry) }
-		}
-
-		private mutating func add(_ item: Work) { turns[turns.count - 1].work.append(item) }
-
-		public mutating func add(_ entry: Entry) {
+		for entry in entries {
 			let role = entry.message?.role
 			if role == "user" {
-				let prompt = Prompt(text: entry.text, images: entry.blocks.count { $0.type == "image" })
+				let prompt = Prompt(text: entry.text, images: entry.blocks.count { $0.kind == "image" })
 				turns.append(Turn(id: entry.id, prompt: prompt, startedAt: entry.date))
-				return
+				continue
 			}
 			if turns.isEmpty { turns.append(Turn(id: entry.id, startedAt: entry.date)) }
 			if let date = entry.date { turns[turns.count - 1].endedAt = date }
@@ -100,16 +82,16 @@ public struct Turn: Identifiable, Hashable, Sendable {
 				turns[turns.count - 1].cost += entry.message?.cost ?? 0
 				for (index, block) in entry.blocks.enumerated() {
 					let id = "\(entry.id).\(index)"
-					switch block.type {
+					switch block.kind {
 					case "thinking":
 						let text = (block.thinking ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-						if !text.isEmpty { add(.thought(id: id, text: text, elided: block.elided ?? 0)) }
+						if !text.isEmpty { add(.thought(id: id, text: text, elided: Int(block.elided ?? 0))) }
 					case "text":
 						if let text = block.text, !text.allSatisfy(\.isWhitespace) { add(.said(id: id, text: text.trimmingCharacters(in: .whitespacesAndNewlines))) }
 					case "toolCall":
 						// The time of a message in parts is when its last part was written.
 						let step = Step(call: block, id: id, in: entry.id, at: entry.id.contains("#") ? nil : entry.date)
-						calls[step.call] = Place(turn: turns.count - 1, item: turns[turns.count - 1].work.count)
+						calls[step.call] = (turns.count - 1, turns[turns.count - 1].work.count)
 						add(.step(step))
 					default: break
 					}
@@ -121,6 +103,24 @@ public struct Turn: Identifiable, Hashable, Sendable {
 			}
 			for event in Event.events(of: entry) { add(.event(event)) }
 		}
+		return turns
+	}
+
+	/// The turn the shared core says stands at `bounds`: its own entries, and the results of its calls that came in later
+	/// turns. The same as `turns(of:)` makes of all of them, for this one alone.
+	public static func turn(at bounds: TurnBounds, of entries: [Entry]) -> Turn {
+		let first = Int(bounds.first)
+		var turn = turns(of: Array(entries[first..<first + Int(bounds.count)]))[0]
+		for at in bounds.results {
+			let result = entries[Int(at)]
+			guard let call = result.message?.toolCallId,
+				let item = turn.work.lastIndex(where: { if case .step(let step) = $0 { step.call == call } else { false } }),
+				case .step(var step) = turn.work[item]
+			else { continue }
+			step.end(with: result)
+			turn.work[item] = .step(step)
+		}
+		return turn
 	}
 }
 
@@ -128,12 +128,12 @@ extension Turn.Event {
 	/// The events an entry tells of; most entries tell of none.
 	fileprivate static func events(of entry: Entry) -> [Self] {
 		if let jobs = entry.notice?.jobs, !jobs.isEmpty {
-			let reports = jobs.filter { $0.type == "task" }.enumerated().map { Self(id: "\(entry.id).\($0.offset)", kind: .report($0.element)) }
-			let rest = jobs.filter { $0.type != "task" }
+			let reports = jobs.filter { $0.kind == "task" }.enumerated().map { Self(id: "\(entry.id).\($0.offset)", kind: .report($0.element)) }
+			let rest = jobs.filter { $0.kind != "task" }
 			return reports + (rest.isEmpty ? [] : [Self(id: "\(entry.id).jobs", kind: .jobs(rest))])
 		}
 		let kind: Kind?
-		switch (entry.type, entry.message?.role) {
+		switch (entry.kind, entry.message?.role) {
 		case ("compaction", _), ("branch_summary", _): kind = .compacted(summary: entry.summary ?? "")
 		case ("model_change", _): kind = entry.model.map { .model($0) }
 		case ("thinking_level_change", _): kind = entry.thinkingLevel.map { .thinking($0) }

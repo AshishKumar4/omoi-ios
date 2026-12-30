@@ -77,7 +77,7 @@ struct Dock: View {
 			// Every message in line once, in order, by its number where it has one: a row and its field stay with their message.
 			// A message of this app's waits in its place in the conversation, where it is changed and taken back; here are
 			// the others: another client's, or one typed at the terminal.
-			ForEach(WaitingLine.Line.all(in: status, ours: Set(session.outbox.map(\.submission)))) { WaitingLine(line: $0, session: session) }
+			ForEach(WaitingLine.Line.all(in: status, ours: Set(session.outbox.map(\.id)))) { WaitingLine(line: $0, session: session) }
 			if !agents.isEmpty || done < tasks.count || !changes.isEmpty {
 				ScrollView(.horizontal) {
 					HStack(spacing: 7) {
@@ -121,7 +121,7 @@ struct Dock: View {
 }
 
 struct RetryBanner: View {
-	let retry: Wire.FollowRetry
+	let retry: FollowRetry
 
 	var body: some View {
 		HStack(spacing: 10) {
@@ -189,7 +189,7 @@ struct WaitingLine: View {
 		var label: String { queue == .steering ? "Next" : "After this" }
 
 		/// The numbered line where the PC tells it, without this app's own (`ours`); else the two lines of whole texts.
-		static func all(in status: Wire.FollowStatus, ours: Set<String>) -> [Line] {
+		static func all(in status: FollowStatus, ours: Set<String>) -> [Line] {
 			if let waiting = status.waiting {
 				return waiting.enumerated().compactMap { place, line in
 					guard line.submission.map({ !ours.contains($0) }) ?? true else { return nil }

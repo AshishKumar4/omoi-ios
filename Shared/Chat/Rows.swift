@@ -163,7 +163,7 @@ private struct WorkRow: View {
 					let kind = (running ?? steps.last)?.kind
 					Image(systemName: kind?.icon ?? "bubble.left.fill").font(.system(size: 11.5, weight: .bold)).foregroundStyle(kind?.color ?? .of(.magenta)).frame(width: 17)
 					if let running { Shimmer { Text(running.title).foregroundStyle(Color.ink) } } else { Text(items.summary).foregroundStyle(Color.quiet) }
-					if !changes.isEmpty { Delta(added: changes.reduce(0) { $0 + $1.added }, removed: changes.reduce(0) { $0 + $1.removed }) }
+					if !changes.isEmpty { Delta(added: changes.reduce(0) { $0 + Int($1.added) }, removed: changes.reduce(0) { $0 + Int($1.removed) }) }
 					if failed > 0 { Text("\(failed) failed").foregroundStyle(Color.bad) }
 					if let start = running?.startedAt { Clock(since: start).font(.mono(12)).foregroundStyle(Color.faint) } else if running == nil, let seconds = steps.seconds { Text(Clock.span(seconds)).font(.mono(12)).foregroundStyle(Color.faint) }
 				}
@@ -217,7 +217,7 @@ private struct ItemRow: View {
 					if let face { Face(name: face, size: 18) } else { Image(systemName: step?.failed == true ? "xmark" : icon).font(.system(size: 11.5, weight: .bold)).foregroundStyle(step?.failed == true ? .bad : color).frame(width: 17) }
 					if step?.isRunning == true { Shimmer { Text(title).foregroundStyle(Color.ink) } } else { Text(title).font(step?.command == nil ? .text(14, .medium) : .mono(12.5)).foregroundStyle(face.map { Color.own($0) } ?? (isOpen ? .ink : .quiet)) }
 					if let detail { Text(detail).font(.text(14)).foregroundStyle(Color.faint) }
-					if let changes = step?.facts.changes, !changes.isEmpty { Delta(added: changes.reduce(0) { $0 + $1.added }, removed: changes.reduce(0) { $0 + $1.removed }) }
+					if let changes = step?.facts.changes, !changes.isEmpty { Delta(added: changes.reduce(0) { $0 + Int($1.added) }, removed: changes.reduce(0) { $0 + Int($1.removed) }) }
 					if let step { StepTime(step: step) }
 				}
 			}
@@ -317,7 +317,7 @@ private struct AskedRow: View {
 		let answers = step.facts.answers ?? []
 		let asked = step.arguments["questions"]?.array?.compactMap { $0["question"]?.string } ?? []
 		VStack(alignment: .leading, spacing: 9) {
-			ForEach(Array((answers.isEmpty ? asked.map { Facts.Answer(question: $0, answer: nil) } : answers).enumerated()), id: \.offset) { _, answer in
+			ForEach(Array((answers.isEmpty ? asked.map { QuestionAnswer(question: $0, answer: nil) } : answers).enumerated()), id: \.offset) { _, answer in
 				VStack(alignment: .leading, spacing: 4) {
 					Text(answer.question ?? "").font(.text(15)).foregroundStyle(Color.quiet)
 					if let given = answer.answer { Text(given).font(.text(15.5, .semibold)).foregroundStyle(Color.accent) } else if step.isRunning || step.failed { Text(step.isRunning ? "Waits for your answer" : "Not answered").font(.text(14, .semibold)).foregroundStyle(Color.attention) }
@@ -417,7 +417,7 @@ private struct StepDetail: View {
 		}
 	}
 
-	private func sources(_ sources: [Facts.Source]) -> some View {
+	private func sources(_ sources: [Source]) -> some View {
 		ForEach(Array(sources.enumerated()), id: \.offset) { _, source in
 			Button { if let url = URL(string: source.url ?? "") { openURL(url) } } label: {
 				VStack(alignment: .leading, spacing: 1) {
@@ -481,7 +481,7 @@ extension Step {
 
 /// A file and what changed in it.
 struct FileChange: View {
-	let change: Facts.Change
+	let change: FileEdit
 	let limit: Int?
 
 	var body: some View {
@@ -491,7 +491,7 @@ struct FileChange: View {
 				Text(parts.last ?? "file").font(.mono(13, .semibold)).foregroundStyle(Color.ink)
 				Text(parts.dropLast().suffix(2).joined(separator: "/")).font(.mono(11.5)).foregroundStyle(Color.faint).truncationMode(.head)
 				Spacer(minLength: 0)
-				Delta(added: change.added, removed: change.removed)
+				Delta(added: Int(change.added), removed: Int(change.removed))
 			}
 			.lineLimit(1)
 			DiffView(change: change, limit: limit).background(Color.card).clipShape(.rect(cornerRadius: 9, style: .continuous))
@@ -514,7 +514,7 @@ struct TodoBar: View {
 
 struct TodoLine: View {
 	let text: String
-	let status: Wire.TodoStatus
+	let status: TodoStatus
 
 	var body: some View {
 		HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -541,12 +541,12 @@ struct TightLabel: LabelStyle {
 
 /// The reply as it is written, in the order it is written.
 struct LiveReply: View {
-	let reply: Session.Reply
+	let reply: Reply
 
 	private enum Piece: Identifiable {
-		case words(Session.Reply.Block)
-		case calls([Session.Reply.Block])
-		var id: Int {
+		case words(ReplyBlock)
+		case calls([ReplyBlock])
+		var id: UInt32 {
 			switch self {
 			case .words(let block): block.id
 			case .calls(let blocks): blocks[0].id
@@ -574,7 +574,7 @@ struct LiveReply: View {
 		}
 	}
 
-	private func calls(_ blocks: [Session.Reply.Block], isLast: Bool) -> some View {
+	private func calls(_ blocks: [ReplyBlock], isLast: Bool) -> some View {
 		let call = blocks[blocks.count - 1]
 		let kind = Step.Kind(tool: call.tool ?? "")
 		return HStack(spacing: 8) {

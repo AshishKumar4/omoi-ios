@@ -64,7 +64,7 @@ private struct SessionAgents: View {
 }
 
 private struct AgentCard: View {
-	let agent: Wire.FollowAgent
+	let agent: FollowAgent
 
 	var body: some View {
 		let color = Color.own(agent.id)
@@ -76,7 +76,7 @@ private struct AgentCard: View {
 					Spacer(minLength: 0)
 					if agent.isRunning, let started = agent.startedAt { Elapsed(since: started).font(.mono(12.5, .semibold)).foregroundStyle(color) } else {
 						Image(systemName: agent.status == .completed ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(agent.status == .completed ? Color.good : .bad)
-						if let seconds = agent.seconds { Text(Clock.span(seconds)).font(.mono(12.5)).foregroundStyle(Color.faint) }
+						if let seconds = agent.seconds { Text(Clock.span(Int(seconds))).font(.mono(12.5)).foregroundStyle(Color.faint) }
 					}
 				}
 				if let task = agent.task { Text(task).font(.text(14.5)).foregroundStyle(Color.ink).lineLimit(2) }
@@ -117,7 +117,7 @@ private struct AgentTranscript: View {
 	@State private var problem: String?
 	@Environment(\.dismiss) private var dismiss
 
-	private var agent: Wire.FollowAgent? { session.status.agents?.first { $0.id == id } }
+	private var agent: FollowAgent? { session.status.agents?.first { $0.id == id } }
 	private var isRunning: Bool { agent?.isRunning ?? false }
 
 	var body: some View {

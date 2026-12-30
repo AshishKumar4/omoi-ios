@@ -354,7 +354,7 @@ extension Data {
 
 	/// Words that did not go into its message field, after what is there: a change that came too late with a word of why,
 	/// a message taken back in time without one, as there is nothing to say then.
-	func keep(_ text: String, pictures: [Data] = [], why: Session.EditNotTaken.Why = .late) {
+	func keep(_ text: String, pictures: [Data] = [], why: Why = .late) {
 		draft.text = [draft.text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
 		draft.pictures += pictures.compactMap(Drafts.Picture.init)
 		if why == .late { draft.note = Self.late }

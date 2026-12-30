@@ -12,7 +12,7 @@ private func call(_ id: String, _ name: String = "bash") -> String { #"{"type":"
 private func result(_ entryId: Int, of id: String) -> String { entry(entryId, "toolResult", text("ok"), more: #","toolCallId":"\#(id)","toolName":"bash""#) }
 
 private func rows(_ lines: [String], isWorking: Bool) throws -> [Row] {
-	Row.rows(of: Turn.turns(of: try JSONDecoder().decode([Entry].self, from: Data("[\(lines.joined(separator: ","))]".utf8))), isWorking: isWorking)
+	Row.rows(of: Turn.turns(of: try lines.map { try readEntry(json: Data($0.utf8)) }), isWorking: isWorking)
 }
 
 /// Each row in a word: what is said, whole; a phase with the number of its steps, and of its thoughts and remarks.

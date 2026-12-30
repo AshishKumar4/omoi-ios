@@ -64,6 +64,8 @@ public final class Remote {
 	@ObservationIgnored private var waiting: Set<String> = []
 	/// What was written for sessions that did not know their conversation yet, before the app ended: drafts now.
 	public private(set) var notes: [StartingNote]
+	/// Each note's bytes, by its process: the core restores a draft from them.
+	@ObservationIgnored private var noted: [Int64: Data] = [:]
 
 	/// - Parameter copy: names what this device keeps of the computer.
 	public init(name: String, copy id: String, connection: Connection, pc: PairedPC? = nil) {
@@ -73,7 +75,9 @@ public final class Remote {
 		copy = LocalCopy(id: id)
 		seen = copy.seen()
 		returns = copy.returns()
-		notes = copy.startingNotes()
+		let kept = copy.startingNotes()
+		notes = kept.map(\.note)
+		noted = Dictionary(kept.map { ($0.note.pid, $0.bytes) }, uniquingKeysWith: { _, last in last })
 		show(copy.sessions())
 		let events = connection.events
 		listening = Task { [weak self] in
@@ -101,13 +105,12 @@ public final class Remote {
 	public func stop() async { await connection.stop() }
 	/// Keeps everything on the phone, as before it sleeps.
 	public func save() async {
-		for session in open.values { session.save() }
 		copy.save(sessions)
 		await copy.flush()
 	}
 	/// The owner is back: what the lock kept closed can be read, and the connection may have died meanwhile.
 	public func check() async {
-		for session in Array(open.values) + [warmed].compactMap({ $0 }) { session.openClosedCopy() }
+		for session in Array(open.values) + [warmed].compactMap({ $0 }) { session.conversation.unlocked() }
 		findWaiting()
 		await connection.check()
 	}
@@ -196,16 +199,24 @@ public final class Remote {
 				guard open[session.pid] == nil else { continue }
 				let kept = made(session.pid, session.sessionId)
 				warmed = kept
-				kept.isFollowed = true
-				do { try await kept.follow() } catch LinkError.disconnected {} catch { kept.refused() }
-				kept.isFollowed = false
+				// Until its follow ended, and what it brought is applied.
+				await withCheckedContinuation { done in
+					let ended = kept.platform.followEnded
+					kept.platform.followEnded = { answered in
+						ended(answered)
+						kept.platform.followEnded = ended
+						done.resume()
+					}
+					kept.conversation.follow()
+				}
+				await kept.conversation.caughtUp()
 				warmed = nil
 				// Unless it was opened for real meanwhile, and goes on as any open one; or has something to send first.
 				guard open[session.pid] == nil else {
 					if let opened = open[session.pid] { follow(opened) }
 					continue
 				}
-				if kept.isSending, kept.isCurrent { open[session.pid] = kept } else { await connection.close(session.pid) }
+				if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[session.pid] = kept } else { await connection.close(session.pid) }
 			}
 		}
 	}
@@ -235,8 +246,7 @@ public final class Remote {
 	}
 
 	private func letGo(_ session: Session) async {
-		guard !session.isOnScreen, !session.isSending, open[session.pid] === session else { return }
-		session.save()
+		guard !session.isOnScreen, session.conversation.state.isSettled, open[session.pid] === session else { return }
 		open[session.pid] = nil
 		await connection.close(session.pid)
 	}
@@ -244,21 +254,43 @@ public final class Remote {
 	private func made(_ pid: Int, _ sessionId: String?) -> Session {
 		let session = Session(pid: pid, sessionId: sessionId, connection: connection, copy: copy)
 		session.folder = list[pid]?.project
-		session.hasSent = { [weak self, weak session] in if let session { await self?.letGo(session) } }
+		session.conversation.setTakesMessages(list[pid]?.controllable == true)
+		session.platform.mayFollow = { [weak self, weak session] in
+			guard let self, let session else { return false }
+			return self.warmed === session || self.mayFollow(session)
+		}
+		session.platform.followEnded = { [weak self, weak session] answered in
+			// Broken while this connection still counts as live: the next follow waits.
+			guard let self, let session, !answered, self.isCurrent else { return }
+			session.conversation.refused()
+		}
+		letGoOnceSettled(session)
 		return session
+	}
+
+	/// A session that is not on screen is let go once nothing of it is on its way out or waits to go.
+	private func letGoOnceSettled(_ session: Session) {
+		withObservationTracking { _ = session.conversation.state.isSettled } onChange: { [weak self, weak session] in
+			Task { @MainActor in
+				guard let self, let session else { return }
+				if session.conversation.state.isSettled { await self.letGo(session) }
+				self.letGoOnceSettled(session)
+			}
+		}
 	}
 
 	/// What was written in this process and folder before a restart goes to its composer, once it is opened and its
 	/// folder known.
 	private func claimDraft(_ session: Session) {
-		guard session.draft == nil, let folder = session.folder, let at = notes.firstIndex(where: { $0.pid == session.pid && $0.folder == folder }) else { return }
-		session.restore(notes.remove(at: at))
+		guard let folder = session.folder, let at = notes.firstIndex(where: { Int($0.pid) == session.pid && $0.folder == folder }) else { return }
+		let note = notes.remove(at: at)
+		if let bytes = noted.removeValue(forKey: note.pid) { _ = session.conversation.restore(bytes) }
 	}
 
 	/// Drafts of before a restart whose session is not in the list any more: each can start a new session in its folder.
 	public var draftsForNewSessions: [StartingNote] {
 		guard isCurrent else { return [] }
-		return notes.filter { note in !list.values.contains { $0.pid == note.pid && $0.project == note.folder } }
+		return notes.filter { note in !list.values.contains { $0.pid == Int(note.pid) && $0.project == note.folder } }
 	}
 
 	/// Starts a session in a folder and writes it the first message once it can take it; answers its process.
@@ -267,7 +299,7 @@ public final class Remote {
 		// It shows in the list once it can be opened.
 		for _ in 0..<100 {
 			if sessions.contains(where: { $0.pid == pid && $0.controllable }) {
-				session(pid).send(message, images: images)
+				session(pid).conversation.send(message, images: images)
 				return pid
 			}
 			try await Task.sleep(for: .milliseconds(200))
@@ -278,7 +310,8 @@ public final class Remote {
 	/// A draft of before a restart that the user let go, or that started its new session.
 	public func discard(_ note: StartingNote) {
 		notes.removeAll { $0 == note }
-		copy.removeNote(of: note.pid)
+		noted[note.pid] = nil
+		copy.removeNote(of: Int(note.pid))
 	}
 
 	/// Hands a report of iOS about a crash or a hang to the PC. It stays on the phone until the PC has it.
@@ -315,10 +348,10 @@ public final class Remote {
 	/// Messages written and kept here that have not reached the computer: in open sessions, in kept copies, and written
 	/// while a session started.
 	public func unsent() async -> Int {
-		let inOpen = open.values.reduce(0) { $0 + $1.outbox.count + $1.heldMessages }
-		let openFiles = Set(open.values.compactMap { $0.sessionId.map(copy.name(of:)) })
+		let inOpen = open.values.reduce(0) { $0 + $1.conversation.outbox.count + Int($1.conversation.state.heldMessages) }
+		let openFiles = Set(open.values.compactMap { $0.conversation.sessionId.map(copy.name(of:)) })
 		let kept = await copy.waiting().subtracting(openFiles).count
-		return inOpen + kept + notes.reduce(0) { $0 + $1.messages.count }
+		return inOpen + kept + notes.reduce(0) { $0 + Int($1.messages) }
 	}
 
 	/// Removes everything this phone kept of the PC.
@@ -384,20 +417,20 @@ public final class Remote {
 	private func followOn(_ session: Session) {
 		let pid = session.pid
 		if list[pid] != nil {
-			session.hasEnded = false
+			session.conversation.setEnded(false)
 			follow(session)
-		} else if let id = session.sessionId, let next = list.values.first(where: { $0.sessionId == id })?.pid, open[next] == nil {
+		} else if let id = session.conversation.sessionId, let next = list.values.first(where: { $0.sessionId == id })?.pid, open[next] == nil {
 			open[pid] = nil
 			open[next] = session
 			successors[pid] = (next, id)
 			successors[next] = nil
-			session.pid = next
-			session.hasEnded = false
+			session.conversation.moved(to: Int64(next))
+			session.conversation.setEnded(false)
 			follow(session)
 		} else {
 			Task {
 				try? await Task.sleep(for: .seconds(4))
-				if isCurrent, list[session.pid] == nil { session.hasEnded = true }
+				if isCurrent, list[session.pid] == nil { session.conversation.setEnded(true) }
 			}
 		}
 	}
@@ -408,27 +441,16 @@ public final class Remote {
 	///
 	/// A follow that did not take is tried again after a wait that doubles each time, up to half a minute: refused or
 	/// closed by the computer (one that has as many sessions open for this app as it allows), broken while this
-	/// connection still counts as live, or answered and closed before the session told anything. A follow counts as taken
-	/// once the session tells something after its answer (`Session.receive`), and only then does the wait start over:
-	/// following again at once went round and round, at the speed of the link, after a follow that kept ending.
+	/// connection still counts as live, or answered and closed before the session told anything. The wait is the shared
+	/// core's: a follow counts as taken once the session tells something after its answer, and only then does it start
+	/// over. One this rule does not let go now sets no wait, and goes once the list lets it.
 	private func follow(_ session: Session) {
-		guard open[session.pid] === session, isCurrent, list[session.pid] != nil, !session.isCurrent, !session.isFollowed else { return }
-		session.isFollowed = true
-		Task {
-			if let notBefore = session.notBefore { try? await Task.sleep(until: notBefore) }
-			if open[session.pid] === session, isCurrent, list[session.pid] != nil, !session.isCurrent {
-				do {
-					try await session.follow()
-					// Answered, and not followed any more already.
-					if !session.isCurrent { session.refused() }
-				} catch LinkError.disconnected {
-					// The next connection's list follows it again; while this one still counts as live, after a wait.
-					if isCurrent { session.refused() }
-				} catch { session.refused() }
-			}
-			session.isFollowed = false
-			follow(session)
-		}
+		guard mayFollow(session) else { return }
+		session.conversation.follow()
+	}
+
+	private func mayFollow(_ session: Session) -> Bool {
+		open[session.pid] === session && isCurrent && list[session.pid] != nil && !session.isCurrent
 	}
 
 	private func receive(_ event: Connection.Event) {
@@ -443,7 +465,7 @@ public final class Remote {
 				for screen in Array(screens.values) { screen.connected() }
 			} else {
 				isCurrent = false
-				for session in open.values { session.lostConnection() }
+				for session in open.values { session.conversation.lostConnection() }
 				for screen in screens.values { screen.disconnected() }
 			}
 		case .ready(let ready):
@@ -474,22 +496,25 @@ public final class Remote {
 				deliverReports()
 			}
 			for session in open.values {
-				// A session opened before the list came learns its folder now.
-				if let folder = list[session.pid]?.project { session.folder = folder }
+				// A session opened before the list came learns its folder now, and whether it takes messages.
+				if let listed = list[session.pid] {
+					session.folder = listed.project
+					session.conversation.setTakesMessages(listed.controllable)
+				}
 				if session.isOnScreen { claimDraft(session) }
 				followOn(session)
 			}
 			deliverWaiting()
 			copy.save(sessions)
 		// What comes after a snapshot is for the session being brought up to date as well.
-		case .frame(let pid, let frame): (open[pid] ?? warmed.flatMap { $0.pid == pid ? $0 : nil })?.receive(frame)
+		case .message(let pid, let message): (open[pid] ?? warmed.flatMap { $0.pid == pid ? $0 : nil })?.conversation.read(message)
 		case .answered(let answered): answered()
 		case .closed(let pid):
 			guard let session = open[pid] else { return }
-			session.interrupted()
+			session.conversation.interrupted()
 			// The computer stopped following it: the next follow waits, longer each time unless the session told something
 			// in between. A follow on its way hears it too.
-			session.refused()
+			session.conversation.refused()
 			follow(session)
 		}
 	}

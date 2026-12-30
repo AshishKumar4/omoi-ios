@@ -269,7 +269,7 @@ extension EnvironmentValues {
 
 	/// The newest message the PC holds opens, if there is one.
 	func askLast(in session: Session) -> Bool {
-		guard let last = session.outbox.last(where: { $0.isTaken && $0.problem == nil && session.canEdit($0.submission) }) else { return false }
+		guard let last = session.outbox.last(where: { $0.isTaken && $0.problem == nil && session.canEdit($0.id) }) else { return false }
 		asked = last.id
 		return true
 	}
@@ -285,10 +285,10 @@ struct PendingView: View {
 	@State private var takenBack: String?
 	@Environment(\.keepsInField) private var keepsInField
 
-	private var canChange: Bool { message.isTaken && message.problem == nil && session.canEdit(message.submission) }
-	private var canTakeBack: Bool { session.canTakeBack(message.submission) }
+	private var canChange: Bool { message.isTaken && message.problem == nil && session.canEdit(message.id) }
+	private var canTakeBack: Bool { session.canTakeBack(message.id) }
 	/// Where it stands in the PC's line, where the PC tells it by number.
-	private var place: Wire.FollowWaiting? { session.status.waiting?.first { $0.submission == message.submission } }
+	private var place: FollowWaiting? { session.status.waiting?.first { $0.submission == message.id } }
 
 	/// What becomes of it now, in a few words.
 	private var state: String {
@@ -303,7 +303,7 @@ struct PendingView: View {
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
 			if edit.text != nil {
-				WaitingField(edit: edit) { edit.save(message.submission, from: message.text, in: session) }
+				WaitingField(edit: edit) { edit.save(message.id, from: message.text, in: session) }
 			} else {
 				// A change on its way shows as it will be.
 				PromptBubble(prompt: Turn.Prompt(text: message.editing?.text ?? message.text, images: message.images.count), isPlain: true).opacity(0.6)
@@ -338,7 +338,7 @@ struct PendingView: View {
 				.font(.meta)
 			} else if let waits = message.waits {
 				// Not sent while it cannot be noted: after a restart it would be lost, or go out a second time.
-				Text("Not sent yet: \(waits.sentence)").font(.meta).foregroundStyle(waits == .starting ? Color.quiet : Color.bad)
+				Text("Not sent yet: \(waits)").font(.meta).foregroundStyle(message.isStarting ? Color.quiet : Color.bad)
 			} else {
 				HStack(spacing: 8) {
 					Label(state, systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
@@ -360,7 +360,7 @@ struct PendingView: View {
 	private func takeBack() {
 		Task {
 			do {
-				if try await !session.takeBack(message.submission) { takenBack = "The agent has it already." }
+				if try await !session.takeBack(message.id) { takenBack = "The agent has it already." }
 			} catch {
 				takenBack = "Not taken back: \(error.localizedDescription)"
 			}
@@ -441,7 +441,7 @@ struct WaitingField: View {
 				text = nil
 				if !isChanged { outcome = "Too late: your change goes back into the message field." }
 			} catch {
-				let isHeld = session.outbox.contains { $0.submission == submission && $0.editing != nil }
+				let isHeld = session.outbox.contains { $0.id == submission && $0.editing != nil }
 				let isGivenBack = session.editsNotTaken.contains { $0.submission == submission }
 				if isGivenBack || isHeld { text = nil }
 				// Refused before it went, or not written down: the change is still here, in the field.

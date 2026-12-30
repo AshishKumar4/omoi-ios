@@ -18,8 +18,8 @@
 
 	/// The scripted model answers with the end of what it was told.
 	@MainActor private func replied(to text: String, in session: Session) -> Bool {
-		guard let asked = session.entries.lastIndex(where: { $0.message?.role == "user" && $0.text == text }) else { return false }
-		return session.entries[asked...].contains { $0.message?.role == "assistant" && $0.text.contains(text) }
+		guard let asked = session.conversation.entries.lastIndex(where: { $0.message?.role == "user" && $0.text == text }) else { return false }
+		return session.conversation.entries[asked...].contains { $0.message?.role == "assistant" && $0.text.contains(text) }
 	}
 
 	@MainActor private func computer(_ executable: String, _ arguments: [String]) -> Remote {
@@ -46,19 +46,19 @@
 			let run = UUID().uuidString.prefix(8)
 			let (hello, away) = ("hello from the desk \(run)", "written while away \(run)")
 			let session = remote.session(pid)
-			try await wait("the session") { session.isCurrent }
-			#expect(session.status.model?.id == "fake")
-			session.send(hello)
-			try await wait("the reply") { session.outbox.isEmpty && replied(to: hello, in: session) }
+			try await wait("the session") { session.conversation.isCurrent }
+			#expect(session.conversation.status.model?.id == "fake")
+			session.conversation.send(hello)
+			try await wait("the reply") { session.conversation.outbox.isEmpty && replied(to: hello, in: session) }
 
 			// The end of the pipe ends the hub; what was written meanwhile goes out once it is back.
 			await remote.stop()
-			try await wait("the loss") { !session.isCurrent }
-			session.send(away)
+			try await wait("the loss") { !session.conversation.isCurrent }
+			session.conversation.send(away)
 			await remote.start()
-			try await wait("the message written while away, and its reply") { session.outbox.isEmpty && replied(to: away, in: session) }
-			#expect(session.entries.count { $0.text == away } == 1)
-			#expect(Set(session.entries.map(\.id)).count == session.entries.count)
+			try await wait("the message written while away, and its reply") { session.conversation.outbox.isEmpty && replied(to: away, in: session) }
+			#expect(session.conversation.entries.count { $0.text == away } == 1)
+			#expect(Set(session.conversation.entries.map(\.id)).count == session.conversation.entries.count)
 			await remote.forget()
 		}
 
@@ -70,24 +70,24 @@
 			await remote.start()
 			try await wait("the session list") { remote.isCurrent && remote.sessions.contains { $0.controllable } }
 			let session = remote.session(try #require(remote.sessions.first { $0.controllable }).pid)
-			try await wait("the session") { session.isCurrent }
-			#expect(session.status.taken != nil)
+			try await wait("the session") { session.conversation.isCurrent }
+			#expect(session.conversation.status.taken != nil)
 
 			let run = UUID().uuidString.prefix(8)
 			let busy = "while it works \(run)"
-			session.send("slow \(run)")
-			try await wait("the work") { session.status.working == true }
-			session.send(busy)
-			try await wait("taken while it works") { session.outbox.contains { $0.text == busy && $0.isTaken } }
-			let number = try #require(session.outbox.first { $0.text == busy }?.submission)
-			#expect(session.status.taken?.contains { $0.submission == number } == true)
-			try await wait("its entry, with its number", seconds: 40) { !session.outbox.contains { $0.text == busy } }
-			#expect(session.entries.filter { $0.submitted == number }.count == 1)
+			session.conversation.send("slow \(run)")
+			try await wait("the work") { session.conversation.status.working == true }
+			session.conversation.send(busy)
+			try await wait("taken while it works") { session.conversation.outbox.contains { $0.text == busy && $0.isTaken } }
+			let number = try #require(session.conversation.outbox.first { $0.text == busy }?.id)
+			#expect(session.conversation.status.taken?.contains { $0.submission == number } == true)
+			try await wait("its entry, with its number", seconds: 40) { !session.conversation.outbox.contains { $0.text == busy } }
+			#expect(session.conversation.entries.filter { $0.message?.submission == number }.count == 1)
 
 			// The same number again: answered, and not taken a second time.
-			_ = try await session.run(Wire.Command.Prompt(message: busy, streamingBehavior: .steer, sessionId: session.sessionId, submission: number))
+			_ = try await session.run(Wire.Command.Prompt(message: busy, streamingBehavior: .steer, sessionId: session.conversation.sessionId, submission: number))
 			try await Task.sleep(for: .seconds(2))
-			#expect(session.entries.filter { $0.submitted == number }.count == 1 && session.status.taken?.isEmpty == true)
+			#expect(session.conversation.entries.filter { $0.message?.submission == number }.count == 1 && session.conversation.status.taken?.isEmpty == true)
 			await remote.forget()
 		}
 

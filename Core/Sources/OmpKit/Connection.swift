@@ -55,7 +55,8 @@ public actor Connection {
 		case sessions(SessionListChange)
 		case terminals(TerminalListChange)
 		case screen(ScreenStep)
-		case frame(pid: Int, Wire.RpcNotification)
+		/// A frame of an open session, as the hub carries it: the shared core reads it.
+		case message(pid: Int, Data)
 		/// The session ended, or could not be opened.
 		case closed(pid: Int)
 		/// The answer to a request that is state, such as a follow's snapshot: applied where the events are handled,
@@ -68,7 +69,7 @@ public actor Connection {
 		private let apply: @MainActor @Sendable () -> Void
 		private let waiting: Mutex<CheckedContinuation<Void, any Error>?>
 
-		init(_ apply: @escaping @MainActor @Sendable () -> Void, for waiting: CheckedContinuation<Void, any Error>) {
+		init(_ apply: @escaping @MainActor @Sendable () -> Void, for waiting: CheckedContinuation<Void, any Error>? = nil) {
 			self.apply = apply
 			self.waiting = Mutex(waiting)
 		}
@@ -294,6 +295,25 @@ public actor Connection {
 		}
 	}
 
+	/// Runs a command the shared core made (its JSON, without an id) in an open session: `answer` gets the hub's message
+	/// with the session's answer in its place among the events, which the core reads, or why there is none.
+	/// - Parameter opens: opens the session first.
+	public func call(_ command: Data, in pid: Int, opens: Bool, answer: @escaping @MainActor @Sendable (Result<Data, any Error>) -> Void) {
+		let emit = emit
+		let failed: @Sendable (any Error) -> Void = { error in Task { @MainActor in answer(.failure(error)) } }
+		let json: JSONValue
+		do { json = try JSONDecoder().decode(JSONValue.self, from: command) } catch {
+			failed(error)
+			return
+		}
+		send(of: pid, opens: opens, { SessionFrame(s: pid, f: Numbered(id: $0, command: json)) }) { result in
+			switch result {
+			case .success(let message): emit.yield(.answered(Answered { answer(.success(message)) }))
+			case .failure(let error): failed(error)
+			}
+		}
+	}
+
 	public func ask<Response: Decodable & Sendable>(_ request: HubRequest, for _: Response.Type = NoData.self) async throws -> Response {
 		try Self.answer(of: Response.self, in: try await self.request { Numbered(id: $0, command: request) })
 	}
@@ -409,7 +429,7 @@ public actor Connection {
 			if head.f?.type == "response" {
 				if let id = head.f?.id { answer(id, .success(data)) }
 			} else {
-				emit.yield(.frame(pid: pid, try JSONDecoder().decode(IncomingFrame.self, from: data).f))
+				emit.yield(.message(pid: pid, data))
 			}
 			return
 		}
@@ -455,7 +475,6 @@ public actor Connection {
 
 	private struct SessionAnswer<Response: Decodable>: Decodable { var f: Answer<Response> }
 
-	private struct IncomingFrame: Decodable { var f: Wire.RpcNotification }
 
 	private struct SessionFrame<Frame: Encodable & Sendable>: Encodable, Sendable {
 		var s: Int

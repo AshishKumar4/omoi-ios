@@ -108,7 +108,7 @@ nonisolated final class NumberedHub: OmpKit.Link, Sendable {
 		case "get_history_page":
 			let end = (command["before"] as? String).flatMap(ids.firstIndex(of:)) ?? 0
 			let start = max(0, end - (command["limit"] as? Int ?? 30))
-			yield(answer(id, type, #"{"entries":[\#(entries[start..<end].joined(separator: ","))],"hasMore":\#(start > 0)}"#))
+			yield(answer(id, type, #"{"entries":[\#(entries[start..<end].joined(separator: ","))],"leafId":null,"hasMore":\#(start > 0)}"#))
 		case "get_available_commands":
 			yield(answer(id, type, #"{"commands":[]}"#))
 		default:

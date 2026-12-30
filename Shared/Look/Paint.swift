@@ -67,7 +67,7 @@ struct OutputLines: View {
 
 /// A change, line by line, with the code in its own colors.
 struct DiffView: View {
-	let change: Facts.Change
+	let change: FileEdit
 	/// Lines to show; nil is all of them.
 	var limit: Int?
 

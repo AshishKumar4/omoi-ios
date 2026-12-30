@@ -4,7 +4,11 @@ import Testing
 
 @testable import OmpKit
 
-private func turns(_ lines: String) throws -> [Turn] { Turn.turns(of: try JSONDecoder().decode([Entry].self, from: Data("[\(lines)]".utf8))) }
+/// Entries as the computer writes them, read by the shared core, and the turns of them.
+private func turns(_ lines: String) throws -> [Turn] {
+	let entries = try JSONDecoder().decode([JSONValue].self, from: Data("[\(lines)]".utf8))
+	return Turn.turns(of: try entries.map { try readEntry(json: JSONEncoder().encode($0)) })
+}
 
 @Test func aTurnKeepsAllOfItsWorkInOrder() throws {
 	let turns = try turns(
@@ -33,11 +37,11 @@ private func turns(_ lines: String) throws -> [Turn] { Turn.turns(of: try JSONDe
 	#expect(steps[0].file == "a.ts" && steps[0].seconds == 2)
 	#expect(steps[1].intent == "Run the tests" && steps[1].body == "bun test\nmore" && steps[1].failed && steps[1].seconds == 40)
 	#expect(steps[1].output == "start" && steps[1].lastOutput == "boom")
-	#expect(steps[2].facts.changes == [Facts.Change(path: "/x/a.ts", diff: "-1|a\n+1|b", added: 1, removed: 1)])
-	#expect(steps[3].facts.changes == [Facts.Change(path: "/x/new.ts", diff: "+1|one\n+2|two", added: 2, removed: 0)])
+	#expect(steps[2].facts.changes == [FileEdit(path: "/x/a.ts", diff: "-1|a\n+1|b", added: 1, removed: 1)])
+	#expect(steps[3].facts.changes == [FileEdit(path: "/x/new.ts", diff: "+1|one\n+2|two", added: 2, removed: 0)])
 	#expect(steps[4].isRunning && steps[4].body == "Go on")
 	let events = turns[0].work.compactMap { if case .event(let event) = $0 { event.kind } else { nil } }
-	#expect(events == [.report(Facts.Job(id: "scout", type: "task", status: "completed", output: "# Found")), .jobs([Facts.Job(id: "t", type: "bash", status: "completed", ms: 2000, output: "200 pass")]), .message(from: "scout", text: "Found it")])
+	#expect(events == [.report(Job(id: "scout", kind: "task", status: "completed", label: nil, intent: nil, exitCode: nil, ms: nil, output: "# Found")), .jobs([Job(id: "t", kind: "bash", status: "completed", label: nil, intent: nil, exitCode: nil, ms: 2000, output: "200 pass")]), .message(from: "scout", text: "Found it")])
 }
 
 @Test func colorsCodeCommandsAndOutput() {
@@ -114,9 +118,9 @@ private func turns(_ lines: String) throws -> [Turn] { Turn.turns(of: try JSONDe
 	#expect(Set(steps.map(\.id)).count == 4)
 }
 
-/// Turns built entry by entry are the turns of all the entries, also where a tool's result ends a call of an earlier
-/// turn; a session reads entries added after the others once each, and all again when one is written again in its place.
-@Test @MainActor func turnsBuiltAsEntriesComeAreTheTurnsOfAll() throws {
+/// The turns a session builds where the core says each stands are the turns of all its entries, entry by entry, also
+/// where a tool's result ends a call of an earlier turn, and when an entry is written again in its place.
+@Test @MainActor func turnsBuiltAsEntriesComeAreTheTurnsOfAll() async throws {
 	let lines = [
 		#"{"type":"message","id":"u1","message":{"role":"user","content":[{"type":"text","text":"First"}]}}"#,
 		#"{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Look"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}]}}"#,
@@ -124,25 +128,21 @@ private func turns(_ lines: String) throws -> [Turn] { Turn.turns(of: try JSONDe
 		#"{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"a b"}]}}"#,
 		#"{"type":"message","id":"a2","message":{"role":"assistant","content":[{"type":"text","text":"Done"}]}}"#,
 	]
-	let entries = try lines.map { try JSONDecoder().decode(Entry.self, from: Data($0.utf8)) }
-	var building = Turn.Building()
-	for (index, entry) in entries.enumerated() {
-		building.add(entry)
-		#expect(building.turns == Turn.turns(of: Array(entries[...index])))
-	}
-	#expect(building.turns.first?.steps.first?.result != nil)
-
 	let pc = PairedPC(endpoint: Endpoint(host: "a", port: 1, fingerprint: ""), device: "test-\(UUID().uuidString)", name: "a")
 	let copy = LocalCopy(of: pc)
 	defer { copy.remove() }
 	let session = Session(pid: 1, sessionId: "a", connection: Connection(watching: []) { throw LinkError.disconnected }, copy: copy)
+	func give(_ entry: String) async {
+		session.conversation.read(Data(#"{"s":1,"f":{"type":"entry","entry":\#(entry)}}"#.utf8))
+		await session.conversation.caughtUp()
+	}
 	for line in lines {
-		session.receive(try JSONDecoder().decode(Wire.RpcNotification.self, from: Data(#"{"type":"entry","entry":\#(line)}"#.utf8)))
+		await give(line)
 		#expect(session.turns == Turn.turns(of: session.entries))
 	}
-	// The first answer written again in its place, now with words: read anew.
-	let again = #"{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Looked"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}]}}"#
-	session.receive(try JSONDecoder().decode(Wire.RpcNotification.self, from: Data(#"{"type":"entry","entry":\#(again)}"#.utf8)))
+	#expect(session.turns.first?.steps.first?.result != nil)
+	// The first answer written again in its place, now with words: its turn is built anew.
+	await give(#"{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Looked"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}]}}"#)
 	#expect(session.turns == Turn.turns(of: session.entries))
 	#expect(session.turns.first?.work.contains { if case .said(_, "Looked") = $0 { true } else { false } } == true)
 }

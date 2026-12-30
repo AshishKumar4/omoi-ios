@@ -45,7 +45,7 @@ private struct FactList: View {
 	let session: Session
 	let workspace: Workspace
 
-	private var status: Wire.FollowStatus { session.status }
+	private var status: FollowStatus { session.status }
 
 	var body: some View {
 		let agents = status.agents ?? []
@@ -55,8 +55,8 @@ private struct FactList: View {
 		ScrollView {
 			VStack(alignment: .leading, spacing: 18) {
 				section("Model") {
-					fact(status.model?.name ?? "–", detail: status.thinkingLevel.map { "thinks \($0.rawValue)" })
-					if let percent = status.contextPercent { gauge("Context", percent, detail: status.contextWindow.map { "of \(Int($0 / 1000))k" }) }
+					fact(status.model?.name ?? "–", detail: status.thinkingLevel.map { "thinks \($0.wire.rawValue)" })
+					if let percent = status.contextPercent { gauge("Context", Int(percent), detail: status.contextWindow.map { "of \(Int($0 / 1000))k" }) }
 					if let cost = status.cost { fact(cost.formatted(.currency(code: "USD").precision(.fractionLength(2))), detail: "so far") }
 					// As the terminal's status line tells it.
 					if let cache = status.cacheHitPercent { fact("\(cache.formatted(.number.precision(.fractionLength(0...1))))%", detail: "of the prompt from the cache") }
@@ -132,7 +132,7 @@ private struct FactList: View {
 }
 
 private struct AgentFact: View {
-	let agent: Wire.FollowAgent
+	let agent: FollowAgent
 	var isShown = false
 
 	var body: some View {

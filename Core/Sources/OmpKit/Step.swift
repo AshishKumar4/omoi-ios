@@ -40,7 +40,7 @@ public struct Step: Hashable, Sendable, Identifiable {
 	/// Lines of the body, when only its start is here.
 	public var bodyLines: Int?
 	public var arguments: [String: JSONValue]
-	public var facts = Facts()
+	public var facts = Facts.none
 	/// The start of its output, its end if that is apart, and how much is between them.
 	public var output = ""
 	public var outputTail: String?
@@ -54,13 +54,14 @@ public struct Step: Hashable, Sendable, Identifiable {
 	public var endedAt: Date?
 
 	/// Some models number their calls anew in each reply, so `id` names the place of the call and not the call.
-	public init(call: Entry.Block, id: String, in entry: String? = nil, at date: Date?) {
+	public init(call: Block, id: String, in entry: String? = nil, at date: Date?) {
 		self.id = id
 		self.call = call.id ?? ""
 		source = entry
 		tool = call.name ?? ""
-		arguments = call.arguments ?? [:]
-		bodyLines = call.lines
+		// The core hands them on as the JSON object it read: they read as one.
+		arguments = call.arguments.map { try! JSONDecoder().decode([String: JSONValue].self, from: Data($0.utf8)) } ?? [:]
+		bodyLines = call.lines.map(Int.init)
 		facts.changes = call.changes
 		startedAt = date
 		let text = { [arguments] (keys: [String]) in keys.lazy.compactMap { arguments[$0]?.string }.first { !$0.isEmpty } }
@@ -86,20 +87,20 @@ public struct Step: Hashable, Sendable, Identifiable {
 		endedAt = entry.date
 		failed = entry.message?.isError ?? false
 		let changes = facts.changes
-		facts = entry.message?.details ?? Facts()
+		facts = entry.message?.details ?? .none
 		facts.changes = facts.changes ?? changes
-		let texts = entry.blocks.filter { $0.type == "text" }
+		let texts = entry.blocks.filter { $0.kind == "text" }
 		output = texts.compactMap(\.text).joined(separator: "\n").withoutTrailer
 		outputTail = texts.last?.tail?.withoutTrailer
-		elided = texts.reduce(0) { $0 + ($1.elided ?? 0) }
-		images = entry.blocks.count { $0.type == "image" }
-		if let diff = facts.diff { facts.changes = [Facts.Change(path: subject, diff: diff, added: facts.added ?? 0, removed: facts.removed ?? 0)] }
+		elided = texts.reduce(0) { $0 + Int($1.elided ?? 0) }
+		images = entry.blocks.count { $0.kind == "image" }
+		if let diff = facts.diff { facts.changes = [FileEdit(path: subject, diff: diff, added: facts.added ?? 0, removed: facts.removed ?? 0)] }
 		if kind == .edit { for index in (facts.changes ?? []).indices where facts.changes?[index].path == nil { facts.changes?[index].path = subject } }
 		// A new file has no diff: its text is the change.
 		if kind == .edit, facts.changes == nil, !failed, let body {
 			let lines = body.split(separator: "\n", omittingEmptySubsequences: false)
 			let diff = lines.enumerated().map { "+\($0.offset + 1)|\($0.element)" }.joined(separator: "\n")
-			facts.changes = [Facts.Change(path: subject, diff: diff, added: bodyLines ?? lines.count, removed: 0)]
+			facts.changes = [FileEdit(path: subject, diff: diff, added: Int64(bodyLines ?? lines.count), removed: 0)]
 		}
 	}
 

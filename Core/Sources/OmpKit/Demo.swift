@@ -2,7 +2,8 @@
 	import Foundation
 	import OmpRpc
 
-	/// Sessions without a PC, to look at the design.
+	/// Sessions without a PC, to look at the design. Their conversations are the shared core's, fed the frames a computer
+	/// would send, so what shows is what the core makes of them.
 	extension Remote {
 		public convenience init(demo sessions: [HubSession], usage: Usage, name: String = "workstation") {
 			self.init(name: name, copy: "demo-\(name)", connection: Connection(watching: []) { throw LinkError.disconnected })
@@ -32,46 +33,62 @@
 			problem = reason
 		}
 
-		public func demo(_ pid: Int, entries: String, status: String, reply: Session.Reply?, tools: [String: String], hasMore: Bool = false) {
-			let connection = Connection(watching: []) { throw LinkError.disconnected }
-			let session = Session(pid: pid, sessionId: nil, connection: connection, copy: LocalCopy(id: "demo-\(name)"))
-			let decoder = JSONDecoder()
-			session.entries = try! decoder.decode([Entry].self, from: Data(entries.utf8))
-			session.status = try! decoder.decode(Wire.FollowStatus.self, from: Data(status.utf8))
-			session.reply = reply
-			session.tools = tools.mapValues { Session.RunningTool(output: $0) }
-			session.hasMore = hasMore
-			session.isCurrent = true
+		/// An open session as its follow brings it: its entries and status (JSON as the computer writes them), the reply
+		/// being written, and the output of tools that run.
+		public func demo(_ pid: Int, entries: String, status: String, reply: [(BlockKind, String)]?, tools: [String: String], hasMore: Bool = false) {
+			let session = Session(pid: pid, sessionId: nil, connection: Connection(watching: []) { throw LinkError.disconnected }, copy: LocalCopy(id: "demo-\(name)"))
 			open[pid] = session
+			Self.statuses[ObjectIdentifier(self), default: [:]][pid] = status
+			demo(pid, #"{"type":"snapshot","snapshot":{"entries":\#(entries),"reset":true,"hasMore":\#(hasMore),"status":\#(status)}}"#)
+			demo(pid, reply: reply)
+			for (call, output) in tools.sorted(by: { $0.key < $1.key }) {
+				demo(pid, #"{"type":"tool","toolCallId":\#(Self.json(call)),"output":\#(Self.json(output))}"#)
+			}
 		}
 
 		/// What the computer tells of an open session later.
 		public func demo(_ pid: Int, status: String) {
-			open[pid]?.status = try! JSONDecoder().decode(Wire.FollowStatus.self, from: Data(status.utf8))
+			demo(pid, #"{"type":"status","status":\#(status)}"#)
 		}
 
-		/// A page of earlier entries comes in above those of an open session.
+		/// A page of earlier entries comes in above those of an open session, as the core asks for it.
 		public func demo(_ pid: Int, earlier entries: String, hasMore: Bool) {
-			open[pid]?.entries.insert(contentsOf: try! JSONDecoder().decode([Entry].self, from: Data(entries.utf8)), at: 0)
-			open[pid]?.hasMore = hasMore
+			guard let session = open[pid] else { return }
+			let page = #"{"s":\#(pid),"f":{"type":"response","command":"get_history_page","success":true,"data":{"entries":\#(entries),"leafId":null,"hasMore":\#(hasMore)}}}"#
+			struct Command: Decodable { var type: String }
+			session.platform.demoAnswer = { command in
+				(try? JSONDecoder().decode(Command.self, from: command))?.type == "get_history_page" ? Data(page.utf8) : nil
+			}
+			Task { _ = await session.conversation.loadOlder() }
 		}
 
-		/// The conversation of an open session as the computer sends it again, whole.
+		/// The conversation of an open session as the computer sends it again, whole, with the status it had.
 		public func demo(_ pid: Int, snapshot entries: String) {
-			open[pid]?.entries = try! JSONDecoder().decode([Entry].self, from: Data(entries.utf8))
+			let status = Self.statuses[ObjectIdentifier(self)]?[pid] ?? "{}"
+			demo(pid, #"{"type":"snapshot","snapshot":{"entries":\#(entries),"reset":true,"hasMore":false,"status":\#(status)}}"#)
 		}
 
 		/// Entries an open session writes now, after the others.
 		public func demo(_ pid: Int, written entries: String) {
-			open[pid]?.entries += try! JSONDecoder().decode([Entry].self, from: Data(entries.utf8))
+			let written = try! JSONSerialization.jsonObject(with: Data(entries.utf8)) as! [Any]
+			for entry in written {
+				demo(pid, #"{"type":"entry","entry":\#(String(decoding: try! JSONSerialization.data(withJSONObject: entry), as: UTF8.self))}"#)
+			}
 		}
 
-		/// The reply an open session writes now.
-		public func demo(_ pid: Int, reply: Session.Reply?) {
-			open[pid]?.reply = reply
+		/// The reply an open session writes now, block by block; none ends it.
+		public func demo(_ pid: Int, reply: [(BlockKind, String)]?) {
+			guard let reply else { return demo(pid, #"{"type":"live","phase":"end"}"#) }
+			demo(pid, #"{"type":"live","phase":"start"}"#)
+			for (kind, text) in reply {
+				switch kind {
+				case .thinking: demo(pid, #"{"type":"live","phase":"thinking","thinking":\#(Self.json(text))}"#)
+				case .text: demo(pid, #"{"type":"live","phase":"text","text":\#(Self.json(text))}"#)
+				case .call: demo(pid, #"{"type":"live","phase":"tool","tool":"bash","code":\#(Self.json(text))}"#)
+				}
+			}
 		}
 
-		/// Writes a reply line by line, and saves it once it is complete.
 		/// A session that starts and ends its work again and again.
 		public func demoTurns(_ pid: Int, every wait: Double) {
 			Task {
@@ -83,20 +100,30 @@
 			}
 		}
 
+		/// Writes a reply line by line, and saves it once it is complete.
 		public func demoWrites(_ pid: Int, after wait: Double) {
-			guard let session = open[pid] else { return }
 			Task {
 				try? await Task.sleep(for: .seconds(wait))
 				var text = ""
+				demo(pid, #"{"type":"live","phase":"start"}"#)
 				for line in 1...40 {
-					text += "Line \(line) of a reply that grows while someone reads further up.\n\n"
-					session.reply = Session.Reply(demo: [(.text, text)])
+					let more = "Line \(line) of a reply that grows while someone reads further up.\n\n"
+					text += more
+					demo(pid, #"{"type":"live","phase":"text","text":\#(Self.json(more))}"#)
 					try? await Task.sleep(for: .milliseconds(100))
 				}
-				let saved = "[{\"type\":\"message\",\"id\":\"grown\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\(String(decoding: try! JSONEncoder().encode(text), as: UTF8.self))}]}}]"
-				session.entries += try! JSONDecoder().decode([Entry].self, from: Data(saved.utf8))
-				session.reply = nil
+				demo(pid, #"{"type":"entry","entry":{"type":"message","id":"grown","message":{"role":"assistant","content":[{"type":"text","text":\#(Self.json(text))}]}}}"#)
 			}
 		}
+
+		/// A frame for an open session, as the hub would carry it.
+		private func demo(_ pid: Int, _ frame: String) {
+			open[pid]?.conversation.read(Data(#"{"s":\#(pid),"f":\#(frame)}"#.utf8))
+		}
+
+		private static func json(_ text: String) -> String { String(decoding: try! JSONEncoder().encode(text), as: UTF8.self) }
+
+		/// The status each made-up session was opened with, by its computer: a snapshot sent again tells it whole again.
+		@MainActor private static var statuses: [ObjectIdentifier: [Int: String]] = [:]
 	}
 #endif

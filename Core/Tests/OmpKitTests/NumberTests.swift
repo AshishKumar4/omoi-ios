@@ -179,9 +179,8 @@ private let listed = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","pro
 	session.send("fix it")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
 	let submission = try #require(pc.prompts.first?.submission)
-	#expect(submission == session.outbox[0].submission && pc.taken == [submission])
-	await LocalCopy(id: name).flush()
-	#expect(LocalCopy(id: name).conversation("a")?.outbox.map(\.isTaken) == [true])
+	#expect(submission == session.outbox[0].id && pc.taken == [submission])
+	#expect(Kept(name, "a")?.outbox.map(\.isTaken) == [true])
 
 	// Closed and opened at once: it is still there, and waits for the agent.
 	await remote.close(session)
@@ -222,10 +221,10 @@ private let listed = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","pro
 
 	session.send("look at the logs")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let submission = session.outbox[0].submission
+	let submission = session.outbox[0].id
 	link.give(pc.takesBack(submission))
 	try await until("taken back") { session.outbox.first?.isTakenBack == true }
-	#expect(session.outbox[0].problem == "Taken back at the terminal." && !session.isSending && pc.prompts.count == 1)
+	#expect(session.outbox[0].problem == "Taken back at the terminal." && session.conversation.state.isSettled && pc.prompts.count == 1)
 
 	session.retry(session.outbox[0].id)
 	try await until("it goes again") { pc.prompts.count == 2 && session.outbox.first?.isTaken == true }
@@ -241,8 +240,7 @@ private final class Links: Sendable {
 }
 
 /// After a break, a message neither taken nor in the conversation never arrived: it goes again by itself, under its
-/// number, so the PC takes it once. One the PC lists is taken, and does not go again. A command has no number, and the
-/// owner decides.
+/// number, so the PC takes it once. One the PC lists is taken, and does not go again.
 @Test @MainActor func afterABreakWhatNeverArrivedGoesAgain() async throws {
 	let pc = NumberedPC()
 	let links = Links()
@@ -269,78 +267,11 @@ private final class Links: Sendable {
 	pc.loses(.answer)
 	session.send("three")
 	try await until("three goes out") { pc.prompts.count == 3 }
-	var command = Pending(text: "/compact now")
-	command.sent = true
-	session.outbox.append(command)
 	pc.loses(.nothing)
 	links.breakLast()
 	try await until("the next follow") { session.isCurrent && session.outbox.first { $0.text == "three" }?.isTaken == true }
-	try await until("the command is in doubt") { session.outbox.last?.problem == "It may have run already." }
-	#expect(pc.prompts.filter { $0.text == "three" }.count == 1 && !pc.prompts.contains { $0.text == "/compact now" })
+	#expect(pc.prompts.filter { $0.text == "three" }.count == 1)
 	await remote.forget()
-}
-
-/// In an older session the text decides: the agent's last answer of the turn before does not end a message just taken,
-/// one text in the PC's line ends one message only, and a refusal is not hidden by a terminal's message like it.
-@Test @MainActor func anOlderSessionGoesByTheText() async throws {
-	let session = Session(pid: 7, sessionId: "a", connection: Connection(watching: []) { throw LinkError.disconnected }, copy: LocalCopy(id: "test-\(UUID().uuidString)"))
-	func give(_ frame: String) throws { session.receive(try JSONDecoder().decode(Wire.RpcNotification.self, from: Data(frame.utf8))) }
-	func user(_ id: String, _ text: String, pictures: Int = 0) -> String {
-		let images = String(repeating: #",{"type":"image","data":"","mimeType":"image/jpeg"}"#, count: pictures)
-		return #"{"type":"entry","entry":{"type":"message","id":"\#(id)","message":{"role":"user","content":[{"type":"text","text":"\#(text)"}\#(images)]}}}"#
-	}
-	func answer(_ id: String) -> String { #"{"type":"entry","entry":{"type":"message","id":"\#(id)","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}}"# }
-	func taken(_ text: String, pictures: Int = 0) -> Pending {
-		var message = Pending(text: text, images: Array(repeating: Data([1]), count: pictures))
-		(message.sent, message.isTaken) = (true, true)
-		return message
-	}
-	try give(#"{"type":"snapshot","snapshot":{"entries":[],"reset":true,"hasMore":false,"status":{"sessionId":"a"}}}"#)
-
-	// The end of the turn before comes after it was taken: it stays.
-	session.outbox = [taken("/template go")]
-	try give(answer("a0"))
-	#expect(session.outbox.count == 1)
-	// A user message in other words, then the answer: it is in there.
-	try give(user("u1", "Go, and run the tests."))
-	try give(answer("a1"))
-	#expect(session.outbox.isEmpty)
-
-	// Two of the same words, and the line shows one: one goes. A text that was in the line before tells of none.
-	session.outbox = [taken("continue"), taken("continue")]
-	try give(#"{"type":"status","status":{"steering":["continue"]}}"#)
-	#expect(session.outbox.count == 1)
-	try give(#"{"type":"status","status":{"steering":["continue"],"working":true}}"#)
-	#expect(session.outbox.count == 1)
-
-	// Pictures count: the same words with a picture are not this one without.
-	session.outbox = [taken("see", pictures: 1)]
-	try give(user("u2", "see"))
-	#expect(session.outbox.count == 1)
-	try give(user("u3", "see", pictures: 1))
-	#expect(session.outbox.isEmpty)
-}
-
-/// What begins with "/" or asks for a skill anywhere goes without a number. A numbered message that an interrupt
-/// reached first is answered as cancelled: taken back. A fork keeps what was taken, numbers and all.
-@Test @MainActor func cancelledCommandsAndForks() async throws {
-	let session = Session(pid: 7, sessionId: "a", connection: Connection(watching: []) { throw LinkError.disconnected }, copy: LocalCopy(id: "test-\(UUID().uuidString)"))
-	func give(_ frame: String) throws { session.receive(try JSONDecoder().decode(Wire.RpcNotification.self, from: Data(frame.utf8))) }
-	#expect(Pending(text: "/plan").isCommand && Pending(text: "use /skill:review on it").isCommand && !Pending(text: "a / b").isCommand)
-
-	var taken = Pending(text: "keep going")
-	(taken.sent, taken.isTaken) = (true, true)
-	var waiting = Pending(text: "not sent yet")
-	try give(#"{"type":"snapshot","snapshot":{"entries":[],"reset":true,"hasMore":false,"status":{"sessionId":"a","taken":[]}}}"#)
-	session.outbox = [taken, waiting]
-	try give(#"{"type":"status","status":{"taken":[{"submission":"\#(taken.submission)","text":"keep going"}]}}"#)
-	#expect(session.outbox.first?.isListed == true)
-	// The session goes on in a fork: the taken one goes along, the one not sent stays with its conversation.
-	try give(#"{"type":"status","status":{"sessionId":"b"}}"#)
-	#expect(session.sessionId == "b" && session.outbox.map(\.text) == ["keep going"] && session.outbox[0].isTaken)
-	// A new conversation at the terminal leaves it out: taken back.
-	try give(#"{"type":"status","status":{"sessionId":"c","taken":[]}}"#)
-	#expect(session.outbox.first?.isTakenBack == true)
 }
 
 /// A change of a waiting message is on disk before it goes and stays until its outcome is known: here no answer comes,
@@ -364,7 +295,7 @@ private final class Links: Sendable {
 
 	session.send("old words")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let number = session.outbox[0].submission
+	let number = session.outbox[0].id
 	#expect(session.canEdit(number))
 	// The agent has it already, and the answer that says so is lost.
 	pc.reads(number)
@@ -373,15 +304,13 @@ private final class Links: Sendable {
 	try await until("the change on its way") { session.outbox.first?.editing?.text == "new words" }
 	#expect(!session.canEdit(number))
 	await LocalCopy(id: name).flush()
-	#expect(LocalCopy(id: name).conversation("a")?.outbox.first?.editing?.text == "new words")
+	#expect(Kept(name, "a")?.outbox.first?.editing?.text == "new words")
 
 	link.give(pc.writes(number, as: "old words", entry: "u1"))
 	try await until("its entry") { session.outbox.isEmpty }
 	#expect(session.editsNotTaken.map(\.edit.text) == ["new words"] && session.editsNotTaken.first?.submission == number)
-	await LocalCopy(id: name).flush()
-	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.map(\.submission) == [number])
+	#expect(Kept(name, "a")?.editsNotTaken?.map(\.submission) == [number])
 	await remote.forget()
-	_ = await change.result
 }
 
 /// Take Back goes by the message's number (CONTRACT 3e): our message comes out of the line, and its words go back to the
@@ -407,31 +336,30 @@ private final class Links: Sendable {
 
 	session.send("take me back")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let number = session.outbox[0].submission
+	let number = session.outbox[0].id
 	#expect(session.canTakeBack(number))
 	let taking = Task { try await session.takeBack(number) }
 	try await until("the status without it") { session.status.taken?.isEmpty == true }
-	#expect(session.outbox.map(\.submission) == [number] && session.outbox.first?.asks == false && !session.canTakeBack(number))
+	#expect(session.outbox.map(\.id) == [number] && session.outbox.first?.asks == false && !session.canTakeBack(number))
 	link.give(pc.removalAnswer())
 	#expect(try await taking.value)
 	#expect(session.outbox.isEmpty)
 	#expect(session.editsNotTaken.map(\.edit.text) == ["take me back"] && session.editsNotTaken.first?.submission == number)
 	#expect(session.editsNotTaken.first?.why == .takenBack)
-	await LocalCopy(id: name).flush()
-	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.map(\.submission) == [number])
-	#expect(LocalCopy(id: name).conversation("a")?.outbox.isEmpty == true)
+	let copy = Kept(name, "a")
+	#expect(copy?.editsNotTaken?.map(\.submission) == [number] && copy?.outbox.isEmpty == true)
 	session.forgetEditNotTaken(number)
-	#expect(session.editsNotTaken.isEmpty)
+	try await until("given back") { session.editsNotTaken.isEmpty }
 
 	session.send("too late")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let late = session.outbox[0].submission
+	let late = session.outbox[0].id
 	pc.reads(late)
 	let lateTaking = Task { try await session.takeBack(late) }
 	try await until("the removal asked") { !pc.removalAnswer().isEmpty && pc.removalAnswer()[0].contains("false") }
 	link.give(pc.removalAnswer())
 	#expect(try await lateTaking.value == false)
-	#expect(session.outbox.map(\.submission) == [late] && session.canTakeBack(late) && session.editsNotTaken.isEmpty)
+	#expect(session.outbox.map(\.id) == [late] && session.canTakeBack(late) && session.editsNotTaken.isEmpty)
 	link.give(pc.writes(late, as: "too late", entry: "u1"))
 	try await until("its entry") { session.outbox.isEmpty }
 	#expect(session.editsNotTaken.isEmpty)
@@ -458,7 +386,7 @@ private final class Links: Sendable {
 	// Three of ours with the same words: only the one asked for is meant, by its number.
 	for _ in 0..<3 { session.send("same words") }
 	try await until("all taken") { session.outbox.count == 3 && session.outbox.allSatisfy(\.isTaken) }
-	let numbers = session.outbox.map(\.submission)
+	let numbers = session.outbox.map(\.id)
 	pc.reads(numbers[1])
 	#expect(try await session.edit(numbers[1], to: "new words") == false)
 	#expect(session.editsNotTaken.map(\.submission) == [numbers[1]] && session.editsNotTaken.first?.edit.text == "new words")
@@ -472,8 +400,8 @@ private final class Links: Sendable {
 	#expect(session.outbox.map(\.text) == ["same words", "third, changed"])
 	// Given back once: gone, also on disk; nothing went out again.
 	session.forgetEditNotTaken(numbers[1])
-	await LocalCopy(id: name).flush()
-	#expect(LocalCopy(id: name).conversation("a")?.editsNotTaken?.isEmpty == true)
+	try await until("given back") { session.editsNotTaken.isEmpty }
+	#expect(Kept(name, "a")?.editsNotTaken == nil)
 	#expect(pc.prompts.count == 3 && Set(pc.prompts.map(\.submission)) == Set(numbers))
 	await remote.forget()
 }
@@ -502,7 +430,7 @@ private final class Links: Sendable {
 	let (remote, session, link, _) = try await numberedSession(pc)
 	session.send("old words")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let number = session.outbox[0].submission
+	let number = session.outbox[0].id
 	pc.holdsEditAnswers()
 	let change = Task { try await session.edit(number, to: "new words") }
 	try await until("the change asked") { !pc.editAnswer().isEmpty }
@@ -525,7 +453,7 @@ private final class Links: Sendable {
 	let (remote, session, link, _) = try await numberedSession(pc)
 	session.send("old words")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let number = session.outbox[0].submission
+	let number = session.outbox[0].id
 	pc.reads(number)
 	pc.holdsEditAnswers()
 	let change = Task { try await session.edit(number, to: "new words") }
@@ -547,7 +475,7 @@ private final class Links: Sendable {
 	let (remote, session, link, _) = try await numberedSession(pc)
 	session.send("old words")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let number = session.outbox[0].submission
+	let number = session.outbox[0].id
 	let long = String(repeating: "new words, many of them ", count: 40)
 	pc.holdsEditAnswers()
 	let change = Task { try await session.edit(number, to: long) }
@@ -569,7 +497,7 @@ private final class Links: Sendable {
 	let old = String(repeating: "words of a long message ", count: 20) + "A"
 	session.send(old)
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let number = session.outbox[0].submission
+	let number = session.outbox[0].id
 	pc.reads(number)
 	pc.holdsEditAnswers()
 	let new = String(old.dropLast()) + "B"
@@ -582,8 +510,7 @@ private final class Links: Sendable {
 	try await Task.sleep(for: .milliseconds(200))
 	#expect(session.editsNotTaken.isEmpty)
 	// Written down together: the message gone, its change open.
-	await LocalCopy(id: name).flush()
-	let kept = LocalCopy(id: name).conversation("a")
+	let kept = Kept(name, "a")
 	#expect(kept?.outbox.isEmpty == true && kept?.editsUnsettled?.map(\.edit.text) == [new])
 	link.give(pc.editAnswer())
 	#expect(try await change.value == false)
@@ -598,7 +525,7 @@ private final class Links: Sendable {
 	let old = String(repeating: "words of a long message ", count: 20) + "A"
 	session.send(old)
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let number = session.outbox[0].submission
+	let number = session.outbox[0].id
 	pc.reads(number)
 	pc.holdsEditAnswers()
 	let change = Task { try await session.edit(number, to: String(old.dropLast()) + "B") }
@@ -616,7 +543,7 @@ private final class Links: Sendable {
 	let (remote, session, link, _) = try await numberedSession(pc)
 	session.send("old words")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let number = session.outbox[0].submission
+	let number = session.outbox[0].id
 	pc.holdsEditAnswers()
 	let first = Task { try await session.edit(number, to: "first change") }
 	try await until("the first change asked") { pc.editAnswers.count == 1 }
@@ -643,7 +570,7 @@ private final class Links: Sendable {
 	let old = String(repeating: "words of a long message ", count: 20) + "A"
 	session.send(old)
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
-	let number = session.outbox[0].submission
+	let number = session.outbox[0].id
 	pc.reads(number)
 	pc.holdsEditAnswers()
 	pc.withholdsWhole()

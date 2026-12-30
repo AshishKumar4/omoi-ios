@@ -3,30 +3,43 @@ import Testing
 
 @testable import OmpKit
 
+private func copy() -> LocalCopy {
+	LocalCopy(of: PairedPC(endpoint: Endpoint(host: "a", port: 1, fingerprint: ""), device: "test-\(UUID().uuidString)", name: "a"))
+}
+
+/// A conversation's copy as the core wrote it, holding these messages to send and words to give back.
+private func conversation(waiting: [String] = [], words: [String] = []) -> Data {
+	let outbox = waiting.map { #"{"id":"\#(UUID().uuidString)","text":"\#($0)","images":[]}"# }.joined(separator: ",")
+	let given = words.map { #"{"submission":"\#(UUID().uuidString)","edit":{"text":"\#($0)"}}"# }.joined(separator: ",")
+	return Data(#"{"entries":[],"hasMore":false,"outbox":[\#(outbox)],"editsNotTaken":[\#(given)]}"#.utf8)
+}
+
 @Test func theCopyOpensWhatWasSaved() async throws {
-	let copy = LocalCopy(of: PairedPC(endpoint: Endpoint(host: "a", port: 1, fingerprint: ""), device: "test-\(UUID().uuidString)", name: "a"))
+	let copy = copy()
 	defer { copy.remove() }
 	let list = #"[{"pid":7,"sessionId":"s","project":"/a/b","status":"idle","line":"Done.","since":1798420925405,"runningAgents":0,"controllable":true}]"#
 	let sessions = try JSONDecoder().decode([HubSession].self, from: Data(list.utf8))
-	let entry = #"{"type":"message","id":"1","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Hm","elided":3},{"type":"toolCall","id":"c","name":"bash","arguments":{"command":"ls"}}]}}"#
-	let entries = try [JSONDecoder().decode(Entry.self, from: Data(entry.utf8))]
 	copy.save(sessions)
-	copy.save(LocalCopy.Conversation(entries: entries, hasMore: true, outbox: [Pending(text: "later")]), of: "s")
-	await copy.flush()
+	let kept = conversation(waiting: ["later"])
+	try await copy.save(kept, of: "s")
 	#expect(copy.sessions() == sessions)
-	#expect(copy.conversation("s")?.entries == entries)
-	#expect(copy.conversation("s")?.outbox.map(\.text) == ["later"])
+	#expect(copy.found("s") == .bytes(kept) && copy.found("never") == .nothing)
+	#expect(await copy.waiting() == [copy.name(of: "s")])
 }
 
+/// What was not sent, and words to give back, are nowhere else: their copies stay, however many come after them.
 @Test func whatWasNotSentIsNeverCleanedUp() async throws {
-	let copy = LocalCopy(of: PairedPC(endpoint: Endpoint(host: "a", port: 1, fingerprint: ""), device: "test-\(UUID().uuidString)", name: "a"))
+	let copy = copy()
 	defer { copy.remove() }
-	copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: [Pending(text: "still here")]), of: "waits")
-	copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: []), of: "old")
-	// Read at once, it is what was saved, written or not.
-	#expect(copy.conversation("waits")?.outbox.first?.text == "still here")
-	for number in 0..<40 { copy.save(LocalCopy.Conversation(entries: [], hasMore: false, outbox: []), of: "later-\(number)") }
-	await copy.flush()
-	#expect(copy.conversation("old") == nil && copy.conversation("later-39") != nil)
-	#expect(copy.conversation("waits")?.outbox.first?.text == "still here")
+	try await copy.save(conversation(waiting: ["still here"]), of: "waits")
+	try await copy.save(conversation(words: ["given back later"]), of: "words")
+	try await copy.save(conversation(), of: "old")
+	for number in 0..<40 { try await copy.save(conversation(), of: "later-\(number)") }
+	#expect(copy.found("old") == .nothing && copy.found("later-39") != .nothing)
+	#expect(held(copy: try #require(copy.found("waits").bytes)) == Held(messages: 1, words: 0))
+	#expect(held(copy: try #require(copy.found("words").bytes)) == Held(messages: 0, words: 1))
+}
+
+extension Found {
+	fileprivate var bytes: Data? { if case .bytes(let bytes) = self { bytes } else { nil } }
 }
