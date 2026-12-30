@@ -166,9 +166,11 @@ struct TodosSheet: View {
 	}
 }
 
-/// A message in the PC's line, a thumb away. One with a number can be changed in its place before the agent reads it
-/// (CONTRACT 3e): a double click or Edit in its menu make it a field.
+/// A message in the PC's line, a thumb away. One this app sent can be changed in its place before the agent reads it
+/// (CONTRACT 3e): a double click or Edit in its menu make it a field with its whole text, which the app has by its number.
+/// Another client's, or one typed at the terminal, shows by its label only.
 struct WaitingLine: View {
+	/// As the PC shows it: the whole text in an older PC's lines, a label of the first line where it tells `waiting`.
 	let text: String
 	let queue: Wire.QueuedMessageQueue
 	let label: String
@@ -179,7 +181,9 @@ struct WaitingLine: View {
 	@State private var outcome: String?
 	@Environment(\.keepsInField) private var keepsInField
 
-	private var canChange: Bool { submission != nil && session.isCurrent }
+	/// This app's, by its number.
+	private var own: Pending? { submission.flatMap { number in session.outbox.first { $0.submission == number } } }
+	private var canChange: Bool { own != nil && session.isCurrent }
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
@@ -206,13 +210,14 @@ struct WaitingLine: View {
 		}
 	}
 
-	private func change() { (changing, outcome) = (text, nil) }
+	private func change() { (changing, outcome) = (own?.text ?? text, nil) }
 
-	private func takeBack() { Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: text, queue: queue)) } }
+	/// The PC takes a message back by its whole text.
+	private func takeBack() { Task { _ = try? await session.run(Wire.Command.RemoveQueuedMessage(message: own?.text ?? text, queue: queue)) } }
 
 	private func save() {
-		guard let new = changing, let submission else { return }
+		guard let new = changing, let own else { return }
 		changing = nil
-		Task { outcome = await session.change(waiting: submission, from: text, to: new, keepsInField: keepsInField) }
+		Task { outcome = await session.change(waiting: own.submission, from: own.text, to: new, keepsInField: keepsInField) }
 	}
 }
