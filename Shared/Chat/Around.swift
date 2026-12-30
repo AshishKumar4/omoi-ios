@@ -75,9 +75,9 @@ struct Dock: View {
 		VStack(spacing: 7) {
 			if let retry = status.retry { RetryBanner(retry: retry) }
 			// Every message in line once, in order, by its number where it has one: a row and its field stay with their message.
-			// A message of this app's waits in its place in the conversation, where it is changed and taken back; here are
-			// the others: another client's, or one typed at the terminal.
-			ForEach(WaitingLine.Line.all(in: status, ours: Set(session.outbox.map(\.submission)))) { WaitingLine(line: $0, session: session) }
+			// A message of this app's waits in its place in the conversation, where it is changed and taken back, and one the
+			// conversation has waits no more; here are the others: another client's, or one typed at the terminal.
+			ForEach(WaitingLine.Line.all(in: status, ours: session.shownNumbers)) { WaitingLine(line: $0, session: session) }
 			if !agents.isEmpty || done < tasks.count || !changes.isEmpty {
 				ScrollView(.horizontal) {
 					HStack(spacing: 7) {

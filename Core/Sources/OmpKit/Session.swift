@@ -228,6 +228,10 @@ public final class Session {
 		}
 	}
 
+	/// The numbers of the messages the conversation shows, those that wait in it and those it has: a line of what waits
+	/// need not show them again. The PC tells that one waits no more a moment after its entry.
+	public var shownNumbers: Set<String> { Set(outbox.map(\.submission)).union(entries.suffix(60).compactMap(\.submitted)) }
+
 	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
 		self.pid = pid
 		self.sessionId = sessionId

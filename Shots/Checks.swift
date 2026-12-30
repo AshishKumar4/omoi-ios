@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -746,6 +746,53 @@ import UniformTypeIdentifiers
 		#else
 			""
 		#endif
+	}
+
+	/// Who is at the end has no "Live" to press, however they came there and whatever their hand does: it rests on the
+	/// trackpad and its end is never told while replies grow and go and the room for the list changes; or they had left
+	/// the end, and what was below them went, so that the end is in sight again without a move of theirs.
+	private static func whoIsAtTheEndIsLive() -> Bool {
+		let (window, remote, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let list = scroll as? TranscriptView, let paper = list.documentView else { return fail("at the end", "no conversation shows") }
+		var left: CGFloat { paper.frame.height - list.contentView.bounds.maxY }
+		var failed: [String] = []
+		func says(_ paragraphs: Int) { remote.demo(11, reply: Session.Reply(demo: [(.text, (0..<paragraphs).map { "Paragraph \($0) of a reply that takes some room." }.joined(separator: "\n\n"))])) }
+		func look(_ at: String) {
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.02)
+			if !list.followsEnd { failed.append("\(at): \"Live\" showed \(Int(left)) points above the end") }
+		}
+		settle(window)
+		let key = Drafts.key(computer: Place.here.id, session: remote.session(11))
+		for round in 1...6 {
+			NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+			for paragraphs in 1...8 {
+				says(paragraphs)
+				look("round \(round), a hand rests, the reply grows")
+			}
+			remote.demo(11, reply: nil)
+			look("round \(round), a hand rests, the reply went")
+			Drafts.shared[key].text = round % 2 == 1 ? "One\ntwo\nthree\nfour" : ""
+			look("round \(round), a hand rests, the field changed its height")
+		}
+		NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+		settle(window)
+
+		says(14)
+		settle(window)
+		NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+		for _ in 0..<6 { pull(list, by: -25) }
+		NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+		settle(window)
+		if list.followsEnd { failed.append("150 points up by hand, it still followed the end") }
+		remote.demo(11, reply: nil)
+		settle(window)
+		if left > 12 { failed.append("what was below the reader went, and the end is \(Int(left)) points away") }
+		look("what was below the reader went")
+		guard failed.isEmpty else { return fail("at the end", "\(failed.count) faults; \(failed.prefix(3).joined(separator: "; "))") }
+		print("check at the end: ok")
+		return true
 	}
 
 	/// "Live" never shows, and the newest line is always in sight, while the reader stays at the end of a long stretch of
