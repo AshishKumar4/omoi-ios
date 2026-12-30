@@ -45,6 +45,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var heights: [String: (version: Int, width: CGFloat, height: CGFloat)] = [:]
 	/// Rows that are guessed are measured soon, a few at a time.
 	private var isRefining = false
+	/// The width the rows are measured for: the table's, which it gets when the list lays itself out.
+	private var width: CGFloat = 0
 	/// Turns whose work shows although the look folds them, or the other way round.
 	private var turned: Set<String> = []
 	/// The reader reads the end: what comes is followed. Only the reader's own scrolling changes it: growth, shrinking,
@@ -103,6 +105,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
 		// The scroller, dragged by the reader.
 		NotificationCenter.default.addObserver(self, selector: #selector(readerMoved), name: NSScrollView.didLiveScrollNotification, object: self)
+		table.postsFrameChangedNotifications = true
+		NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: table)
 	}
 
 	required init?(coder: NSCoder) { nil }
@@ -302,7 +306,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		DispatchQueue.main.async { [weak self] in self?.refine() }
 	}
 
-	/// Eight guessed rows, nearest to the sight first, measured under the anchor: the reader sees nothing move.
+	/// Guessed rows, nearest to the sight first, for 4 ms of each pass, so that a frame is never late; measured under the
+	/// anchor: the reader sees nothing move.
 	private func refine() {
 		isRefining = false
 		measureSight()
@@ -310,11 +315,16 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let middle = sight.location + sight.length / 2
 		let guessed = items.indices.filter { !isMeasured($0) }.sorted { abs($0 - middle) < abs($1 - middle) }
 		guard !guessed.isEmpty else { return }
-		let batch = Array(guessed.prefix(8))
 		let anchor = isFollowing ? nil : top()
-		let measuring = signposts.beginInterval("measure", "\(batch.count) rows beyond sight, \(guessed.count - batch.count) left")
-		for row in batch { _ = measure(row) }
-		signposts.endInterval("measure", measuring)
+		let measuring = signposts.beginInterval("measure", "beyond sight, \(guessed.count) guessed")
+		let start = ContinuousClock.now
+		var batch: [Int] = []
+		for row in guessed {
+			_ = measure(row)
+			batch.append(row)
+			if ContinuousClock.now - start >= .milliseconds(4) { break }
+		}
+		signposts.endInterval("measure", measuring, "\(batch.count) rows")
 		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(batch)) }
 		settle(anchor)
 		if guessed.count > batch.count { refineSoon() }
@@ -434,14 +444,21 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		readerMoved()
 	}
 
-
-	/// Who follows the end goes on following it when the list gets less room; a new width measures the rows again, and the
-	/// row under the eye stays where it is.
+	/// Who follows the end goes on following it when the list gets less room, and the row under the eye stays where it is.
 	override func setFrameSize(_ size: NSSize) {
 		let anchor = isFollowing ? nil : top()
-		let isWider = size.width != frame.width
 		super.setFrameSize(size)
-		if isWider, !items.isEmpty { still { table.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices)) } }
+		settle(anchor)
+	}
+
+	/// The table got a new width: every row's height is a guess now, those in sight are measured at once, and the row under
+	/// the eye stays where it is, as its rows still stand at their old heights here.
+	@objc private func resized() {
+		guard table.bounds.width != width else { return }
+		width = table.bounds.width
+		guard !items.isEmpty else { return }
+		let anchor = isFollowing ? nil : top()
+		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices)) }
 		settle(anchor)
 		measureSight()
 	}
