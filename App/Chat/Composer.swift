@@ -136,6 +136,12 @@ struct Composer: View {
 	/// What was typed in each session and not sent.
 	private static var drafts: [String: String] = [:]
 
+	/// A text for the draft of a conversation that does not show now, after what it has.
+	static func keep(_ text: String, for conversation: String?) {
+		let key = conversation ?? ""
+		drafts[key] = [drafts[key] ?? "", text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+	}
+
 	/// What is said comes after what was typed, and is sent like it.
 	private var microphone: some View {
 		Button(dictation.isOn ? "Stop dictation" : "Dictate", systemImage: dictation.isOn ? "waveform" : "mic") {

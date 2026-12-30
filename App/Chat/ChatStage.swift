@@ -17,6 +17,18 @@ struct ChatStage: View {
 	@State private var isAtEnd = true
 	/// What goes back into the message field: a change that came too late for a waiting message.
 	@State private var kept = ""
+
+	/// Binds a text that comes back later to the conversation shown now: into the field while it shows, else into that
+	/// conversation's draft.
+	private var keepsHere: @MainActor () -> @MainActor (String) -> Void {
+		{ [session, kept = $kept] in
+			let conversation = session.sessionId
+			return { text in
+				guard session.sessionId == conversation else { return Composer.keep(text, for: conversation) }
+				kept.wrappedValue = [kept.wrappedValue, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+			}
+		}
+	}
 	@State private var jump = 0
 	@State private var footerHeight: CGFloat = 110
 	@FocusState private var isWriting: Bool
@@ -51,7 +63,7 @@ struct ChatStage: View {
 			.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView() } } }
 			.overlay(alignment: .bottom) { footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 } }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
-			.environment(\.keepsInField) { kept = [kept, $0].filter { !$0.isEmpty }.joined(separator: "\n\n") }
+			.environment(\.keepsInField, keepsHere)
 			.ownHead()
 			// A conversation has the whole screen; the way back is at its top.
 			.toolbarVisibility(.hidden, for: .tabBar)

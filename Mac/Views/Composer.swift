@@ -26,7 +26,11 @@ struct Composer: View {
 	@State private var isPickingPhotos = false
 	@State private var picked: [PhotosPickerItem] = []
 	@State private var isChoosingFiles = false
+	/// The draft Photos or the file dialog were opened for.
+	@State private var choosing: Origin?
 	@State private var dictation = Dictation()
+	/// The draft what is said goes to.
+	@State private var dictating: Origin?
 	@FocusState private var hasKeyboard: Bool
 	@Environment(\.takesKeyboard) private var takesKeyboard
 	@Environment(\.keyboardAsked) private var keyboardAsked
@@ -36,6 +40,9 @@ struct Composer: View {
 	private var text: String { drafts[key].text }
 	private var pictures: [Drafts.Picture] { drafts[key].pictures }
 	private var typed: Binding<String> { Binding(get: { drafts[key].text }, set: { drafts[key].text = $0 }) }
+
+	/// The draft shown here, as the place where something that takes time begins.
+	private var here: Origin { Origin(computer: computer, session: session) }
 
 	private var isWorking: Bool { session.status.working == true && session.isCurrent }
 	private var isEmpty: Bool { pictures.isEmpty && text.allSatisfy(\.isWhitespace) }
@@ -62,6 +69,7 @@ struct Composer: View {
 				.buttonStyle(.plain)
 			}
 			if let problem = dictation.problem { Text(problem).font(.system(size: 12)).foregroundStyle(Color.bad) }
+			if let note = drafts[key].note { Text(note).font(.system(size: 12)).foregroundStyle(Color.quiet) }
 			if !pictures.isEmpty {
 				HStack(spacing: 8) {
 					ForEach(pictures) { picture in
@@ -151,7 +159,11 @@ struct Composer: View {
 		}
 		// The session learned its first conversation: what was written while it started is that conversation's draft.
 		.onChange(of: session.sessionId) { drafts.settle(computer: computer, session: session) }
-		.onChange(of: isEmpty) { if isEmpty, let recovered = drafts[key].recovered { recovered.settleDraft(); drafts[key].recovered = nil } }
+		.onChange(of: isEmpty) {
+			guard isEmpty else { return }
+			drafts[key].note = nil
+			if let recovered = drafts[key].recovered { recovered.settleDraft(); drafts[key].recovered = nil }
+		}
 		.onChange(of: isFocused) { hasKeyboard = isFocused }
 		.onChange(of: hasKeyboard) { if hasKeyboard { takesKeyboard() } }
 		.onChange(of: keyboardAsked) { if isFocused { hasKeyboard = true } }
@@ -164,10 +176,11 @@ struct Composer: View {
 	private var microphone: some View {
 		Button(dictation.isOn ? "Stop dictation" : "Dictate", systemImage: dictation.isOn ? "waveform" : "mic") {
 			if dictation.isOn { return endDictation() }
-			let (drafts, key) = (drafts, key)
+			let origin = here
 			let typed = text.isEmpty || text.last?.isWhitespace == true ? text : text + " "
 			hasKeyboard = false
-			dictation.start(names: names) { drafts[drafts.current(key)].text = typed + $0 }
+			dictating = origin
+			dictation.start(names: names) { origin.draft.text = typed + $0 }
 		}
 		.labelStyle(.iconOnly)
 		.font(.system(size: 13, weight: .medium))
@@ -180,8 +193,8 @@ struct Composer: View {
 	/// Pictures from the Photos library or from files.
 	private var attach: some View {
 		Menu {
-			Button("Photos…", systemImage: "photo.on.rectangle") { isPickingPhotos = true }
-			Button("Choose Files…", systemImage: "folder") { isChoosingFiles = true }
+			Button("Photos…", systemImage: "photo.on.rectangle") { (choosing, isPickingPhotos) = (here, true) }
+			Button("Choose Files…", systemImage: "folder") { (choosing, isChoosingFiles) = (here, true) }
 		} label: {
 			Image(systemName: "paperclip").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.faint)
 		}
@@ -196,33 +209,35 @@ struct Composer: View {
 	private func endDictation() { Task { await dictation.stop() } }
 
 	/// Nothing goes while a pasted picture is still being read: it would join the next message. What is still being said
-	/// is written in first.
+	/// is written in first, into the draft it was said for, and that draft goes.
 	private func send() {
-		if dictation.isOn {
-			Task {
-				await dictation.stop()
-				send()
-			}
-			return
+		guard dictation.isOn else { return send(here) }
+		let origin = dictating ?? here
+		Task {
+			await dictation.stop()
+			send(origin)
 		}
-		let draft = drafts[key]
-		guard !isEmpty, draft.reading == 0 else { return }
+	}
+
+	/// What was written for `origin` goes out, only while its session shows that conversation: otherwise it stays in its
+	/// draft, for when that conversation is shown again.
+	private func send(_ origin: Origin) {
+		let draft = origin.draft
+		guard origin.isShown, draft.reading == 0, !draft.pictures.isEmpty || !draft.text.allSatisfy(\.isWhitespace) else { return }
 		// A draft of before a restart in it is handed over to the message durably by the session.
-		session.send(draft.text.trimmingCharacters(in: .whitespacesAndNewlines), images: draft.pictures.map(\.data), isComposed: true)
-		drafts[key] = Drafts.Draft()
+		origin.session.send(draft.text.trimmingCharacters(in: .whitespacesAndNewlines), images: draft.pictures.map(\.data), isComposed: true)
+		origin.draft = Drafts.Draft()
 	}
 
 	/// A pasted picture goes to the draft it was pasted into, whichever composer shows that draft by the time it is read.
 	private func paste(_ providers: [NSItemProvider]) {
-		let (drafts, key) = (drafts, key)
+		let origin = here
 		for provider in providers {
-			drafts[key].reading += 1
+			origin.draft.reading += 1
 			_ = provider.loadDataRepresentation(for: .image) { data, _ in
 				Task { @MainActor in
-					// The draft may have moved to the conversation the session learned meanwhile.
-					let key = drafts.current(key)
-					drafts[key].reading -= 1
-					if let data, let picture = Drafts.Picture(data) { drafts[key].pictures.append(picture) }
+					origin.draft.reading -= 1
+					if let data, let picture = Drafts.Picture(data) { origin.draft.pictures.append(picture) }
 				}
 			}
 		}
@@ -231,25 +246,26 @@ struct Composer: View {
 	/// Pictures picked in Photos go to the draft they were picked for, as pasted ones do.
 	private func add(_ items: [PhotosPickerItem]) {
 		guard !items.isEmpty else { return }
-		let (drafts, key) = (drafts, key)
-		picked = []
-		drafts[key].reading += items.count
+		let origin = choosing ?? here
+		(picked, choosing) = ([], nil)
+		origin.draft.reading += items.count
 		for item in items {
 			Task {
 				let data = try? await item.loadTransferable(type: Data.self)
-				let key = drafts.current(key)
-				drafts[key].reading -= 1
-				if let data, let picture = Drafts.Picture(data) { drafts[key].pictures.append(picture) }
+				origin.draft.reading -= 1
+				if let data, let picture = Drafts.Picture(data) { origin.draft.pictures.append(picture) }
 			}
 		}
 	}
 
-	/// Pictures chosen among files.
+	/// Pictures chosen among files go to the draft the dialog was opened for.
 	private func add(_ files: [URL]) {
+		let origin = choosing ?? here
+		choosing = nil
 		for file in files {
 			let isAllowed = file.startAccessingSecurityScopedResource()
 			defer { if isAllowed { file.stopAccessingSecurityScopedResource() } }
-			if let data = try? Data(contentsOf: file), let picture = Drafts.Picture(data) { drafts[key].pictures.append(picture) }
+			if let data = try? Data(contentsOf: file), let picture = Drafts.Picture(data) { origin.draft.pictures.append(picture) }
 		}
 	}
 }
@@ -278,6 +294,8 @@ struct Composer: View {
 		var reading = 0
 		/// The session whose draft of before a restart is in it: its note goes once it is sent or let go.
 		var recovered: Session?
+		/// Why a text came back into it, as a change of a waiting message that came too late.
+		var note: String?
 	}
 
 	private var all: [String: Draft] = [:]
@@ -314,5 +332,33 @@ extension Data {
 		let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: side]
 		guard let source = CGImageSourceCreateWithData(self as CFData, nil), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
 		return NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.8])
+	}
+}
+
+/// Where something that takes time began (dictation, a chooser, the change of a waiting message): that conversation's
+/// draft, by value. What it brings back goes there, never to what shows when it ends; the draft of a session that was
+/// still starting is found where it went once the session knew its conversation.
+@MainActor struct Origin {
+	let computer: String
+	let session: Session
+	private let key: String
+
+	init(computer: String, session: Session) {
+		(self.computer, self.session, key) = (computer, session, Drafts.key(computer: computer, session: session))
+	}
+
+	/// The draft it began in, wherever that is now.
+	var draft: Drafts.Draft {
+		get { Drafts.shared[Drafts.shared.current(key)] }
+		nonmutating set { Drafts.shared[Drafts.shared.current(key)] = newValue }
+	}
+
+	/// The session shows the conversation it began in: only then does what began there go out.
+	var isShown: Bool { Drafts.key(computer: computer, session: session) == Drafts.shared.current(key) }
+
+	/// A change that came too late goes into its message field, after what is there, with a word of why.
+	func keep(_ text: String) {
+		draft.text = [draft.text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+		draft.note = "The agent had it already. Your change is here."
 	}
 }

@@ -224,8 +224,9 @@ private struct CodeBlock: View {
 #endif
 
 extension EnvironmentValues {
-	/// Puts a text into the message field of the conversation, after what is there.
-	@Entry var keepsInField: (@MainActor (String) -> Void)?
+	/// Binds where a text goes back to the message field: called when the work begins (the change of a waiting message),
+	/// it gives the way into the field of the conversation shown then, which a text later takes, whatever shows by then.
+	@Entry var keepsInField: (@MainActor () -> @MainActor (String) -> Void)?
 }
 
 /// A waiting message asked to open for a change from elsewhere: ↑ in an empty message field.
@@ -247,16 +248,15 @@ extension EnvironmentValues {
 struct PendingView: View {
 	let message: Pending
 	let session: Session
-	@State private var changing: String?
-	@State private var outcome: String?
+	@State private var edit = WaitingEdit()
 	@Environment(\.keepsInField) private var keepsInField
 
 	private var canChange: Bool { message.isTaken && message.problem == nil && session.canEdit(message.submission) }
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
-			if changing != nil {
-				WaitingField(text: Binding(get: { changing ?? "" }, set: { changing = $0 }), save: save) { changing = nil }
+			if edit.text != nil {
+				WaitingField(edit: edit) { edit.save(message.submission, from: message.text, in: session) }
 			} else {
 				PromptBubble(prompt: Turn.Prompt(text: message.text, images: message.images.count), isPlain: true).opacity(0.6)
 					.contentShape(.rect)
@@ -269,7 +269,7 @@ struct PendingView: View {
 						if canChange { change() }
 					}
 			}
-			if let outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
+			if let outcome = edit.outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
 			if message.asks {
 				// It goes again only when the owner says so: once more could be twice.
 				Text(message.isTakenBack ? "Taken back at the terminal." : "It may not have reached your PC.").font(.meta).foregroundStyle(Color.quiet)
@@ -293,34 +293,32 @@ struct PendingView: View {
 			}
 		}
 		.frame(maxWidth: .infinity, alignment: .trailing)
+		// A change not sent yet goes back to its message field when the message cannot be changed any more, or goes.
+		.onChange(of: canChange) { if !canChange { edit.left() } }
+		.onDisappear { edit.left() }
 	}
 
-	private func change() { (changing, outcome) = (message.text, nil) }
-
-	private func save() {
-		guard let new = changing else { return }
-		changing = nil
-		Task { outcome = await session.change(waiting: message.submission, from: message.text, to: new, keepsInField: keepsInField) }
-	}
+	private func change() { edit.begin(message.text, keep: keepsInField?()) }
 }
 
-/// A waiting message as a field in its place (CONTRACT 3e): Return saves, Esc and Cancel leave it as it was.
+/// A waiting message as a field in its place (CONTRACT 3e): Return saves, Esc and Cancel leave it as it was. It stays
+/// until the PC answered.
 struct WaitingField: View {
-	@Binding var text: String
+	let edit: WaitingEdit
 	let save: () -> Void
-	let cancel: () -> Void
 	@FocusState private var isFocused: Bool
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
-			TextField("Message", text: $text, axis: .vertical)
+			TextField("Message", text: Binding(get: { edit.text ?? "" }, set: { edit.text = $0 }), axis: .vertical)
 				.lineLimit(1...12)
 				.textFieldStyle(.plain)
 				.font(.reading)
 				.focused($isFocused)
+				.disabled(edit.isSending)
 				.onSubmit(save)
 				#if os(macOS)
-					.onExitCommand(perform: cancel)
+					.onExitCommand(perform: edit.cancel)
 				#endif
 				.padding(.horizontal, 16)
 				.padding(.vertical, 11)
@@ -328,28 +326,62 @@ struct WaitingField: View {
 				.overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.accent.opacity(0.6), lineWidth: 1) }
 				.onAppear { isFocused = true }
 			HStack(spacing: 18) {
-				Button("Cancel", action: cancel).foregroundStyle(Color.quiet)
+				Button("Cancel", action: edit.cancel).foregroundStyle(Color.quiet)
 				Button("Save", action: save).bold().foregroundStyle(Color.accent)
 			}
 			.font(.meta)
 			.buttonStyle(.plain)
+			.disabled(edit.isSending)
 		}
 	}
 }
 
-extension Session {
-	/// Changes the text of a waiting message by its number, its pictures as they are, and tells what came of it: nothing
-	/// once it is changed. When the agent has it already, the change is not sent by itself: the new text goes into the
-	/// message field.
-	func change(waiting submission: String, from old: String, to new: String, keepsInField: (@MainActor (String) -> Void)?) async -> String? {
-		let text = new.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard !text.isEmpty, text != old else { return nil }
-		do {
-			if try await edit(submission, to: text) { return nil }
-			keepsInField?(text)
-			return keepsInField == nil ? "The agent has it already. Your change was not sent." : "The agent has it already. Your change is in the message field."
-		} catch {
-			return "Not changed: \(error.localizedDescription)"
+/// The change of one waiting message, from its first letter to the PC's answer (CONTRACT 3e). Where its text goes back
+/// to when it comes too late is bound when it begins; the field stays until the answer, and keeps its text when the
+/// change fails. A change whose message goes before it is sent goes back to its message field.
+@MainActor @Observable final class WaitingEdit {
+	/// What the field holds, while it is open.
+	var text: String?
+	private(set) var isSending = false
+	private(set) var outcome: String?
+	@ObservationIgnored private var keep: (@MainActor (String) -> Void)?
+	/// What it said when the change began.
+	@ObservationIgnored private var original = ""
+
+	func begin(_ text: String, keep: (@MainActor (String) -> Void)?) { (self.text, original, outcome, self.keep) = (text, text, nil, keep) }
+
+	func cancel() { if !isSending { text = nil } }
+
+	/// The message cannot be changed any more: a change not sent goes back to its field; nothing goes back for a field
+	/// that was opened and not changed.
+	func left() {
+		guard let text, !isSending else { return }
+		self.text = nil
+		let new = text.trimmingCharacters(in: .whitespacesAndNewlines)
+		if new != original.trimmingCharacters(in: .whitespacesAndNewlines) { give(new) }
+	}
+
+	func save(_ submission: String, from old: String, in session: Session) {
+		guard let written = text, !isSending else { return }
+		let new = written.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !new.isEmpty, new != old else { return text = nil }
+		isSending = true
+		Task { [self] in
+			defer { isSending = false }
+			do {
+				let isChanged = try await session.edit(submission, to: new)
+				text = nil
+				if !isChanged { give(new) }
+			} catch {
+				outcome = "Not changed: \(error.localizedDescription)"
+			}
 		}
+	}
+
+	/// The agent has it already: the change is not sent by itself, it goes into the message field it was written for.
+	private func give(_ new: String) {
+		guard !new.isEmpty else { return }
+		keep?(new)
+		outcome = keep == nil ? "The agent has it already. Your change was not sent." : "The agent has it already. Your change is in the message field."
 	}
 }

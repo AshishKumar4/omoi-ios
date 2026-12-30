@@ -21,6 +21,14 @@ struct ConversationPane: View {
 	/// Comments on what was read belong to the conversation of that computer.
 	private var conversation: String { "\(computer.id)/\(session.sessionId ?? "pid-\(session.pid)")" }
 
+	/// Binds a text that comes back later to the draft shown now.
+	private var keepsHere: @MainActor () -> @MainActor (String) -> Void {
+		{ [computer, session] in
+			let origin = Origin(computer: computer.id, session: session)
+			return { origin.keep($0) }
+		}
+	}
+
 	var body: some View {
 		VStack(spacing: 0) {
 			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.open(.agent(computer: computer.id, conversation: session.sessionId, pid: session.pid, agent: $0)) }
@@ -37,11 +45,9 @@ struct ConversationPane: View {
 		}
 		.background(Color.page)
 		.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-		// A change that came too late for a waiting message, in the list or the dock, goes into the message field.
-		.environment(\.keepsInField) { [computer, session] text in
-			let key = Drafts.key(computer: computer.id, session: session)
-			Drafts.shared[key].text = [Drafts.shared[key].text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
-		}
+		// A change that came too late for a waiting message, in the list or the dock, goes into the message field of the
+		// conversation it began in.
+		.environment(\.keepsInField, keepsHere)
 		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 		// Pictures dropped anywhere on the conversation go with the message being written.
 		.dropDestination(for: Data.self) { items, _ in
