@@ -6,16 +6,22 @@ import SwiftUI
 /// the window is hidden or long in the back.
 struct Ticking: View {
 	let words: @MainActor (Date) -> String
+	/// The words its place is made for: those of now, until a tick's words take another size.
+	@State private var shape: String?
 	@Environment(\.self) private var environment
 
 	var body: some View {
-		Loop { TickView() } update: { $0.show(words, in: environment) }
-			.fixedSize()
+		// The place is a text of the same words, unseen: it has the size and the baselines a row aligns by. The ticks show
+		// over it.
+		Text(shape ?? words(.now)).monospacedDigit().hidden()
+			.overlay(alignment: .leading) {
+				Loop { TickView() } update: { $0.show(words, in: environment) { shape = $0 } }
+			}
 	}
 }
 
-/// The view of a ticking text: its own hosting view, at the size of what it shows. That view has no size of its own for
-/// the window to ask about (no sizing options): what it shows is measured here, and only a new size goes further.
+/// The view of a ticking text: its own hosting view over the place made for it. That view has no size of its own for the
+/// window to ask about (no sizing options): what it shows is measured here, and only a new size goes further.
 final class TickView: LoopView {
 	#if os(iOS)
 		private let host = UIHostingController(rootView: AnyView(EmptyView()))
@@ -23,6 +29,8 @@ final class TickView: LoopView {
 		private let host = NSHostingController(rootView: AnyView(EmptyView()))
 	#endif
 	private var words: @MainActor (Date) -> String = { _ in "" }
+	/// Words of another size than those before: their place has to be made anew.
+	private var resized: @MainActor (String) -> Void = { _ in }
 	private var environment = EnvironmentValues()
 	private var shown: String?
 	private var size = CGSize.zero
@@ -39,8 +47,8 @@ final class TickView: LoopView {
 	required init?(coder: NSCoder) { nil }
 
 	/// What to show, in the look around it: shown at once, then at each tick.
-	func show(_ words: @escaping @MainActor (Date) -> String, in environment: EnvironmentValues) {
-		(self.words, self.environment, shown) = (words, environment, nil)
+	func show(_ words: @escaping @MainActor (Date) -> String, in environment: EnvironmentValues, resized: @escaping @MainActor (String) -> Void) {
+		(self.words, self.environment, self.resized, shown) = (words, environment, resized, nil)
 		tick(.now)
 	}
 
@@ -51,11 +59,10 @@ final class TickView: LoopView {
 		host.rootView = AnyView(Text(next).monospacedDigit().environment(\.self, environment))
 		let fits = host.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
 		guard fits != size else { return }
+		let isFirst = size == .zero
 		size = fits
-		invalidateIntrinsicContentSize()
+		if !isFirst { resized(next) }
 	}
-
-	override var intrinsicContentSize: CGSize { size }
 
 	override func arrange(_ bounds: CGRect) { host.view.frame = bounds }
 
