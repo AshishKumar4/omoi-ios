@@ -323,9 +323,8 @@ private struct PCPage: View {
 /// What a conversation shows of the work.
 private struct ConversationPage: View {
 	private static let kinds: [(Look.Detail, String, String)] = [
-		(.everything, "Everything", "Whole thoughts, and the work of earlier turns too."),
-		(.steps, "Steps", "The last turn with its thoughts and steps. Earlier ones fold to their answer."),
-		(.answers, "Answers", "Only the answers. The work shows while it runs, and is one tap away after that."),
+		(.steps, "Answers", "All that was said. The steps and thoughts between are one line, which opens."),
+		(.everything, "Every step", "The steps and whole thoughts show too."),
 	]
 
 	var body: some View {

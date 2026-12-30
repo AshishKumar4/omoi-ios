@@ -111,7 +111,6 @@ private struct AgentTranscript: View {
 	@State private var turns: [Turn] = []
 	@State private var entries: [Entry] = []
 	@State private var read = 0
-	@State private var closed: Set<String> = []
 	@State private var message = ""
 	@State private var isAtEnd = true
 	@State private var jump = 0
@@ -124,8 +123,8 @@ private struct AgentTranscript: View {
 	var body: some View {
 		GeometryReader { space in
 			Timeline(
-				rows: Row.rows(of: turns, isWorking: isRunning) { !closed.contains($0.id) },
-				context: RowContext(whole: { try await session.whole($0) }, toggle: { turn in _ = closed.remove(turn.id) ?? closed.insert(turn.id).memberAfterInsert }),
+				rows: Row.rows(of: turns, isWorking: isRunning),
+				context: RowContext(whole: { try await session.whole($0) }),
 				top: 90, bottom: space.safeAreaInsets.bottom + (isRunning ? 64 : 12), hasMore: false, isAtEnd: $isAtEnd, jump: jump
 			) { if isRunning { Shimmer { Text(agent?.doing ?? "Working").font(.text(14)).lineLimit(2) }.padding(.vertical, 6) } }
 			.ignoresSafeArea()

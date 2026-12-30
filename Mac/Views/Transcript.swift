@@ -53,8 +53,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	typealias Anchor = (id: String, offset: CGFloat)
 	/// The width the rows are measured for.
 	private var width: CGFloat = 0
-	/// Turns whose work shows although the look folds them, or the other way round.
-	private var turned: Set<String> = []
 	/// The reader reads the end: what comes is followed. Only the reader's own scrolling changes it: growth, shrinking,
 	/// a new size or a reload never do.
 	private var isFollowing = true
@@ -131,7 +129,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	func show(_ session: Session, in environment: EnvironmentValues, openAgent: @escaping (String) -> Void, tellsEnd: @escaping (Bool) -> Void) {
 		if self.session !== session {
 			stopGlide()
-			(self.session, items, heights, turned, isFollowing) = (session, [], [:], [], true)
+			(self.session, items, heights, isFollowing) = (session, [], [:], true)
 			loadingOlder?.cancel()
 			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
 		}
@@ -173,10 +171,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
-	private func rows(of session: Session) -> [Row] {
-		let look = Look.shared
-		return Row.rows(of: session.turns, isWorking: session.status.working == true, foldsAll: look.detail == .answers) { (look.detail == .everything) != turned.contains($0.id) }
-	}
+	private func rows(of session: Session) -> [Row] { Row.rows(of: session.turns, isWorking: session.status.working == true) }
 
 	/// What the end of the list shows now, as a number that changes with it.
 	private func tail(of session: Session) -> Int {
@@ -262,11 +257,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 				guard let session else { throw CancellationError() }
 				return try await session.whole($0)
 			},
-			toggle: { [weak self] turn in
-				guard let self else { return }
-				_ = self.turned.remove(turn.id) ?? self.turned.insert(turn.id).memberAfterInsert
-				self.refresh()
-			},
 			openAgent: openAgent)
 	}
 
@@ -333,8 +323,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		case .row(.prompt(_, let prompt)): text = prompt.text
 		case .row(.text(_, let said)): text = said
 		case .row(.thoughts): return 52
-		case .row(.work(_, let work)): return CGFloat(work.count) * 30
-		case .row(.past): return 44
+		case .row(.work): return Look.shared.detail == .everything ? 200 : 26
 		}
 		let column = max(120, min(width, Transcript.column) - Transcript.side(for: width) * 2)
 		let lines = text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, Int(ceil(CGFloat($1.count) * 8.5 / column))) }

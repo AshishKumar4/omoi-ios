@@ -6,7 +6,6 @@ import SwiftUI
 struct RowContext {
 	/// Asks the PC for an entry with all that a page leaves out.
 	var whole: (@Sendable (String) async throws -> Entry)?
-	var toggle: (Turn) -> Void = { _ in }
 	var openAgent: (String) -> Void = { _ in }
 }
 
@@ -23,7 +22,6 @@ struct RowView: View {
 		case .thoughts(_, let texts, let isNewest): ThoughtRow(text: texts.joined(separator: "\n\n"), isNewest: isNewest)
 		case .text(_, let text): SaidRow(text: text)
 		case .work(_, let items): if items.count == 1 { ItemRow(item: items[0], context: context) } else { WorkRow(items: items, context: context) }
-		case .past(let turn, let isOpen): PastRow(turn: turn, isOpen: isOpen) { reveal { context.toggle(turn) } }
 		}
 	}
 }
@@ -130,33 +128,6 @@ extension String {
 
 // MARK: Work
 
-/// An earlier turn: how long it took, over its answer.
-private struct PastRow: View {
-	let turn: Turn
-	let isOpen: Bool
-	let toggle: () -> Void
-
-	var body: some View {
-		let failed = turn.steps.count(where: \.failed)
-		Button(action: toggle) {
-			QuietLine(isOpen: isOpen) {
-				Text(label).foregroundStyle(Color.faint)
-				if failed > 0 { Text("\(failed) failed").foregroundStyle(Color.bad.opacity(0.85)) }
-			}
-		}
-		.buttonStyle(.plain)
-		.sensoryFeedback(.selection, trigger: isOpen)
-		.accessibilityIdentifier("past")
-	}
-
-	private var label: String {
-		let steps = turn.steps.count
-		let work = steps == 0 ? "Thought" : "\(steps) step\(steps == 1 ? "" : "s")"
-		guard let start = turn.startedAt, let end = turn.endedAt, end > start else { return work }
-		return "\(work) in \(Clock.span(max(1, Int(end.timeIntervalSince(start)))))"
-	}
-}
-
 /// One quiet line that opens.
 private struct QuietLine<Content: View>: View {
 	let isOpen: Bool
@@ -174,11 +145,11 @@ private struct QuietLine<Content: View>: View {
 	}
 }
 
-/// Everything done between two pieces of text, on one line; opens to a line for each.
+/// A phase: everything done and thought between two pieces of text, on one line; opens to a line for each.
 private struct WorkRow: View {
 	let items: [Turn.Work]
 	let context: RowContext
-	@State private var isOpen = false
+	@State private var isOpen = Look.shared.detail == .everything
 	@Environment(\.reveal) private var reveal
 
 	var body: some View {
@@ -194,7 +165,7 @@ private struct WorkRow: View {
 					if let running { Shimmer { Text(running.title).foregroundStyle(Color.ink) } } else { Text(items.summary).foregroundStyle(Color.quiet) }
 					if !changes.isEmpty { Delta(added: changes.reduce(0) { $0 + $1.added }, removed: changes.reduce(0) { $0 + $1.removed }) }
 					if failed > 0 { Text("\(failed) failed").foregroundStyle(Color.bad) }
-					if let start = running?.startedAt { Clock(since: start).font(.mono(12)).foregroundStyle(Color.faint) }
+					if let start = running?.startedAt { Clock(since: start).font(.mono(12)).foregroundStyle(Color.faint) } else if running == nil, let seconds = steps.seconds { Text(Clock.span(seconds)).font(.mono(12)).foregroundStyle(Color.faint) }
 				}
 			}
 			.buttonStyle(.plain)
@@ -207,6 +178,15 @@ private struct WorkRow: View {
 			}
 		}
 		.sensoryFeedback(.selection, trigger: isOpen)
+	}
+}
+
+extension [Step] {
+	/// From the start of the first to the end of the last, once that is worth telling.
+	fileprivate var seconds: Int? {
+		let ends = compactMap { step in step.startedAt.flatMap { start in step.seconds.map { start.addingTimeInterval($0) } } }
+		guard let start = compactMap(\.startedAt).min(), let end = ends.max(), end.timeIntervalSince(start) >= 0.95 else { return nil }
+		return Int(end.timeIntervalSince(start).rounded())
 	}
 }
 

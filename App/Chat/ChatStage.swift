@@ -206,16 +206,13 @@ private struct Conversation: View {
 	@Binding var isAtEnd: Bool
 	let jump: Int
 	let openAgent: (String) -> Void
-	/// Turns that show their work when others do not, or the other way round.
-	@State private var turned: Set<String> = []
-	private let look = Look.shared
 
 	private var isWorking: Bool { session.status.working == true }
 
 	var body: some View {
-		let context = RowContext(whole: { try await session.whole($0) }, toggle: { turn in _ = turned.remove(turn.id) ?? turned.insert(turn.id).memberAfterInsert }, openAgent: openAgent)
+		let context = RowContext(whole: { try await session.whole($0) }, openAgent: openAgent)
 		Timeline(
-			rows: Row.rows(of: session.turns, isWorking: isWorking, foldsAll: look.detail == .answers) { (look.detail == .everything) != turned.contains($0.id) }, context: context, top: Stage.top + 14, bottom: clear + 6, hasMore: session.hasMore,
+			rows: Row.rows(of: session.turns, isWorking: isWorking), context: context, top: Stage.top + 14, bottom: clear + 6, hasMore: session.hasMore,
 			loadOlder: { try? await session.loadOlder() }, isAtEnd: $isAtEnd, jump: jump
 		) { LiveTail(session: session, isAtEnd: isAtEnd) }
 		.fadesUnderEars()
