@@ -201,7 +201,7 @@ public struct StartingNote: Codable, Hashable, Sendable {
 	public var text: String { messages.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n") }
 }
 
-/// A message the PC has not confirmed yet.
+/// A message the conversation does not show yet.
 public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	public var id = UUID()
 	public var text: String
@@ -227,6 +227,9 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 			}
 		}
 	}
+	/// The PC took it, and has not told of it yet: a session that has to compact first, or is slow to begin, writes it
+	/// down much later.
+	public internal(set) var isTaken = false
 
 	/// Why it waits is only true while the app runs.
 	private enum CodingKeys: String, CodingKey { case id, text, images, sent, problem }

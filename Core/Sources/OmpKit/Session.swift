@@ -82,7 +82,7 @@ public final class Session {
 	public internal(set) var tools: [String: RunningTool] = [:]
 	/// Things to know that no entry keeps, newest last.
 	public internal(set) var notices: [Notice] = []
-	/// Messages the PC has not confirmed yet, oldest first.
+	/// Messages the conversation does not show yet, oldest first.
 	public internal(set) var outbox: [Pending]
 	/// Shows the conversation as it is now, not only as the phone last saw it.
 	public internal(set) var isCurrent = false
@@ -127,7 +127,7 @@ public final class Session {
 	/// The copy could not be read, so it must not be replaced by what is known without it.
 	private var isCopyClosed = false
 	/// Something waits to be sent that the PC has not refused.
-	var isSending: Bool { outbox.contains { $0.problem == nil } }
+	var isSending: Bool { outbox.contains { $0.problem == nil && !$0.isTaken } }
 
 	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
 		self.pid = pid
@@ -177,7 +177,7 @@ public final class Session {
 		}
 		guard !isCopyClosed, isKept || !entries.isEmpty || !outbox.isEmpty else { return }
 		isKept = true
-		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox), of: sessionId, settling: isNoted ? pid : nil)
+		copy.save(LocalCopy.Conversation(entries: entries, hasMore: hasMore, leaf: leaf, outbox: outbox.filter { !$0.isTaken }), of: sessionId, settling: isNoted ? pid : nil)
 		isNoted = false
 	}
 
@@ -207,6 +207,8 @@ public final class Session {
 			guard let entry = try? Entry(json: frame.entry) else { return }
 			// It can come before the answer to the message; after a break nothing would tell of it any more.
 			arrived([entry])
+			// Answered: a message that was taken before is in there, if in other words, as a prompt template is.
+			if entry.message?.role == "assistant" { outbox.removeAll(where: \.isTaken) }
 			append([entry])
 			leaf = entry.id.split(separator: "#").first.map(String.init)
 		case .status(let frame):
@@ -217,6 +219,8 @@ public final class Session {
 				save()
 				if isCurrent { Task { await deliver() } }
 			}
+			// One like it can be in line from before: only what the PC took can be in there.
+			arrived([], queued: queued, isAmongTaken: true)
 		case .live(let frame): live(frame)
 		case .tool(let frame):
 			var tool = tools[frame.toolCallId] ?? RunningTool()
@@ -246,7 +250,7 @@ public final class Session {
 		}
 		reply = snapshot.reply.map { $0.reduce(into: Reply()) { $0.add($1) } }
 		leaf = snapshot.leaf ?? received.last?.id ?? leaf
-		arrived(received.filter { !known.contains($0.id) }, queued: (status.steering ?? []) + (status.followUp ?? []))
+		arrived(received.filter { !known.contains($0.id) }, queued: queued)
 		settle(isAll: !snapshot.reset)
 		isCurrent = true
 		save()
@@ -356,8 +360,11 @@ public final class Session {
 		Task { await deliver() }
 	}
 
+	/// What waits in line on the PC, which shows it.
+	private var queued: [String] { (status.steering ?? []) + (status.followUp ?? []) }
+
 	/// Drops messages that went out and are on the PC: among its entries, or in line there.
-	private func arrived(_ entries: [Entry], queued: [String] = []) {
+	private func arrived(_ entries: [Entry], queued: [String] = [], isAmongTaken: Bool = false) {
 		var there = queued.map { (text: $0, left: 0) }
 		for entry in entries where entry.message?.role == "user" {
 			// The PC cuts and counts in UTF-16, so also within a character.
@@ -365,7 +372,7 @@ public final class Session {
 		}
 		there.removeAll { $0.text.isEmpty }
 		outbox.removeAll { message in
-			guard message.sent, message.id != inFlight?.id || inFlight?.isOut == true, let index = there.firstIndex(where: { message.text.utf16.starts(with: $0.text.utf16) && message.text.utf16.count == $0.text.utf16.count + $0.left }) else { return false }
+			guard message.sent, message.isTaken || !isAmongTaken, message.id != inFlight?.id || inFlight?.isOut == true, let index = there.firstIndex(where: { message.text.utf16.starts(with: $0.text.utf16) && message.text.utf16.count == $0.text.utf16.count + $0.left }) else { return false }
 			there.remove(at: index)
 			return true
 		}
@@ -376,7 +383,7 @@ public final class Session {
 	/// owner decides.
 	private func settle(isAll: Bool) {
 		// The PC also tells all of it when no connection was lost, and the answer to this one still comes then.
-		for index in outbox.indices where outbox[index].sent && outbox[index].id != inFlight?.id {
+		for index in outbox.indices where outbox[index].sent && !outbox[index].isTaken && outbox[index].id != inFlight?.id {
 			if !isAll || outbox[index].text.isEmpty || outbox[index].text.hasPrefix("/") { outbox[index].doubt() } else { outbox[index].sent = false }
 		}
 	}
@@ -422,9 +429,14 @@ public final class Session {
 			do {
 				let images = message.images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") }
 				// The terminal can show another conversation by the time it arrives.
-				_ = try await run(
+				let taken = try await run(
 					Wire.Command.Prompt(message: message.text, images: images.isEmpty ? nil : images, streamingBehavior: .steer, sessionId: conversation))
-				outbox.removeAll { $0.id == message.id }
+				// A command is done with; a message stays until the conversation has it, unless it is there already.
+				if taken.agentInvoked != nil {
+					outbox.removeAll { $0.id == message.id }
+				} else if let index = outbox.firstIndex(where: { $0.id == message.id }) {
+					outbox[index].isTaken = true
+				}
 			} catch LinkError.refused(let reason) {
 				if let index = outbox.firstIndex(where: { $0.id == message.id }) {
 					outbox[index].sent = false

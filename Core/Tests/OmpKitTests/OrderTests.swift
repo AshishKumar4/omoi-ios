@@ -227,7 +227,7 @@ private final class Flag: Sendable {
 	// It goes by itself once it can be written.
 	try FileManager.default.removeItem(at: file)
 	try await until("the message", seconds: 10) { link.prompts == ["not written down"] }
-	try await until("its end") { session.outbox.isEmpty }
+	try await until("its end") { session.outbox.map(\.isTaken) == [true] }
 	await remote.forget()
 }
 
@@ -261,7 +261,8 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	// Its conversation is known now.
 	link.give([#"{"s":5,"f":{"type":"status","status":{"sessionId":"n1"}}}"#])
 	try await until("the message") { link.prompts == ["first words"] }
-	try await until("its end") { session.outbox.isEmpty }
+	// The PC took it; it stays on screen until the conversation shows it.
+	try await until("its end") { session.outbox.map(\.isTaken) == [true] }
 	await copy.flush()
 	#expect(copy.startingNotes().isEmpty)
 	await remote.forget()
@@ -312,4 +313,60 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	#expect(link.sent(op: "open").count <= 2)
 	#expect(!session.isCurrent)
 	await remote.forget()
+}
+
+/// A session can take a message long before it writes it down: it compacts first, or is slow to begin.
+@Test @MainActor func aMessageStaysUntilTheConversationShowsIt() async throws {
+	func user(_ id: String, _ text: String) -> String {
+		#"{"s":7,"f":{"type":"entry","entry":{"type":"message","id":"\#(id)","message":{"role":"user","content":[{"type":"text","text":"\#(text)"}]}}}}"#
+	}
+	func inLine(_ texts: String...) -> String {
+		#"{"s":7,"f":{"type":"status","status":{"steering":[\#(texts.map { "\"\($0)\"" }.joined(separator: ","))]}}}"#
+	}
+	let answer = answering([7: "a"])
+	let link = HandLink(first: [ready, sessions([(7, "a")])]) { data in
+		guard String(decoding: data, as: UTF8.self).contains("compact now") else { return answer(data) }
+		return answer(data).map { $0.replacing(#""success":true"#, with: #""success":true,"data":{"agentInvoked":false}"#) }
+	}
+	let copy = "test-\(UUID().uuidString)"
+	let remote = computer(link, copy: copy)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let session = remote.session(7)
+	try await until("the follow") { session.isCurrent }
+	func sends(_ text: String) async throws {
+		let before = link.prompts.count
+		session.send(text)
+		try await until("it goes out") { link.prompts.count == before + 1 && session.inFlight == nil }
+	}
+
+	// The PC has it, and the conversation does not: it stays, and is not among what would go out after a restart.
+	try await sends("one")
+	#expect(session.outbox.map(\.text) == ["one"] && session.outbox[0].isTaken && !session.isSending)
+	await LocalCopy(id: copy).flush()
+	#expect(LocalCopy(id: copy).conversation("a")?.outbox.isEmpty == true)
+	// Nothing told of it when the PC tells all anew, and it does not go out twice.
+	link.give([#"{"s":7,"f":{"type":"snapshot","snapshot":{"entries":[],"reset":false,"hasMore":false,"status":{"sessionId":"a"}}}}"#])
+	try await Task.sleep(for: .milliseconds(50))
+	#expect(session.outbox.map(\.text) == ["one"] && link.prompts == ["one"])
+	link.give([user("u1", "one")])
+	try await until("its entry") { session.entries.last?.id == "u1" }
+	#expect(session.outbox.isEmpty)
+
+	// The line on the PC shows it from here on.
+	try await sends("two")
+	link.give([inLine("two")])
+	try await until("the line") { session.outbox.isEmpty }
+
+	// In other words, as a template is: the answer tells that it is in there.
+	try await sends("/template three")
+	link.give([user("u3", "what the template says")])
+	try await until("its entry") { session.entries.last?.id == "u3" }
+	link.give([entry("answer", in: 7)])
+	try await until("the answer") { session.outbox.isEmpty }
+
+	// A command never shows.
+	try await sends("/compact now")
+	#expect(session.outbox.isEmpty)
+	LocalCopy(id: copy).remove()
 }
