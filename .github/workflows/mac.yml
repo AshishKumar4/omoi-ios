@@ -123,6 +123,26 @@ jobs:
             -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-shots.log 2>&1 ||
             { grep -E "error:" build-shots.log | sort -u | head -60; exit 1; }
 
+      # A check that hangs is ended here, not after the job's 90 minutes.
+      - name: Checks in an offscreen window
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          mkdir -p home
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/checks" checks 2>&1 | tee checks.log
+          grep -q "check keys: ok" checks.log
+
+      # At once, not with the last step: whoever waits for the checks reads them while the rest still runs.
+      - name: What the checks say
+        if: (success() || failure()) && steps.shots.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks-${{ github.sha }}
+          path: |
+            checks.log
+            out/checks/
+          if-no-files-found: warn
+
       - name: Omoi.app for arm64
         run: |
           xcodebuild -project OMP.xcodeproj -scheme Omoi -configuration Release -destination "platform=macOS,arch=arm64" \
@@ -130,7 +150,8 @@ jobs:
             { grep -E "error:" build-app.log | sort -u | head -60; exit 1; }
 
       - name: The iPhone app, for the simulator
-        if: inputs.version == ''
+        # Also after a check failed: what does not compile for it is told in the same run.
+        if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
         run: |
           xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Debug -destination "generic/platform=iOS Simulator" \
             -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-iphone.log 2>&1 ||
@@ -143,15 +164,6 @@ jobs:
           plutil -p "$app/Contents/Info.plist" | grep -A6 NSAppTransportSecurity | grep -q "100.64.0.0/10"
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|CDHash"
-
-      # A check that hangs is ended here, not after the job's 90 minutes.
-      - name: Checks in an offscreen window
-        timeout-minutes: 10
-        run: |
-          set -o pipefail
-          mkdir -p home
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/checks" checks 2>&1 | tee checks.log
-          grep -q "check keys: ok" checks.log
 
       # Once the checks passed, the app goes up: what the pictures and the measures find after this does not hold it back.
       - name: Omoi.app as a zip
@@ -182,8 +194,13 @@ jobs:
         timeout-minutes: 15
         continue-on-error: true
         run: |
-          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/pictures" 2>&1 | tail -60
-          ls -la out/pictures | head -60
+          for share in 0 1 2 3; do
+            mkdir -p "home-$share"
+            OMOI_SHARE=$share/4 CFFIXED_USER_HOME=$PWD/home-$share "$SHOTS" "$PWD/out/pictures" >"pictures-$share.log" 2>&1 &
+          done
+          wait
+          tail -n 3 pictures-*.log
+          ls out/pictures | wc -l
 
       - name: How a long conversation opens, scrolls and grows, and what the app takes at rest
         # Also after a check failed: a red check costs neither the pictures nor the numbers. A limit that does not hold
@@ -209,10 +226,9 @@ jobs:
         with:
           name: logs-${{ github.sha }}
           path: |
-            checks.log
             measure.log
             build-*.log
-            out/checks/
+            pictures-*.log
             out/measure/
           if-no-files-found: warn
 
