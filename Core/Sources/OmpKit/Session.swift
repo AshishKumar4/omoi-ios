@@ -119,9 +119,9 @@ public final class Session {
 	/// The PC answered from the session's file and asks the session meanwhile (CONTRACT 3d): the conversation shows, the
 	/// user can write, and nothing is concluded of messages on their way until the session itself answers.
 	public var isAsking: Bool { status.asking == true }
-	/// The PC took this follow as early (it answered with `asking`): its status frames tell only the agents that changed
-	/// or came, and in `agentsGone` the ids of those that left; its snapshots tell them whole. Without it, every status
-	/// with agents tells them whole.
+	/// The follow's answer and its snapshots say so (`agentChanges`): status frames tell only the agents that changed or
+	/// came, and in `agentsGone` the ids of those that left; the snapshots tell them whole. Else every status with agents
+	/// tells them whole.
 	@ObservationIgnored private var tellsAgentsByChange = false
 	/// The phone keeps a copy, which an empty conversation has to replace.
 	private var isKept = false
@@ -252,7 +252,7 @@ public final class Session {
 		let received = snapshot.entries.compactMap { try? Entry(json: $0) }
 		fields = [:]
 		merge((try? [String: JSONValue](json: snapshot.status)) ?? [:], isWhole: true)
-		if status.asking != nil { tellsAgentsByChange = true }
+		tellsAgentsByChange = snapshot.agentChanges == true
 		// A fork goes on from the same entries, and is another conversation all the same.
 		if let now = status.sessionId, now != sessionId { change(to: now) }
 		if isCopyClosed { openCopy() }
