@@ -12,7 +12,8 @@ import SwiftUI
 #endif
 
 /// A layer that moves for as long as it is seen: Core Animation repeats it, so the app draws nothing for it frame by frame.
-/// It stops while the window is covered or away, and stands still where motion is reduced.
+/// It stops while the window is covered or away, on the Mac also once the window is long in the back, and stands still
+/// where motion is reduced.
 class LoopView: PlatformView {
 	/// Where the moving layers are.
 	let stage = CALayer()
@@ -40,12 +41,16 @@ class LoopView: PlatformView {
 	/// The animations, added anew each time it is seen.
 	func animate() {}
 
+	/// It is not seen any more: what it runs besides its layers stops.
+	func halt() {}
+
 	/// Whether it is seen now.
 	private var isSeen: Bool {
 		#if os(iOS)
 			window != nil
 		#else
-			window.map { $0.occlusionState.contains(.visible) } ?? false
+			guard let window, window.occlusionState.contains(.visible) else { return false }
+			return window.isKeyWindow || resigned.map { Date.now.timeIntervalSince($0) < Self.lingering } ?? false
 		#endif
 	}
 
@@ -56,7 +61,7 @@ class LoopView: PlatformView {
 		stage.removeAllAnimations()
 		stage.sublayers?.forEach { $0.removeAllAnimations() }
 		stage.mask?.removeAllAnimations()
-		if runs { animate() }
+		if runs { animate() } else { halt() }
 	}
 
 	private func place() {
@@ -87,15 +92,36 @@ class LoopView: PlatformView {
 
 		override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-		private var watching: NSObjectProtocol?
+		/// How long it goes on in a window the owner turned away from.
+		private static let lingering: TimeInterval = 30
+		/// Since when its window is not key.
+		private var resigned: Date?
+		private var watching: [NSObjectProtocol] = []
 
 		override func viewDidMoveToWindow() {
 			super.viewDidMoveToWindow()
-			if let watching { NotificationCenter.default.removeObserver(watching) }
-			watching = window.map { window in
-				NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
-					MainActor.assumeIsolated { self?.refresh() }
-				}
+			watching.forEach(NotificationCenter.default.removeObserver)
+			watching = []
+			resigned = nil
+			if let window {
+				let center = NotificationCenter.default
+				watching = [
+					center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+						MainActor.assumeIsolated { self?.refresh() }
+					},
+					center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+						MainActor.assumeIsolated {
+							self?.resigned = nil
+							self?.refresh()
+						}
+					},
+					center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+						MainActor.assumeIsolated {
+							self?.resigned = .now
+							DispatchQueue.main.asyncAfter(deadline: .now + Self.lingering + 0.1) { MainActor.assumeIsolated { self?.refresh() } }
+						}
+					},
+				]
 			}
 			refresh()
 		}

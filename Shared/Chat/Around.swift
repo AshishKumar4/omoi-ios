@@ -128,10 +128,11 @@ struct RetryBanner: View {
 		HStack(spacing: 10) {
 			IconTile(icon: "arrow.clockwise", color: .attention, isRunning: true)
 			VStack(alignment: .leading, spacing: 1) {
-				TimelineView(.periodic(from: .now, by: 1)) { context in
-					let left = max(0, Int(retry.at / 1000 - context.date.timeIntervalSince1970))
-					Text(left > 0 ? "Trying again in \(Clock.span(left))" : "Trying again").font(.text(14, .semibold))
+				Ticking { [at = retry.at] now in
+					let left = max(0, Int(at / 1000 - now.timeIntervalSince1970))
+					return left > 0 ? "Trying again in \(Clock.span(left))" : "Trying again"
 				}
+				.font(.text(14, .semibold))
 				Text(retry.error).font(.text(12.5)).foregroundStyle(Color.quiet).lineLimit(1)
 			}
 			Spacer(minLength: 0)
