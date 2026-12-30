@@ -832,7 +832,7 @@ import UniformTypeIdentifiers
 	}
 
 	/// A drag as AppKit hands it to its target: its pasteboard, where it is, and what may be done with it.
-	private nonisolated final class Dragging: NSObject, NSDraggingInfo {
+	private final class Dragging: NSObject, NSDraggingInfo {
 		let draggingPasteboard: NSPasteboard
 		let draggingLocation: NSPoint
 		let draggingDestinationWindow: NSWindow?
