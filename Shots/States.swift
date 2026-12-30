@@ -31,6 +31,17 @@ import SwiftUI
 			workspace.isFinding = true
 			return (desk, workspace)
 		}
+		// The panel of what is new: as it opens on a session, and as the user types a folder for a terminal.
+		shoot("new") {
+			let (desk, workspace) = one()
+			workspace.creating = Workspace.Creating(computer: desk.computers[0].id, kind: .session)
+			return (desk, workspace)
+		}
+		shoot("new-typing") {
+			let (desk, workspace) = one()
+			workspace.creating = Workspace.Creating(computer: desk.computers[0].id, kind: .terminal, folder: "~/src/om")
+			return (desk, workspace)
+		}
 		shoot("first") { (Desk(computers: []), Workspace()) }
 		shoot("empty") {
 			let desk = Desk(computers: [computer(.here, "think")])
@@ -115,8 +126,6 @@ import SwiftUI
 		shootSheet("sheet-model", wanted: SheetSize.controls) { AnyView(ControlsSheet(remote: sheets.remote, session: media, picksModel: true)) }
 		shootSheet("sheet-changes", wanted: SheetSize.changes) { AnyView(ChangesSheet(session: media)) }
 		shootSheet("sheet-todos", wanted: SheetSize.todos) { AnyView(TodosSheet(session: media)) }
-		shootSheet("sheet-new-session", wanted: SheetSize.newSession) { AnyView(NewSessionSheet(remote: sheets.remote) { _ in }) }
-		shootSheet("sheet-new-terminal", wanted: SheetSize.newTerminal) { AnyView(NewTerminalSheet(computer: sheets) { _ in }) }
 		shootSheet("sheet-usage", wanted: SheetSize.usage) { AnyView(UsageSheet(computer: sheets)) }
 		shootSheet("sheet-add-computer", wanted: SheetSize.addComputer) { AnyView(FirstStart(desk: Desk(computers: [sheets])) {}) }
 		shootSheet("sheet-pair", size: CGSize(width: 520, height: 520)) { AnyView(PairSheet(desk: Desk(computers: [sheets]))) }

@@ -10,9 +10,17 @@ import UniformTypeIdentifiers
 /// is sent steers it. Pictures come from the paper clip, by pasting, or dropped anywhere on the conversation; what is said
 /// to the microphone is written in.
 struct Composer: View {
+	/// The computer of a conversation, as an attached file needs it.
+	struct Host {
+		var isHere: Bool
+		var name: String
+	}
+
 	let session: Session
 	/// The computer it is on: what is written belongs to that computer's conversation.
 	let computer: String
+	/// Where the computer is: a file is attached by its place only on this Mac.
+	let host: Host
 	let name: String
 	/// Names that dictation spells as they are written here.
 	let names: [String]
@@ -105,7 +113,7 @@ struct Composer: View {
 						drafts[key].text = "/\(first.name) "
 						return .handled
 					}
-					.onPasteCommand(of: [.image, .fileURL], perform: paste)
+					.onPasteCommand(of: [.image, .fileURL]) { _ in here.attach(.general, on: host) }
 					.accessibilityLabel("Message")
 				// A narrow field keeps its room for the text: the model is in the controls, paste and drop attach too.
 				if width >= 260 {
@@ -229,20 +237,6 @@ struct Composer: View {
 		origin.draft = Drafts.Draft()
 	}
 
-	/// A pasted picture goes to the draft it was pasted into, whichever composer shows that draft by the time it is read.
-	private func paste(_ providers: [NSItemProvider]) {
-		let origin = here
-		for provider in providers {
-			origin.draft.reading += 1
-			_ = provider.loadDataRepresentation(for: .image) { data, _ in
-				Task { @MainActor in
-					origin.draft.reading -= 1
-					if let data, let picture = Drafts.Picture(data) { origin.draft.pictures.append(picture) }
-				}
-			}
-		}
-	}
-
 	/// Pictures picked in Photos go to the draft they were picked for, as pasted ones do.
 	private func add(_ items: [PhotosPickerItem]) {
 		guard !items.isEmpty else { return }
@@ -262,11 +256,7 @@ struct Composer: View {
 	private func add(_ files: [URL]) {
 		let origin = choosing ?? here
 		choosing = nil
-		for file in files {
-			let isAllowed = file.startAccessingSecurityScopedResource()
-			defer { if isAllowed { file.stopAccessingSecurityScopedResource() } }
-			if let data = try? Data(contentsOf: file), let picture = Drafts.Picture(data) { origin.draft.pictures.append(picture) }
-		}
+		origin.take(Pasted.read(files), on: host)
 	}
 }
 
@@ -371,4 +361,36 @@ extension Data {
 	}
 
 	static let late = "The agent had it already. Your change is here."
+
+	/// What a drop or a paste brought, from its pasteboard: pictures go with the message, read now and, where they are
+	/// promised, once they come; nothing goes while they are being read.
+	func attach(_ pasteboard: NSPasteboard, on host: Composer.Host) {
+		let reading = Pasted.read(pasteboard)
+		take(reading.items, on: host)
+		guard !reading.promises.isEmpty else { return }
+		draft.reading += 1
+		Task {
+			let promised = await Pasted.received(reading.promises)
+			draft.reading -= 1
+			take(promised, on: host)
+		}
+	}
+
+	/// Pictures go with the message; another file goes as its place where the session runs on this Mac, and elsewhere
+	/// it is not attached, with a word of why.
+	func take(_ items: [Pasted.Item], on host: Composer.Host) {
+		var refused: [String] = []
+		for item in items {
+			switch item {
+			case .picture(let data):
+				if let picture = Drafts.Picture(data) { draft.pictures.append(picture) } else { refused.append("A picture") }
+			case .file(let file) where host.isHere:
+				draft.text = draft.text.isEmpty || draft.text.hasSuffix(" ") || draft.text.hasSuffix("\n") ? draft.text + file.path : draft.text + " " + file.path
+			case .file(let file):
+				refused.append(file.lastPathComponent)
+			}
+		}
+		guard !refused.isEmpty else { return }
+		draft.note = "\(refused.joined(separator: ", ")) cannot be attached: only pictures go to \(host.name)."
+	}
 }

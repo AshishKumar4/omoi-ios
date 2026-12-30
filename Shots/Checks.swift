@@ -1,13 +1,14 @@
 import AppKit
 import OmpKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What the hand does in the real window, offscreen, with synthetic events: input reaches only the pane with the
 /// keyboard, in the part the user is in. `OmoiShots <folder> checks` runs them, and fails when one does not hold.
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), aDropOnTheFieldIsAPicture()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -71,8 +72,6 @@ import SwiftUI
 		// Esc is the key of each sheet's own Done or Cancel button: pressing it runs that very button. (SwiftUI's buttons
 		// are drawn, not NSButtons, so an offscreen window has none to click.)
 		let sheets: [(String, () -> AnyView)] = [
-			("new session", { AnyView(NewSessionSheet(remote: computer.remote) { _ in }) }),
-			("new terminal", { AnyView(NewTerminalSheet(computer: computer) { _ in }) }),
 			("controls", { AnyView(ControlsSheet(remote: computer.remote, session: session)) }),
 			("changes", { AnyView(ChangesSheet(session: session)) }),
 			("to-dos", { AnyView(TodosSheet(session: session)) }),
@@ -782,6 +781,93 @@ import SwiftUI
 		guard told.isEmpty else { return fail("live", told.joined(separator: "; ")) }
 		print("check live: ok, \(steps) steps over \(live.count) messages")
 		return true
+	}
+
+	/// A picture dropped on the message field itself is a picture of the message, not its path in the text: as a file
+	/// from Finder, and as a file promised, as the screenshot thumbnail and Photos give one. The field with the keyboard
+	/// takes no files; the drop goes to the view AppKit would give it, found as AppKit does, up from the field.
+	private static func aDropOnTheFieldIsAPicture() -> Bool {
+		let (window, remote, _, _) = longConversation()
+		defer { window.close() }
+		let session = remote.session(11)
+		let key = Drafts.key(computer: Place.here.id, session: session)
+		Drafts.shared[key] = Drafts.Draft()
+		settle(window)
+		guard let field = window.firstResponder as? NSTextView else { return fail("drop", "the message field does not have the keyboard: \(String(describing: window.firstResponder))") }
+		let files: [NSPasteboard.PasteboardType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+		guard !field.registeredDraggedTypes.contains(where: files.contains) else { return fail("drop", "the message field takes files: \(field.registeredDraggedTypes.map(\.rawValue))") }
+		var target: NSView? = field
+		while let view = target, !view.registeredDraggedTypes.contains(.fileURL) { target = view.superview }
+		guard let target else { return fail("drop", "nothing above the field takes a file") }
+		let png = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .png, properties: [:])
+		let file = FileManager.default.temporaryDirectory.appending(path: "drop-\(UUID().uuidString).png")
+		guard let png, (try? png.write(to: file)) != nil else { return fail("drop", "no picture to drop") }
+		let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+		let destination: any NSDraggingDestination = target
+		func drop(_ objects: [any NSPasteboardWriting]) -> Bool {
+			let pasteboard = NSPasteboard(name: .drag)
+			pasteboard.clearContents()
+			pasteboard.writeObjects(objects)
+			let info = Dragging(pasteboard: pasteboard, at: point, in: window)
+			_ = destination.draggingEntered?(info)
+			_ = destination.draggingUpdated?(info)
+			let taken = destination.prepareForDragOperation?(info) != false && destination.performDragOperation?(info) == true
+			destination.concludeDragOperation?(info)
+			return taken
+		}
+		guard drop([file as NSURL]) else { return fail("drop", "\(type(of: target)) did not take a dropped file") }
+		guard waits(window, until: { Drafts.shared[key].pictures.count == 1 }) else {
+			return fail("drop", "a dropped picture file left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
+		}
+		let writer = PromiseWriter(png)
+		guard drop([NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: writer)]) else { return fail("drop", "\(type(of: target)) did not take a promised file") }
+		guard waits(window, until: { Drafts.shared[key].pictures.count == 2 }) else {
+			return fail("drop", "a promised picture left \(Drafts.shared[key].pictures.count) pictures and the text \"\(Drafts.shared[key].text)\"")
+		}
+		guard Drafts.shared[key].text.isEmpty, field.string.isEmpty else { return fail("drop", "the text holds \"\(Drafts.shared[key].text)\", the field \"\(field.string)\"") }
+		print("check drop on the field: ok")
+		return true
+	}
+
+	/// A drag as AppKit hands it to its target: its pasteboard, where it is, and what may be done with it.
+	private nonisolated final class Dragging: NSObject, NSDraggingInfo {
+		let draggingPasteboard: NSPasteboard
+		let draggingLocation: NSPoint
+		let draggingDestinationWindow: NSWindow?
+		var draggingFormation = NSDraggingFormation.default
+		var animatesToDestination = false
+		var numberOfValidItemsForDrop = 1
+
+		init(pasteboard: NSPasteboard, at point: NSPoint, in window: NSWindow) {
+			(draggingPasteboard, draggingLocation, draggingDestinationWindow) = (pasteboard, point, window)
+		}
+
+		var draggingSourceOperationMask: NSDragOperation { .copy }
+		var draggedImageLocation: NSPoint { draggingLocation }
+		var draggedImage: NSImage? { nil }
+		var draggingSource: Any? { nil }
+		var draggingSequenceNumber: Int { 1 }
+		var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+		func slideDraggedImage(to _: NSPoint) {}
+		func resetSpringLoading() {}
+		func namesOfPromisedFilesDropped(atDestination _: URL) -> [String]? { nil }
+		func enumerateDraggingItems(
+			options _: NSDraggingItemEnumerationOptions, for _: NSView?, classes _: [AnyClass], searchOptions _: [NSPasteboard.ReadingOptionKey: Any],
+			using _: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+		) {}
+	}
+
+	/// Writes the promised picture where the drop asks for it.
+	private nonisolated final class PromiseWriter: NSObject, NSFilePromiseProviderDelegate, Sendable {
+		private let picture: Data
+		init(_ picture: Data) { self.picture = picture }
+		func filePromiseProvider(_: NSFilePromiseProvider, fileNameForType _: String) -> String { "promised.png" }
+		func filePromiseProvider(_: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping ((any Error)?) -> Void) {
+			do {
+				try picture.write(to: url)
+				completionHandler(nil)
+			} catch { completionHandler(error) }
+		}
 	}
 
 	private static func longConversation() -> (NSWindow, Remote, NSScrollView?, String) {

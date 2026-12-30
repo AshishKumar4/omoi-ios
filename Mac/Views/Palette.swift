@@ -42,8 +42,8 @@ struct Palette: View {
 		}
 		let computer = workspace.focusedComputer(in: desk)
 		all += [
-			Choice(id: "new", title: "New session", detail: "⌘N", icon: .symbol("plus")) { workspace.asking = .newSession(computer: computer) },
-			Choice(id: "terminal", title: "New terminal", detail: "⌘T", icon: .symbol("apple.terminal")) { workspace.asking = .newTerminal(computer: computer) },
+			Choice(id: "new", title: "New", detail: "⌘N", icon: .symbol("plus")) { workspace.startNew(in: desk) },
+			Choice(id: "terminal", title: "New terminal", detail: "⌘T", icon: .symbol("apple.terminal")) { workspace.startNew(in: desk, kind: .terminal) },
 			Choice(id: "right", title: "Split to the right", detail: "⌘D", icon: .symbol("rectangle.split.2x1")) { workspace.split(.across) },
 			Choice(id: "down", title: "Split down", detail: "⇧⌘D", icon: .symbol("rectangle.split.1x2")) { workspace.split(.down) },
 		]

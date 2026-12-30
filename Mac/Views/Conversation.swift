@@ -1,3 +1,4 @@
+import AppKit
 import OmpKit
 import OmpRpc
 import SwiftUI
@@ -58,12 +59,13 @@ struct ConversationPane: View {
 			}
 		}
 		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
-		// Pictures dropped anywhere on the conversation go with the message being written.
-		.dropDestination(for: Data.self) { items, _ in
-			let added = items.compactMap(Drafts.Picture.init)
-			Drafts.shared[Drafts.key(computer: computer.id, session: session)].pictures += added
-			return !added.isEmpty
-		} isTargeted: { isDropping = $0 && canWrite }
+		// Pictures dropped anywhere on the conversation, the message field too, go with the message being written: read
+		// from the drag's own pasteboard, as a paste is, also as files and promises of files.
+		.onDrop(of: Pasted.types, isTargeted: Binding(get: { isDropping }, set: { isDropping = $0 && canWrite })) { _ in
+			guard canWrite else { return false }
+			Origin(computer: computer.id, session: session).attach(NSPasteboard(name: .drag), on: Composer.Host(isHere: computer.place == .here, name: computer.name))
+			return true
+		}
 		.overlay {
 			if isDropping {
 				RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.accent, lineWidth: 2).padding(8)
@@ -107,7 +109,7 @@ struct ConversationPane: View {
 				if row?.controllable == false {
 					Label("Read only. Restart omp in this window to write to it from here.", systemImage: "eye").font(.system(size: 12.5)).foregroundStyle(Color.quiet)
 				} else {
-					Composer(session: session, computer: computer.id, name: label.name, names: names, isFocused: isFocused && row?.question == nil) {
+					Composer(session: session, computer: computer.id, host: Composer.Host(isHere: computer.place == .here, name: computer.name), name: label.name, names: names, isFocused: isFocused && row?.question == nil) {
 						workspace.asking = .controls(computer: computer.id, pid: session.pid)
 					}
 				}

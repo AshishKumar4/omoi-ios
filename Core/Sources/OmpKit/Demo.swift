@@ -12,6 +12,12 @@
 			self.usage = usage
 		}
 
+		/// What the computer can do beyond sessions.
+		public func demo(features: [String], home: String) {
+			self.features.formUnion(features)
+			self.home = home
+		}
+
 		/// Terminals as the computer lists them, and that it can tell them.
 		public func demo(terminals: [Terminal]) {
 			features.insert("terminals")

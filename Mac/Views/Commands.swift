@@ -13,8 +13,8 @@ struct DeskCommands: Commands {
 
 	var body: some Commands {
 		CommandGroup(replacing: .newItem) {
-			Button("New Session…") { ask(.newSession) }.keyboardShortcut("n").disabled(workspace == nil || !hasLive)
-			Button("New Terminal…") { ask(.newTerminal) }.keyboardShortcut("t").disabled(workspace == nil || !hasTerminals)
+			Button("New…") { ask(nil) }.keyboardShortcut("n").disabled(workspace == nil || !hasLive)
+			Button("New Terminal…") { ask(.terminal) }.keyboardShortcut("t").disabled(workspace == nil || !hasTerminals)
 			Button("New Window") { openWindow(id: "desk") }.keyboardShortcut("n", modifiers: [.command, .option])
 			Divider()
 			Button("Go to…") { workspace?.isFinding = true }.keyboardShortcut("o").disabled(workspace == nil || desk.computers.isEmpty)
@@ -161,12 +161,9 @@ struct DeskCommands: Commands {
 		}
 	}
 
-	private enum Asks { case newSession, newTerminal }
-
-	private func ask(_ what: Asks) {
-		guard let workspace else { return }
-		let computer = workspace.focusedComputer(in: desk)
-		workspace.asking = what == .newSession ? .newSession(computer: computer) : .newTerminal(computer: computer)
+	/// The panel for what is new, on the kind used last unless one is asked for.
+	private func ask(_ kind: NewKind?) {
+		workspace?.startNew(in: desk, kind: kind)
 	}
 
 	/// A sheet of the session with the keyboard.
@@ -178,6 +175,8 @@ struct DeskCommands: Commands {
 	private func close() {
 		if let workspace, workspace.asking != nil {
 			workspace.asking = nil
+		} else if let workspace, workspace.creating != nil {
+			workspace.creating = nil
 		} else if let workspace, workspace.isFinding {
 			workspace.isFinding = false
 		} else if workspace?.closePart() != true {
