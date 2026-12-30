@@ -50,6 +50,11 @@
 			open[pid]?.hasMore = hasMore
 		}
 
+		/// Entries an open session writes now, after the others.
+		public func demo(_ pid: Int, written entries: String) {
+			open[pid]?.entries += try! JSONDecoder().decode([Entry].self, from: Data(entries.utf8))
+		}
+
 		/// The reply an open session writes now.
 		public func demo(_ pid: Int, reply: Session.Reply?) {
 			open[pid]?.reply = reply

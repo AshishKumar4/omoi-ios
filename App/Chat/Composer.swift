@@ -12,6 +12,7 @@ struct Composer: View {
 	let stop: () async -> Void
 	/// A text given back to the field, as a change that came too late for a waiting message.
 	@Binding var kept: String
+	@Binding var keptPictures: [Data]
 	@State private var text = ""
 	@State private var photos: [Photo] = []
 	@State private var picked: [PhotosPickerItem] = []
@@ -130,6 +131,11 @@ struct Composer: View {
 			guard !kept.isEmpty else { return }
 			text = [text, kept].filter { !$0.isEmpty }.joined(separator: "\n\n")
 			kept = ""
+		}
+		.onChange(of: keptPictures) {
+			guard !keptPictures.isEmpty else { return }
+			photos += keptPictures.compactMap { data in UIImage(data: data).map { Photo(data: data, preview: $0) } }
+			keptPictures = []
 		}
 	}
 
