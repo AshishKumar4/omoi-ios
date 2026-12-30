@@ -253,6 +253,9 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	public internal(set) var editing: Edit?
 	/// It went out before a break whose history is not all read yet: until it is, nothing is concluded of it.
 	var isBeforeGap = false
+	/// The user takes it back, and the PC's answer has not come: a status without it tells nothing yet. Not on disk: after
+	/// a restart, one the PC took out is "taken back" with its words, as at the terminal.
+	var isTakingBack = false
 
 	/// New words, and pictures where they change: none keeps them, an empty list takes them away.
 	public struct Edit: Codable, Hashable, Sendable {
