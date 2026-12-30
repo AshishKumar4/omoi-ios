@@ -2,22 +2,29 @@ import AppKit
 import ImageIO
 import OmpKit
 import OmpRpc
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// The line to write in: Return sends, Shift-Return or Option-Return starts a new line. While the session works, what
-/// is sent steers it. Pictures come by pasting or dropping.
+/// is sent steers it. Pictures come from the paper clip, by pasting, or dropped anywhere on the conversation; what is said
+/// to the microphone is written in.
 struct Composer: View {
 	let session: Session
 	/// The computer it is on: what is written belongs to that computer's conversation.
 	let computer: String
 	let name: String
+	/// Names that dictation spells as they are written here.
+	let names: [String]
 	let isFocused: Bool
 	let controls: () -> Void
 	private let drafts = Drafts.shared
 	@State private var commands: [Wire.AvailableSlashCommand] = []
 	@State private var stopping = false
-	@State private var isTargeted = false
+	@State private var isPickingPhotos = false
+	@State private var picked: [PhotosPickerItem] = []
+	@State private var isChoosingFiles = false
+	@State private var dictation = Dictation()
 	@FocusState private var hasKeyboard: Bool
 	@Environment(\.takesKeyboard) private var takesKeyboard
 	@Environment(\.keyboardAsked) private var keyboardAsked
@@ -52,6 +59,7 @@ struct Composer: View {
 				}
 				.buttonStyle(.plain)
 			}
+			if let problem = dictation.problem { Text(problem).font(.system(size: 12)).foregroundStyle(Color.bad) }
 			if !pictures.isEmpty {
 				HStack(spacing: 8) {
 					ForEach(pictures) { picture in
@@ -65,7 +73,7 @@ struct Composer: View {
 			}
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
 				Text("›").font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(Color.accent)
-				TextField(isWorking ? "Steer \(name)" : "Message \(name)", text: typed, axis: .vertical)
+				TextField(dictation.isListening ? "Listening" : dictation.isOn ? "Getting ready to listen" : isWorking ? "Steer \(name)" : "Message \(name)", text: typed, axis: .vertical)
 					.textFieldStyle(.plain)
 					.font(.system(size: 14))
 					.lineLimit(1...12)
@@ -87,6 +95,8 @@ struct Composer: View {
 					}
 					.onPasteCommand(of: [.image, .fileURL], perform: paste)
 					.accessibilityLabel("Message")
+				microphone
+				attach
 				Button(action: controls) {
 					Text(session.status.model?.name ?? "").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.faint).lineLimit(1)
 				}
@@ -109,8 +119,15 @@ struct Composer: View {
 		.padding(.horizontal, 14)
 		.padding(.vertical, 11)
 		.background(Color.card, in: .rect(cornerRadius: 12, style: .continuous))
-		.overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isTargeted ? Color.accent : hasKeyboard ? Color.accent.opacity(0.35) : Color.hair, lineWidth: isTargeted ? 1.5 : 0.8) }
-		.dropDestination(for: Data.self, action: { items, _ in add(items) }, isTargeted: { isTargeted = $0 })
+		.overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(hasKeyboard ? Color.accent.opacity(0.35) : Color.hair, lineWidth: 0.8) }
+		.photosPicker(isPresented: $isPickingPhotos, selection: $picked, maxSelectionCount: 6, matching: .images)
+		.onChange(of: picked) { _, items in add(items) }
+		.fileImporter(isPresented: $isChoosingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+			add((try? result.get()) ?? [])
+		}
+		// Who types wants to change the text; a field that goes away listens no more.
+		.onChange(of: hasKeyboard) { if hasKeyboard, dictation.isOn { endDictation() } }
+		.onDisappear(perform: endDictation)
 		.onAppear {
 			drafts.settle(computer: computer, session: session)
 			// What was written here before the app ended, while the session was starting: a draft again. Its note stays on
@@ -133,8 +150,51 @@ struct Composer: View {
 		}
 	}
 
-	/// Nothing goes while a pasted picture is still being read: it would join the next message.
+	/// What is said comes after what was typed, and is sent like it.
+	private var microphone: some View {
+		Button(dictation.isOn ? "Stop dictation" : "Dictate", systemImage: dictation.isOn ? "waveform" : "mic") {
+			if dictation.isOn { return endDictation() }
+			let (drafts, key) = (drafts, key)
+			let typed = text.isEmpty || text.last?.isWhitespace == true ? text : text + " "
+			hasKeyboard = false
+			dictation.start(names: names) { drafts[drafts.current(key)].text = typed + $0 }
+		}
+		.labelStyle(.iconOnly)
+		.font(.system(size: 13, weight: .medium))
+		.foregroundStyle(dictation.isOn ? Color.bad : .faint)
+		.symbolEffect(.variableColor.iterative, isActive: dictation.isListening)
+		.buttonStyle(.plain)
+		.help(dictation.isOn ? "Stop dictation" : "Dictate")
+	}
+
+	/// Pictures from the Photos library or from files.
+	private var attach: some View {
+		Menu {
+			Button("Photos…", systemImage: "photo.on.rectangle") { isPickingPhotos = true }
+			Button("Choose Files…", systemImage: "folder") { isChoosingFiles = true }
+		} label: {
+			Image(systemName: "paperclip").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.faint)
+		}
+		.menuStyle(.button)
+		.menuIndicator(.hidden)
+		.buttonStyle(.plain)
+		.fixedSize()
+		.help("Add pictures")
+		.accessibilityLabel("Add pictures")
+	}
+
+	private func endDictation() { Task { await dictation.stop() } }
+
+	/// Nothing goes while a pasted picture is still being read: it would join the next message. What is still being said
+	/// is written in first.
 	private func send() {
+		if dictation.isOn {
+			Task {
+				await dictation.stop()
+				send()
+			}
+			return
+		}
 		let draft = drafts[key]
 		guard !isEmpty, draft.reading == 0 else { return }
 		// A draft of before a restart in it is handed over to the message durably by the session.
@@ -158,10 +218,29 @@ struct Composer: View {
 		}
 	}
 
-	private func add(_ items: [Data]) -> Bool {
-		let added = items.compactMap(Drafts.Picture.init)
-		drafts[key].pictures += added
-		return !added.isEmpty
+	/// Pictures picked in Photos go to the draft they were picked for, as pasted ones do.
+	private func add(_ items: [PhotosPickerItem]) {
+		guard !items.isEmpty else { return }
+		let (drafts, key) = (drafts, key)
+		picked = []
+		drafts[key].reading += items.count
+		for item in items {
+			Task {
+				let data = try? await item.loadTransferable(type: Data.self)
+				let key = drafts.current(key)
+				drafts[key].reading -= 1
+				if let data, let picture = Drafts.Picture(data) { drafts[key].pictures.append(picture) }
+			}
+		}
+	}
+
+	/// Pictures chosen among files.
+	private func add(_ files: [URL]) {
+		for file in files {
+			let isAllowed = file.startAccessingSecurityScopedResource()
+			defer { if isAllowed { file.stopAccessingSecurityScopedResource() } }
+			if let data = try? Data(contentsOf: file), let picture = Drafts.Picture(data) { drafts[key].pictures.append(picture) }
+		}
 	}
 }
 

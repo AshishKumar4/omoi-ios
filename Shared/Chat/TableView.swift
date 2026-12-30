@@ -6,7 +6,12 @@ struct TableView: View {
 	let rows: [[String]]
 	let trailing: Set<Int>
 	let size: CGFloat
+	/// Its place among the blocks of its text.
+	var block = 0
 	@State private var room = Self.usualRoom
+	#if os(macOS)
+		@Environment(\.row) private var row
+	#endif
 	@Environment(\.dynamicTypeSize) private var textSize
 
 	private enum Shape { case grid([CGFloat]), entries, scroll([CGFloat]) }
@@ -99,9 +104,7 @@ struct TableView: View {
 		HStack(alignment: .firstTextBaseline, spacing: 0) {
 			ForEach(columns, id: \.self) { column in
 				let isRight = trailing.contains(column)
-				cell(column < row.count ? row[column] : "", isHead: index == 0)
-					.lineLimit(isOneLine ? 1 : nil)
-					.multilineTextAlignment(isRight ? .trailing : .leading)
+				cell(column < row.count ? row[column] : "", isHead: index == 0, at: [index, column], isOneLine: isOneLine, isRight: isRight)
 					.frame(width: widths[column], alignment: isRight ? .trailing : .leading)
 					.padding(.horizontal, Self.side)
 			}
@@ -111,9 +114,17 @@ struct TableView: View {
 		.overlay(alignment: .top) { if index > 1 { Rectangle().fill(Color.hair).frame(height: 0.7) } }
 	}
 
-	private func cell(_ text: String, isHead: Bool) -> some View {
-		Text(MarkdownView.inline(text, codeSize: size - 3.5)).font(.text(size - 2, isHead ? .semibold : .regular)).lineSpacing(2.5).foregroundStyle(isHead ? Color.of(.yellow) : .ink)
-			.fixedSize(horizontal: false, vertical: true)
+	@ViewBuilder private func cell(_ text: String, isHead: Bool, at place: [Int], isOneLine: Bool, isRight: Bool) -> some View {
+		#if os(macOS)
+			let letters = Lettering.letters(MarkdownView.inline(text, codeSize: size - 3.5), font: Lettering.text(size - 2, isHead ? .semibold : .regular), color: isHead ? .of(.yellow) : .ink, codeSize: size - 3.5)
+			let _ = letters.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: 2.5, breaks: isOneLine ? .byTruncatingTail : .byWordWrapping, alignment: isRight ? .right : .natural), range: NSRange(location: 0, length: letters.length))
+			TextPiece(key: PieceKey(row: row ?? "", path: [block] + place), text: letters, source: "the table", wraps: !isOneLine)
+		#else
+			Text(MarkdownView.inline(text, codeSize: size - 3.5)).font(.text(size - 2, isHead ? .semibold : .regular)).lineSpacing(2.5).foregroundStyle(isHead ? Color.of(.yellow) : .ink)
+				.fixedSize(horizontal: false, vertical: true)
+				.lineLimit(isOneLine ? 1 : nil)
+				.multilineTextAlignment(isRight ? .trailing : .leading)
+		#endif
 	}
 
 	private func scroll(_ widths: [CGFloat]) -> some View {
@@ -134,17 +145,34 @@ struct TableView: View {
 
 	// MARK: List
 
+	@ViewBuilder private func title(_ text: String, at place: [Int]) -> some View {
+		#if os(macOS)
+			TextPiece(key: PieceKey(row: row ?? "", path: [block] + place), text: Lettering.letters(MarkdownView.inline(text, codeSize: size - 2.5), font: Lettering.text(size - 1, .bold), color: .ink, codeSize: size - 2.5), source: "the table")
+		#else
+			Text(MarkdownView.inline(text, codeSize: size - 2.5)).font(.text(size - 1, .bold)).foregroundStyle(Color.ink)
+		#endif
+	}
+
+	@ViewBuilder private func entry(_ name: String, _ value: String, at place: [Int]) -> some View {
+		#if os(macOS)
+			let letters = Lettering.letters(MarkdownView.inline(name, codeSize: size - 4), font: Lettering.text(size - 3.5, .semibold), color: .of(.yellow), codeSize: size - 4)
+			let _ = letters.append(NSAttributedString(string: "  "))
+			let _ = letters.append(Lettering.letters(MarkdownView.inline(value, codeSize: size - 3.5), font: Lettering.text(size - 2), color: .ink, codeSize: size - 3.5))
+			let _ = letters.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: 3), range: NSRange(location: 0, length: letters.length))
+			TextPiece(key: PieceKey(row: row ?? "", path: [block] + place), text: letters, source: "the table")
+		#else
+			Text("\(Text(MarkdownView.inline(name, codeSize: size - 4)).font(.text(size - 3.5, .semibold)).foregroundStyle(Color.of(.yellow)))  \(Text(MarkdownView.inline(value, codeSize: size - 3.5)))")
+				.font(.text(size - 2)).lineSpacing(3).foregroundStyle(Color.ink)
+		#endif
+	}
+
 	private var entries: some View {
 		VStack(alignment: .leading, spacing: 0) {
 			ForEach(Array(rows.dropFirst().enumerated()), id: \.offset) { index, row in
 				VStack(alignment: .leading, spacing: 5) {
-					if let first = row.first, !first.isEmpty { Text(MarkdownView.inline(first, codeSize: size - 2.5)).font(.text(size - 1, .bold)).foregroundStyle(Color.ink) }
+					if let first = row.first, !first.isEmpty { title(first, at: [index + 1, 0]) }
 					ForEach(Array(row.enumerated().dropFirst()), id: \.offset) { column, value in
-						if !value.isEmpty {
-							let name = column < rows[0].count ? rows[0][column] : ""
-							Text("\(Text(MarkdownView.inline(name, codeSize: size - 4)).font(.text(size - 3.5, .semibold)).foregroundStyle(Color.of(.yellow)))  \(Text(MarkdownView.inline(value, codeSize: size - 3.5)))")
-								.font(.text(size - 2)).lineSpacing(3).foregroundStyle(Color.ink)
-						}
+						if !value.isEmpty { entry(column < rows[0].count ? rows[0][column] : "", value, at: [index + 1, column]) }
 					}
 				}
 				.frame(maxWidth: .infinity, alignment: .leading)

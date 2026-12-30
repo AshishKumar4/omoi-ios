@@ -74,17 +74,28 @@ struct ThoughtRow: View {
 	var isLive = false
 	@State private var isOpen = false
 	@Environment(\.reveal) private var reveal
+	#if os(macOS)
+		@Environment(\.row) private var row
+	#endif
 
 	var body: some View {
 		let lines = isNewest ? 6 : 2
 		let isLong = text.count > lines * 44 || text.count { $0 == "\n" } >= lines
+		let shown = MarkdownView.inline(isLive ? text.end(of: 420) : isLong && !isOpen ? String(text.prefix(700)).tight : text.tight)
+		let limit = isLive || isOpen || Look.shared.detail == .everything ? nil : lines
 		VStack(alignment: .leading, spacing: 5) {
-			Text(MarkdownView.inline(isLive ? text.end(of: 420) : isLong && !isOpen ? String(text.prefix(700)).tight : text.tight))
-				.italic()
-				.font(.text(14.5))
-				.lineSpacing(3)
-				.foregroundStyle(Color.of(.thought))
-				.lineLimit(isLive || isOpen || Look.shared.detail == .everything ? nil : lines)
+			#if os(macOS)
+				let letters = Lettering.letters(shown, font: Lettering.text(14.5).italic, color: .of(.thought))
+				let _ = letters.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: 3), range: NSRange(location: 0, length: letters.length))
+				TextPiece(key: PieceKey(row: row ?? "", path: [0]), text: letters, source: "your thoughts", lineLimit: limit, clicked: isLong && !isLive ? { reveal { isOpen.toggle() } } : nil)
+			#else
+				Text(shown)
+					.italic()
+					.font(.text(14.5))
+					.lineSpacing(3)
+					.foregroundStyle(Color.of(.thought))
+					.lineLimit(limit)
+			#endif
 			if isLive { Shimmer { Text("Thinking").font(.text(13, .semibold)).foregroundStyle(Color.of(.magenta2)) } }
 		}
 		.frame(maxWidth: .infinity, alignment: .leading)

@@ -14,15 +14,22 @@ struct MarkdownView: View, Equatable {
 	var source: String?
 
 	var body: some View {
+		let blocks = MarkdownBlock.blocks(of: text)
 		VStack(alignment: .leading, spacing: 12) {
-			let blocks = MarkdownBlock.blocks(of: text)
 			ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-				view(of: block, isWet: isWet && index == blocks.count - 1).opensToRead(whole ?? text, block: index, from: source)
+				#if os(macOS)
+					MacBlock(block: block, index: index, isWet: isWet && index == blocks.count - 1, size: size, source: source)
+				#else
+					view(of: block, isWet: isWet && index == blocks.count - 1).opensToRead(whole ?? text, block: index, from: source)
+				#endif
 			}
 		}
 		.font(.text(size))
 		.foregroundStyle(Color.ink)
 		.frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
+		#if os(macOS)
+			.commentsOnWhole(blocks.enumerated().flatMap { MacBlock.paths(of: $1, at: $0) }, behind: true)
+		#endif
 	}
 
 	@ViewBuilder private func view(of block: MarkdownBlock, isWet: Bool) -> some View {
@@ -103,6 +110,10 @@ struct MarkdownView: View, Equatable {
 private struct CodeBlock: View {
 	let language: String
 	let code: String
+	#if os(macOS)
+		/// Where its lines stand in the conversation, to select them.
+		var key: PieceKey?
+	#endif
 	@State private var copied = false
 	@State private var isOpen = false
 	@Environment(\.reveal) private var reveal
@@ -132,7 +143,12 @@ private struct CodeBlock: View {
 			.frame(height: 32)
 			.background(Color.raised.opacity(0.6))
 			// Lines of a drawing have to touch.
-			let text = Text(shown.painted(as: Language(language))).font(.code).lineSpacing(code.contains(/[│║]/) ? 0 : 2.5).padding(12)
+			let spacing: CGFloat = code.contains(/[│║]/) ? 0 : 2.5
+			#if os(macOS)
+				let text = TextPiece(key: key ?? PieceKey(row: "", path: []), text: Self.letters(shown, language: language, spacing: spacing), source: "the code", wraps: breaks).padding(12)
+			#else
+				let text = Text(shown.painted(as: Language(language))).font(.code).lineSpacing(spacing).padding(12)
+			#endif
 			if breaks { text.frame(maxWidth: .infinity, alignment: .leading) } else { ScrollView(.horizontal) { text.fixedSize() }.scrollIndicators(.hidden).fadesAtSide() }
 			if shown.count < code.count {
 				Button("Show all \(lines) lines") { reveal { isOpen = true } }.font(.text(13, .semibold)).foregroundStyle(Color.accent).buttonStyle(.plain).padding([.horizontal, .bottom], 12)
@@ -140,7 +156,65 @@ private struct CodeBlock: View {
 		}
 		.surface(radius: 14)
 	}
+
+	#if os(macOS)
+		@MainActor static func letters(_ code: String, language: String, spacing: CGFloat) -> NSAttributedString {
+			let text = Lettering.letters(code.painted(as: Language(language)), font: Lettering.mono(12.5), color: .ink, codeSize: 12.5)
+			text.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: spacing, breaks: .byCharWrapping), range: NSRange(location: 0, length: text.length))
+			return text
+		}
+	#endif
 }
+
+#if os(macOS)
+	/// A block of the conversation as the Mac shows it: its texts are pieces, selected as one with all the others.
+	private struct MacBlock: View {
+		let block: MarkdownBlock
+		let index: Int
+		let isWet: Bool
+		let size: CGFloat
+		let source: String?
+		@Environment(\.row) private var row
+
+		private var key: PieceKey { PieceKey(row: row ?? "", path: [index]) }
+
+		/// Where the texts of a block stand in its row: the block, or each cell of a table.
+		static func paths(of block: MarkdownBlock, at index: Int) -> [[Int]] {
+			guard case .table(let rows, _) = block else { return [[index]] }
+			return rows.enumerated().flatMap { line, cells in cells.indices.map { [index, line, $0] } }
+		}
+
+		var body: some View {
+			switch block {
+			case .paragraph(let text): piece(MarkdownView.inline(text), Lettering.text(size), spacing: 4.5, dries: isWet)
+			case .heading(let level, let text):
+				piece(MarkdownView.inline(text), Lettering.text(level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5, .bold), color: MarkdownView.heading(level), spacing: 4.5).padding(.top, 7)
+			case .item(let depth, let marker, let text):
+				HStack(alignment: .firstTextBaseline, spacing: 9) {
+					if marker == "•" { Circle().fill(Color.accent.opacity(depth > 0 ? 0.55 : 1)).frame(width: 5.5, height: 5.5).offset(y: -3) } else {
+						Text(marker).font(.mono(size - 2.5, .semibold)).foregroundStyle(Color.accent).frame(minWidth: 19, alignment: .leading)
+					}
+					piece(MarkdownView.inline(text), Lettering.text(size), spacing: 3.5)
+				}
+				.padding(.leading, CGFloat(depth) * 18 + 2)
+			case .quote(let text):
+				piece(MarkdownView.inline(text), Lettering.text(size).italic, color: .quiet, spacing: 3.5).padding(.leading, 13)
+					.overlay(alignment: .leading) { Capsule().fill(Color.accent.opacity(0.7)).frame(width: 3) }
+			case .code(let language, let code, let isNested):
+				CodeBlock(language: language, code: code, key: key).padding(.leading, isNested ? 20 : 0).commentsOnWhole([[index]])
+			case .table(let rows, let trailing): TableView(rows: rows, trailing: trailing, size: size, block: index).commentsOnWhole(Self.paths(of: block, at: index))
+			case .rule: Rectangle().fill(Color.hair).frame(height: 1).padding(.vertical, 4)
+			}
+		}
+
+		private func piece(_ styled: AttributedString, _ font: NSFont, color: Color = .ink, spacing: CGFloat, dries: Bool = false) -> some View {
+			let text = Lettering.letters(styled, font: font, color: color)
+			text.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: spacing), range: NSRange(location: 0, length: text.length))
+			if dries { Lettering.drying(text, color: color) }
+			return TextPiece(key: key, text: text, source: source)
+		}
+	}
+#endif
 
 /// A message on its way: it waits for the PC, or was refused.
 struct PendingView: View {

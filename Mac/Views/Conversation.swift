@@ -12,16 +12,18 @@ struct ConversationPane: View {
 	let isFocused: Bool
 	@State private var isAtEnd = true
 	@State private var jump = 0
+	@State private var isDropping = false
 
 	private var row: HubSession? { computer.remote.sessions.first { $0.pid == session.pid } }
 	private var label: OmpKit.Title { OmpKit.Title(session.status.title ?? row?.title, name: row?.name, folder: row?.folder ?? "Session") }
 	private var canWrite: Bool { !session.hasEnded && row?.controllable != false }
+	/// Comments on what was read belong to the conversation of that computer.
+	private var conversation: String { "\(computer.id)/\(session.sessionId ?? "pid-\(session.pid)")" }
 
 	var body: some View {
 		VStack(spacing: 0) {
 			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.asking = .agents(computer: computer.id, pid: session.pid, first: $0) }
-				// Notes on what was read belong to the conversation of that computer.
-				.readsTexts(in: "\(computer.id)/\(session.sessionId ?? "pid-\(session.pid)")") { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
+				.readsTexts(in: conversation) { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
 				.overlay(alignment: .bottom) { toTheEnd }
 				.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView().controlSize(.small) } } }
 			foot
@@ -32,7 +34,26 @@ struct ConversationPane: View {
 		}
 		.background(Color.page)
 		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
+		// Pictures dropped anywhere on the conversation go with the message being written.
+		.dropDestination(for: Data.self) { items, _ in
+			let added = items.compactMap(Drafts.Picture.init)
+			Drafts.shared[Drafts.key(computer: computer.id, session: session)].pictures += added
+			return !added.isEmpty
+		} isTargeted: { isDropping = $0 && canWrite }
+		.overlay {
+			if isDropping {
+				RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.accent, lineWidth: 2).padding(8)
+					.overlay(alignment: .bottom) {
+						Label("Drop to add to your message", systemImage: "photo.badge.plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.accent)
+							.padding(.horizontal, 14).frame(height: 32).background(Color.card, in: .capsule).padding(.bottom, 110)
+					}
+					.allowsHitTesting(false)
+			}
+		}
 	}
+
+	/// What dictation spells as it is written: the names of this computer's sessions, folders and models.
+	private var names: [String] { Set(computer.remote.sessions.flatMap { [$0.label.name, $0.folder, $0.model].compactMap(\.self) }).sorted() }
 
 	private var fresh: some View {
 		VStack(spacing: 12) {
@@ -56,10 +77,12 @@ struct ConversationPane: View {
 					}
 				}
 				if let row, let question = row.question { QuestionCard(computer: computer, pid: row.pid, question: question, isFocused: isFocused) }
+				let selecting = Selecting.of(conversation, source: "your reply")
+				RemarksBar(remarks: selecting.remarks, send: canWrite ? session.sendsHere : nil).environment(\.selecting, selecting)
 				if row?.controllable == false {
 					Label("Read only. Restart omp in this window to write to it from here.", systemImage: "eye").font(.system(size: 12.5)).foregroundStyle(Color.quiet)
 				} else {
-					Composer(session: session, computer: computer.id, name: label.name, isFocused: isFocused && row?.question == nil) {
+					Composer(session: session, computer: computer.id, name: label.name, names: names, isFocused: isFocused && row?.question == nil) {
 						workspace.asking = .controls(computer: computer.id, pid: session.pid)
 					}
 				}
@@ -123,6 +146,8 @@ struct Transcript: View {
 			.padding(.bottom, 12)
 			.frame(maxWidth: .infinity)
 			.scrollTargetLayout()
+			// At what is selected, and scrolled with it.
+			.overlay(alignment: .topLeading) { SelectionBubble() }
 		}
 		.scrollPosition($position)
 		.defaultScrollAnchor(.bottom, for: .initialOffset)
