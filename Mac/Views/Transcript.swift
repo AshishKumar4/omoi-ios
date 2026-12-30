@@ -60,6 +60,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var isFollowing = true
 	/// Whether it follows the end: when it does not, the conversation shows "Live" or "Latest".
 	var followsEnd: Bool { isFollowing }
+	/// How high what the end's row shows was laid out last, in the row itself: more than the row is cut off.
+	private(set) var tailLaidOut: CGFloat = 0
 	/// A jump to the end under way: where it began, and when. Each of its frames aims at where the end is then.
 	private var glide: (from: CGFloat, start: ContinuousClock.Instant, timer: Timer)?
 	private var jumped = 0
@@ -292,6 +294,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The end's row as it is laid out shows something of another height than the row has: the row takes it, on the next
 	/// turn, outside any layout of the table or its rows.
 	private func tailMeasured(_ height: CGFloat) {
+		tailLaidOut = ceil(height)
 		DispatchQueue.main.async { [weak self] in self?.fitTail(ceil(height)) }
 	}
 
