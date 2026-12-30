@@ -144,11 +144,12 @@ indirect enum Arrangement: Codable, Hashable {
 	/// what is scrolled under its head or foot. A sideways swipe of two fingers over one moves it.
 	@ObservationIgnored var rows: [Item: CGRect] = [:]
 
-	/// The row a swipe that begins here takes: one the owner sees, alone at that point, with nothing over the window's
-	/// content (the palette, a sheet). None elsewhere: a swipe to the left is Forward there.
-	func swipeRow(at point: CGPoint) -> Item? {
-		guard !isFinding, asking == nil else { return nil }
-		let hits = rows.filter { $0.value.contains(point) }
+	/// The row a swipe that begins here takes: one that shows inside `list`, the room of the list the window draws at
+	/// that point, alone at that point, with nothing over the window's content (the palette, a sheet). None elsewhere: a
+	/// swipe to the left is Forward there.
+	func swipeRow(at point: CGPoint, within list: CGRect) -> Item? {
+		guard !isFinding, asking == nil, list.contains(point) else { return nil }
+		let hits = rows.filter { $0.value.intersection(list).contains(point) }
 		return hits.count == 1 ? hits.first?.key : nil
 	}
 	/// The row a swipe to the left moves now, and how far, from 0 to 1 of its width.

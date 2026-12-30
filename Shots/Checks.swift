@@ -406,9 +406,9 @@ import SwiftUI
 		return true
 	}
 
-	/// A swipe closes only a row the owner sees: with 40 rows scrolled, no row is taken under the list's foot or head,
-	/// every row's place is inside the list's room, a row in sight is taken where it shows, and none while the palette is
-	/// open.
+	/// A swipe closes only a row the owner sees: with 40 rows and the list scrolled, no row is taken just under the list's
+	/// foot or above it, a row in sight is taken where it shows, and none while the palette is open. The points are the
+	/// window's, decided as a swipe's are.
 	private static func swipeOnlyWhereSeen() -> Bool {
 		let (window, workspace, link) = make("@1")
 		defer { window.close() }
@@ -420,18 +420,18 @@ import SwiftUI
 		clip.scroll(to: NSPoint(x: 0, y: 700))
 		list.reflectScrolledClipView(clip)
 		settle(window)
-		var room = list.convert(list.bounds, to: host)
-		if !host.isFlipped { room.origin.y = host.bounds.height - room.maxY }
 		var failed: [String] = []
-		let outside = workspace.rows.filter { !room.insetBy(dx: -1, dy: -1).contains($0.value) }
-		if !outside.isEmpty { failed.append("\(outside.count) rows have places outside the list's room") }
-		for point in [CGPoint(x: room.midX, y: room.maxY + 12), CGPoint(x: room.midX, y: room.minY - 12)] where workspace.swipeRow(at: point) != nil {
-			failed.append("a swipe at \(Int(point.y)), outside the list's room \(Int(room.minY))–\(Int(room.maxY)), takes a row")
+		// As the window decides, at points of the window: just below the list (its foot) and just above it (its head).
+		let edges = list.convert(list.bounds, to: nil)
+		for point in [NSPoint(x: edges.midX, y: edges.minY - 12), NSPoint(x: edges.midX, y: edges.maxY + 12)] {
+			if let row = swipedRow(at: point, in: window, workspace: workspace) { failed.append("a swipe at \(Int(point.y)), outside the list \(Int(edges.minY))–\(Int(edges.maxY)), takes \(row)") }
 		}
-		if let seen = workspace.rows.first(where: { $0.value.height > 20 }) {
-			if workspace.swipeRow(at: CGPoint(x: seen.value.midX, y: seen.value.midY)) != seen.key { failed.append("a row in sight is not taken") }
+		// A row in sight, where it shows; none while the palette is open.
+		let inside = { (rect: CGRect) in host.convert(host.isFlipped ? CGPoint(x: rect.midX, y: rect.midY) : CGPoint(x: rect.midX, y: host.bounds.height - rect.midY), to: nil) }
+		if let seen = workspace.rows.first(where: { $0.value.height > 20 && edges.contains(inside($0.value)) }) {
+			if swipedRow(at: inside(seen.value), in: window, workspace: workspace) != seen.key { failed.append("a row in sight is not taken") }
 			workspace.isFinding = true
-			if workspace.swipeRow(at: CGPoint(x: seen.value.midX, y: seen.value.midY)) != nil { failed.append("a row under the palette is taken") }
+			if swipedRow(at: inside(seen.value), in: window, workspace: workspace) != nil { failed.append("a row under the palette is taken") }
 			workspace.isFinding = false
 		} else {
 			failed.append("no row in sight")
