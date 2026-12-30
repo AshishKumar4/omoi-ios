@@ -53,6 +53,8 @@ public final class Remote {
 	/// How long the app took to come back, in seconds, the last times.
 	public private(set) var returns: [Double]
 	@ObservationIgnored private var startedAt: ContinuousClock.Instant?
+	/// Since when this connection is live: what a return waits for is measured from here (`LinkLog`).
+	@ObservationIgnored private var onlineAt = ContinuousClock.now
 	@ObservationIgnored private var listening: Task<Void, Never>?
 	@ObservationIgnored private var delay: Task<Void, Never>?
 	@ObservationIgnored private var warming: Task<Void, Never>?
@@ -82,7 +84,7 @@ public final class Remote {
 		findWaiting()
 	}
 
-	public convenience init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { .ephemeral }) {
+	public convenience init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { _ in .ephemeral }) {
 		self.init(name: pc.name, copy: pc.device, connection: Connection(to: pc, key: key, network: network), pc: pc)
 	}
 
@@ -411,14 +413,20 @@ public final class Remote {
 	/// connection still counts as live, or answered and closed before the session told anything. A follow counts as taken
 	/// once the session tells something after its answer (`Session.receive`), and only then does the wait start over:
 	/// following again at once went round and round, at the speed of the link, after a follow that kept ending.
+	///
+	/// The session on screen does not wait for the list of a new connection: it is followed as soon as the PC has the
+	/// proof, under the number the list had before, one round trip earlier. One that ended meanwhile is refused, and the
+	/// list then tells where it went or that it ended. What the answer means is the session's to conclude, once its own
+	/// snapshot came (CONTRACT 3d), as for any follow.
 	private func follow(_ session: Session) {
-		guard open[session.pid] === session, isCurrent, list[session.pid] != nil, !session.isCurrent, !session.isFollowed else { return }
+		guard mayFollow(session), !session.isFollowed else { return }
 		session.isFollowed = true
 		Task {
 			if let notBefore = session.notBefore { try? await Task.sleep(until: notBefore) }
-			if open[session.pid] === session, isCurrent, list[session.pid] != nil, !session.isCurrent {
+			if mayFollow(session) {
 				do {
 					try await session.follow()
+					LinkLog.note("link follow pid=\(session.pid) ms=\(LinkLog.ms(since: onlineAt))\(isCurrent ? "" : " before=list")")
 					// Answered, and not followed any more already.
 					if !session.isCurrent { session.refused() }
 				} catch LinkError.disconnected {
@@ -431,6 +439,10 @@ public final class Remote {
 		}
 	}
 
+	private func mayFollow(_ session: Session) -> Bool {
+		open[session.pid] === session && list[session.pid] != nil && !session.isCurrent && (isCurrent || state == .online && session.isOnScreen)
+	}
+
 	private func receive(_ event: Connection.Event) {
 		switch event {
 		case .state(let next):
@@ -438,9 +450,11 @@ public final class Remote {
 			if next == .online {
 				connections += 1
 				problem = nil
-				// Sessions are followed again once the list of this connection has them.
+				onlineAt = .now
 				// The computer knows no view of the connection before.
 				for screen in Array(screens.values) { screen.connected() }
+				// The session on screen is followed at once; the others once the list of this connection has them.
+				for session in Array(open.values) where session.isOnScreen { follow(session) }
 			} else {
 				isCurrent = false
 				for session in open.values { session.lostConnection() }
@@ -464,6 +478,7 @@ public final class Remote {
 			for (pid, next) in successors where list[pid].map({ $0.sessionId != next.conversation }) == true { successors[pid] = nil }
 			if !isCurrent {
 				isCurrent = true
+				LinkLog.note("link list ms=\(LinkLog.ms(since: onlineAt))")
 				warm()
 				if let startedAt {
 					let took = startedAt.duration(to: .now) / .seconds(1)
