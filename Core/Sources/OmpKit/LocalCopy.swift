@@ -14,6 +14,8 @@ struct LocalCopy: Sendable {
 		/// The entry the app knew last before a break whose history is not read yet: until it is, nothing waiting is taken
 		/// for taken back or for never arrived, also after a restart.
 		var gap: String?
+		/// Changes of waiting messages that did not take, until the user has their words back.
+		var editsNotTaken: [Session.EditNotTaken]?
 	}
 
 	private static let conversations = 30
