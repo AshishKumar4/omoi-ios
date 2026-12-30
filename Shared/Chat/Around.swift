@@ -203,7 +203,8 @@ struct WaitingLine: View {
 
 	private var canTakeBack: Bool {
 		let status = session.status
-		guard line.isWhole, status.waiting == nil, status.taken == nil else { return false }
+		// A PC that changes or takes back by number tells its line by number, and no line when nothing waits.
+		guard line.isWhole, !session.canEditWaiting, !session.canRemoveWaiting else { return false }
 		return ((status.steering ?? []) + (status.followUp ?? [])).count { $0 == line.text } == 1
 	}
 
