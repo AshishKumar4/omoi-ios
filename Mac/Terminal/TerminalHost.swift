@@ -16,6 +16,8 @@ struct TerminalHost: NSViewRepresentable {
 		/// The screen with the keyboard shows the program as it is now; until then nothing typed goes anywhere.
 		var isShown = false
 		var keyboardPane: Terminal.Pane?
+		/// The panes its screens draw, each with its process: a pane run again shows the old one until it ended.
+		var drawn: [Terminal.Pane.Named] = []
 		/// Each time something typed could not be sent.
 		var refused = 0
 		/// Each time the terminal's own menu asked for its find bar.
@@ -318,6 +320,8 @@ final class TerminalWindowView: NSView {
 		let looks = panes.count == 1 && (sizing.flatMap { panes[$0]?.screen }.map { !$0.sizes && $0.hasShown } ?? false)
 		if state.onlyLooks != looks { state.onlyLooks = looks }
 		if state.keyboardPane != screen?.pane { state.keyboardPane = screen?.pane }
+		let drawn = panes.values.map(\.screen.pane.named).sorted { $0.id < $1.id }
+		if state.drawn != drawn { state.drawn = drawn }
 	}
 
 	func find(_ text: String) -> Int { keyboard.flatMap { panes[$0]?.view.find(text) } ?? 0 }
@@ -339,6 +343,7 @@ final class TerminalWindowView: NSView {
 	func reopen() {
 		guard let keyboard, let entry = panes[keyboard] else { return }
 		entry.screen.reopen(terminal?.panes.first { $0.id == keyboard })
+		report()
 	}
 
 	func closeAll() {

@@ -14,7 +14,8 @@ struct ControlsSheet: View {
 	@State private var picksModel = false
 	@State private var confirming: Confirmation?
 	/// The conversation that was on screen when it was asked whether to end it.
-	@State private var ending: String?
+	/// The process and conversation on screen when End was asked: only that ends, and only while it shows that.
+	@State private var ending: (pid: Int, sessionId: String)?
 
 	private enum Confirmation: String, Identifiable {
 		case clear = "Clear the context"
@@ -67,7 +68,7 @@ struct ControlsSheet: View {
 				act(choice.id) {
 					switch choice {
 					case .clear: try await run(Wire.Command.ClearContext())
-					case .end: _ = try await remote.ask(.end(session.pid, showing: ending))
+					case .end: if let ending { _ = try await remote.ask(.end(ending.pid, showing: ending.sessionId)) }
 					}
 					dismiss()
 				}
@@ -103,9 +104,12 @@ struct ControlsSheet: View {
 					try await run(Wire.Command.NewSession())
 					dismiss()
 				}
-				tile("End session", "power", .bad) {
-					ending = session.sessionId
-					confirming = .end
+				// Without its conversation the computer could only be told a process, which can run another by then.
+				if let sessionId = session.sessionId {
+					tile("End session", "power", .bad) {
+						ending = (session.pid, sessionId)
+						confirming = .end
+					}
 				}
 			}
 	}
