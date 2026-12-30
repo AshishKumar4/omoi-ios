@@ -125,6 +125,13 @@ jobs:
             -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- ${VERSION:+MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=$VERSION} build >build-app.log 2>&1 ||
             { grep -E "error:" build-app.log | sort -u | head -60; exit 1; }
 
+      - name: The iPhone app, for the simulator
+        if: inputs.version == ''
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Debug -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-iphone.log 2>&1 ||
+            { grep -E "error:" build-iphone.log | sort -u | head -60; exit 1; }
+
       - name: Its Info.plist and signature
         run: |
           app=derived/Build/Products/Release/Omoi.app
@@ -139,6 +146,15 @@ jobs:
           mkdir -p home
           CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/checks" checks 2>&1 | tee checks.log
           grep -q "check keys: ok" checks.log
+
+      # What the runner's own screen allows, for pictures of the real window with the system's bar.
+      - name: The runner's screen
+        if: inputs.version == ''
+        continue-on-error: true
+        run: |
+          mkdir -p shots
+          system_profiler SPDisplaysDataType 2>&1 | head -40
+          screencapture -x shots/screen.png && sips -g pixelWidth -g pixelHeight shots/screen.png
 
       - name: Pictures of every state
         if: inputs.version == ''
