@@ -334,7 +334,7 @@ private struct UsageStrip: View {
 	private var left: [(id: String, left: Double)] {
 		Dictionary(grouping: (remote.usage?.accounts ?? []).filter { !$0.held }, by: \.provider)
 			.compactMap { provider, accounts in accounts.compactMap(\.left).max().map { (id: provider, left: $0) } }
-			.sorted { UsageScreen.place($0.id) < UsageScreen.place($1.id) }
+			.sorted { Usage.place(of: $0.id) < Usage.place(of: $1.id) }
 			.prefix(4).map { $0 }
 	}
 
@@ -345,7 +345,7 @@ private struct UsageStrip: View {
 					ForEach(left, id: \.id) { item in
 						VStack(alignment: .leading, spacing: 6) {
 							HStack(alignment: .firstTextBaseline, spacing: 0) {
-								Text(UsageScreen.name(item.id)).font(.text(12.5, .medium)).foregroundStyle(Color.quiet)
+								Text(Usage.name(of: item.id)).font(.text(12.5, .medium)).foregroundStyle(Color.quiet)
 								Spacer(minLength: 2)
 								Text("\(Int(item.left))%").font(.mono(12.5, .bold)).foregroundStyle(Bar.color(item.left))
 							}

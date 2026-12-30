@@ -113,6 +113,8 @@ private struct Asked: View {
 			if let computer = desk.computer(id) { TodosSheet(session: computer.remote.session(pid)) }
 		case .agents(let id, let pid, let first):
 			if let computer = desk.computer(id) { AgentsSheet(computer: id, session: computer.remote.session(pid), first: first) }
+		case .usage(let id):
+			if let computer = desk.computer(id) { UsageSheet(computer: computer) }
 		}
 	}
 }

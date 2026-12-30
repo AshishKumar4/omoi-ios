@@ -54,7 +54,10 @@ struct Sidebar: View {
 				if !hasKeyboard { workspace.preview = nil }
 			}
 			.onChange(of: workspace.sidebarAsked) { hasKeyboard = true }
-			if !isSlim { UsageFooter(computer: desk.computers.first) }
+			if !isSlim, let computer = desk.computers.first {
+				// All of the accounts, a click away.
+				UsageFooter(computer: computer).contentShape(.rect).onTapGesture { workspace.asking = .usage(computer: computer.id) }
+			}
 		}
 		.frame(maxHeight: .infinity, alignment: .top)
 		.background(Color.card)

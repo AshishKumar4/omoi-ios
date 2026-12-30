@@ -115,6 +115,8 @@ indirect enum Arrangement: Codable, Hashable {
 		case changes(computer: String, pid: Int)
 		case todos(computer: String, pid: Int)
 		case agents(computer: String, pid: Int, first: String?)
+		/// What is left of the accounts of a computer.
+		case usage(computer: String)
 		var id: Self { self }
 	}
 
