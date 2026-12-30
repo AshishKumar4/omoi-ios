@@ -8,6 +8,17 @@ on:
   push:
     branches: [main, "build/**"]
   workflow_dispatch:
+  # omoi's release builds the app from here, at the commit it names.
+  workflow_call:
+    inputs:
+      ref:
+        description: The omoi-ios commit to build
+        type: string
+        required: true
+      version:
+        description: The app's version, as 0.1.0
+        type: string
+        required: true
 
 concurrency:
   group: mac-${{ github.ref }}
@@ -18,6 +29,7 @@ permissions:
 
 env:
   TAILSCALE: 6e39932dde8ba75d13a79281cb0792d78e74e79f
+  VERSION: ${{ inputs.version }}
   SHOTS: derived/Build/Products/Debug/OmoiShots.app/Contents/MacOS/OmoiShots
 
 jobs:
@@ -25,7 +37,11 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
+      # Called from another repository, a workflow checks out the caller's own: this one is named.
       - uses: actions/checkout@v4
+        with:
+          repository: AshishKumar4/omoi-ios
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: The machine
         run: |
@@ -106,7 +122,7 @@ jobs:
       - name: Omoi.app for arm64
         run: |
           xcodebuild -project OMP.xcodeproj -scheme Omoi -configuration Release -destination "platform=macOS,arch=arm64" \
-            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-app.log 2>&1 ||
+            -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- ${VERSION:+MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=$VERSION} build >build-app.log 2>&1 ||
             { grep -E "error:" build-app.log | sort -u | head -60; exit 1; }
 
       - name: Its Info.plist and signature
@@ -125,12 +141,14 @@ jobs:
           grep -q "check keys: ok" checks.log
 
       - name: Pictures of every state
+        if: inputs.version == ''
         continue-on-error: true
         run: |
           CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/shots" 2>&1 | tail -60
           ls -la shots | head -60
 
       - name: How a long conversation scrolls
+        if: inputs.version == ''
         continue-on-error: true
         run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/measure" measure 2>&1 | grep -E "^measure" || echo "this build does not measure"
 
@@ -143,20 +161,27 @@ jobs:
           key: ${{ steps.derived.outputs.cache-primary-key }}
 
       - name: Omoi.app as a zip
-        run: ditto -c -k --sequesterRsrc --keepParent derived/Build/Products/Release/Omoi.app Omoi.zip
+        run: ditto -c -k --keepParent derived/Build/Products/Release/Omoi.app omoi-app-darwin.zip
 
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: The app
+        uses: actions/upload-artifact@v4
         with:
-          name: omoi-mac-${{ github.sha }}
+          name: omoi-app-darwin
+          path: omoi-app-darwin.zip
+          if-no-files-found: error
+
+      - name: The logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ github.sha }}
           path: |
-            Omoi.zip
             checks.log
             build-*.log
           if-no-files-found: warn
 
       - name: The pictures, as files of their own
-        if: always()
+        if: always() && inputs.version == ''
         uses: actions/upload-artifact@v4
         with:
           name: pictures-${{ github.sha }}
