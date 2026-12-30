@@ -32,9 +32,10 @@ import SwiftUI
 			window.setFrame(CGRect(x: 0, y: 0, width: 1000, height: 700), display: true)
 			NSApp.activate()
 			window.makeKeyAndOrderFront(nil)
-			RunLoop.main.run(until: .now + 2)
+			// What opening it starts (rows measured beyond sight, the first cells) ends before rest is measured.
+			handEvents(for: 6)
 			let (cpu, start) = (cpuSeconds(), CACurrentMediaTime())
-			RunLoop.main.run(until: .now + 10)
+			handEvents(for: 10)
 			let share = (cpuSeconds() - cpu) / (CACurrentMediaTime() - start) * 100
 			let failed = !window.occlusionState.contains(.visible) ? "FAILED: the window is not on the screen, so nothing moves in it; " : !window.isKeyWindow ? "FAILED: the window is not key, so nothing moves in it; " : share > limit ? String(format: "FAILED: over the limit of %.0f %%; ", limit) : ""
 			print(String(format: "measure rest: %@%.1f %% of one core over 10 s, %@", failed, share, working ? "3 sessions and 7 agents working" : "nothing working"))
@@ -57,6 +58,17 @@ import SwiftUI
 		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 		window.contentView = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
 		return (window, remote)
+	}
+
+	/// The app's own events, as its run loop would hand them: the window server tells through them that a window is on the
+	/// screen, in front and key. The tool never runs NSApp.run, so it hands them itself while it waits.
+	private static func handEvents(for seconds: Double) {
+		let end = Date.now.addingTimeInterval(seconds)
+		while Date.now < end {
+			if let event = NSApp.nextEvent(matching: .any, until: min(end, Date.now.addingTimeInterval(0.05)), inMode: .default, dequeue: true) {
+				NSApp.sendEvent(event)
+			}
+		}
 	}
 
 	/// The system's sample of this process for a few seconds, while the run loop goes on: a call tree for each thread,
