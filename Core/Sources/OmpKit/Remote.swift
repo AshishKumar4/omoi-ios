@@ -10,6 +10,9 @@ public final class Remote {
 	/// The paired PC behind it, when it is one.
 	public let pc: PairedPC?
 	public internal(set) var state = Connection.State.connecting
+	/// How often the connection came up: what was asked for under one connection is known to have lasted while it is
+	/// the same.
+	public private(set) var connections = 0
 	/// Why it could not be reached the last time it was tried.
 	public internal(set) var problem: String?
 	/// What its hub can do beyond sessions, such as `terminals`.
@@ -427,6 +430,7 @@ public final class Remote {
 		case .state(let next):
 			state = next
 			if next == .online {
+				connections += 1
 				problem = nil
 				// Sessions are followed again once the list of this connection has them.
 				// The computer knows no view of the connection before.

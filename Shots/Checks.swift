@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), dropsAndMoves(), closingUndoes()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -127,6 +127,87 @@ import SwiftUI
 
 	/// The computer the last window made: one per window here.
 	private static var lastComputer: Computer?
+	private static var lastDesk: Desk?
+
+	/// A row dropped on each of the five places of a part, as the drop delegate places it; a part moved by its header to
+	/// another part's edge; the usual layouts.
+	private static func dropsAndMoves() -> Bool {
+		let (window, workspace, _) = make("@1")
+		defer { window.close() }
+		guard let computer = lastComputer else { return fail("drop", "no computer") }
+		var failed: [String] = []
+		let row = Visit(item: .terminal(computer: computer.id, id: "@2"))
+		for side in [Workspace.Side.left, .right, .up, .down] {
+			// One part, which shows something else than the row.
+			workspace.arrange(.one)
+			workspace.open(.terminal(computer: computer.id, id: "@1"))
+			let target = workspace.focus
+			workspace.place(row, at: target, on: side)
+			settle(window)
+			let frames = workspace.layout.frames()
+			guard workspace.parts.count == 2, let new = workspace.parts.first(where: { $0.item == row.item }), let old = frames[target], let placed = frames[new.id] else {
+				failed.append("\(side): \(workspace.parts.count) parts")
+				continue
+			}
+			let right = switch side {
+			case .left: placed.maxX <= old.minX + 0.001
+			case .right: placed.minX >= old.maxX - 0.001
+			case .up: placed.maxY <= old.minY + 0.001
+			case .down: placed.minY >= old.maxY - 0.001
+			}
+			if !right || workspace.focus != new.id { failed.append("\(side): not on that side, or without the keyboard") }
+		}
+		workspace.arrange(.one)
+		workspace.place(row, at: workspace.focus, on: nil)
+		if workspace.parts.count != 1 || workspace.focused?.item != row.item { failed.append("the middle did not replace") }
+		// A part moves by its header to the left edge of another: the window still has two parts, in the other order.
+		workspace.open(.terminal(computer: computer.id, id: "@1"))
+		workspace.split(.across)
+		workspace.open(.terminal(computer: computer.id, id: "@3"))
+		let moving = workspace.focus
+		let other = workspace.parts.first { $0.id != moving }!.id
+		workspace.place(Visit(item: .terminal(computer: computer.id, id: "@3")), at: other, on: .left)
+		workspace.remove(moving)
+		settle(window)
+		let order = workspace.parts.map { $0.item }
+		if order != [.terminal(computer: computer.id, id: "@3"), .terminal(computer: computer.id, id: "@1")] { failed.append("the move gave \(order)") }
+		for shape in Workspace.Shape.allCases {
+			workspace.arrange(shape)
+			if workspace.parts.count != shape.count { failed.append("\(shape.name) has \(workspace.parts.count) parts") }
+		}
+		settle(window)
+		guard failed.isEmpty else { return fail("drop", failed.joined(separator: "; ")) }
+		print("check drop: ok")
+		return true
+	}
+
+	/// A terminal closed from the sidebar leaves it at once and comes back with Undo, and nothing goes to the computer;
+	/// let run out, the close goes out with the panes it had.
+	private static func closingUndoes() -> Bool {
+		let (window, _, link) = make("@1")
+		defer { window.close() }
+		guard let desk = lastDesk, let computer = lastComputer else { return fail("close", "no desk") }
+		Closing.seconds = (quiet: 0.6, busy: 1.0)
+		defer { Closing.seconds = (quiet: 6, busy: 10) }
+		let closes = { link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.count { $0["do"] as? String == "close" } }
+		guard let entry = Lineup([computer]).terminals.first(where: { $0.name == "logs" }) else { return fail("close", "no terminal logs in the sidebar") }
+		var failed: [String] = []
+		desk.closing.close(entry, undo: nil)
+		if Lineup([computer]).entry(for: entry.item) != nil { failed.append("still in the sidebar while closing") }
+		if desk.closing.pending.first?.wasBusy != true { failed.append("journalctl runs in it, and it was not said") }
+		desk.closing.undo(desk.closing.pending[0].id)
+		settle(window)
+		settle(window)
+		if closes() != 0 { failed.append("Undo sent a close") }
+		if Lineup([computer]).entry(for: entry.item) == nil { failed.append("not back after Undo") }
+		desk.closing.close(entry, undo: nil)
+		settle(window)
+		settle(window)
+		if closes() != 1 { failed.append("let run out, \(closes()) closes went out") }
+		guard failed.isEmpty else { return fail("close", failed.joined(separator: "; ")) }
+		print("check close: ok")
+		return true
+	}
 
 	private static func escape(in window: NSWindow) -> NSEvent {
 		NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
@@ -172,7 +253,9 @@ import SwiftUI
 		Task { await remote.start() }
 		let workspace = Workspace()
 		workspace.open(.terminal(computer: computer.id, id: terminal))
-		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let desk = Desk(computers: [computer])
+		lastDesk = desk
+		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
 		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 		window.contentView = host
 		settle(window)

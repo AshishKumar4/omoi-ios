@@ -65,6 +65,8 @@ enum Place: Codable, Hashable {
 	let place: Place
 	let remote: Remote
 	var id: String { place.id }
+	/// Closed, and not ended yet: the sidebar leaves them out while they can be undone.
+	var hidden: Set<Item> = []
 	var name: String { remote.name }
 
 	init(_ place: Place, remote: Remote? = nil) {
@@ -119,6 +121,10 @@ enum Place: Codable, Hashable {
 	private(set) var computers: [Computer]
 	/// Kept from one start to the next; a desk of made-up computers keeps nothing.
 	private let keeps: Bool
+	/// Sessions and terminals closed with Undo, for every window.
+	let closing = Closing()
+	/// A sidebar row, or a part by its header, on its way to a part of any window: only a part takes it, and only that drag.
+	var dragged: Dragged?
 
 	init(places: [Place]) {
 		computers = places.map { Computer($0) }

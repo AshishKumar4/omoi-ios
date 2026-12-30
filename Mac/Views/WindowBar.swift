@@ -41,14 +41,18 @@ struct DeskToolbar: ToolbarContent {
 					.help("Stop what it does (⌘.)")
 			}
 			Menu {
-				Button("Split Right") { workspace.split(.across) }.keyboardShortcut("d")
-				Button("Split Down") { workspace.split(.down) }.keyboardShortcut("d", modifiers: [.command, .shift])
+				Button { workspace.split(.across) } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
+				Button { workspace.split(.down) } label: { Label("Split Down", systemImage: "rectangle.split.1x2") }
+				Divider()
+				ForEach(Workspace.Shape.allCases, id: \.self) { shape in
+					Button { workspace.arrange(shape) } label: { Label(shape.name, systemImage: shape.symbol) }
+				}
 			} label: {
 				Label("Split", systemImage: "rectangle.split.2x1")
 			} primaryAction: {
 				workspace.split(.across)
 			}
-			.help("Split to the right (⌘D), down (⇧⌘D)")
+			.help("Split to the right (⌘D), down (⇧⌘D), or choose a layout")
 			Button { workspace.isFinding = true } label: { Label("Go to", systemImage: "magnifyingglass") }
 				.help("Find and go to anything (⌘K)")
 			Button { workspace.inspects.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }

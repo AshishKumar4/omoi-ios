@@ -15,6 +15,15 @@ enum Item: Codable, Hashable {
 	}
 }
 
+/// What is dragged to a part: a row of the sidebar, or a part by its header (from this window or another). The drag
+/// carries `token` as its text, so that a part takes only this drag, not one from elsewhere.
+struct Dragged {
+	let token: String
+	let visit: Visit
+	/// A part that moves: it leaves its place once it is dropped elsewhere.
+	let part: (workspace: Workspace, id: UUID)?
+}
+
 /// One part of the window beside the sidebar.
 struct Part: Codable, Hashable, Identifiable {
 	var id = UUID()
@@ -120,9 +129,7 @@ indirect enum Arrangement: Codable, Hashable {
 	var asking: Asking?
 	/// The session's facts show at the right, until they are hidden again.
 	var inspects = false
-	/// A sidebar row on its way to a part, with the text the drag carries: only a part takes it, and only that drag, not
-	/// one that came later from elsewhere.
-	var dragged: (token: String, item: Item)?
+
 	/// Each ask finds, or goes to the next or the one before, in what the part with the keyboard shows.
 	private(set) var finds = 0
 	private(set) var find = Find.open
@@ -292,14 +299,81 @@ indirect enum Arrangement: Codable, Hashable {
 		show(visit, in: focus)
 	}
 
-	/// A dragged row lands on a part's edge: a new part on that side shows it.
-	func open(_ item: Item, beside id: UUID, on side: Side) {
+	/// What was dropped on a part: on an edge, a new part on that side shows it; in the middle, the part shows it.
+	func place(_ visit: Visit, at id: UUID, on side: Side?) {
+		guard parts.contains(where: { $0.id == id }) else { return }
+		guard let side else {
+			enter(id)
+			return show(visit, in: id)
+		}
 		let new = Part()
 		let axis: Arrangement.Axis = side == .left || side == .right ? .across : .down
 		change(id) { old in side == .left || side == .up ? .split(axis, .part(new), .part(old), share: 0.5) : .split(axis, .part(old), .part(new), share: 0.5) }
 		zoomed = nil
 		focus = new.id
-		show(Visit(item: item), in: new.id)
+		show(visit, in: new.id)
+	}
+
+	/// A part leaves its place, as it moves elsewhere: nothing of it is closed, and its room goes to the others.
+	func remove(_ id: UUID) {
+		histories[id] = nil
+		restored.remove(id)
+		change(id) { _ in nil }
+		if zoomed == id { zoomed = nil }
+	}
+
+	/// The parts in one of the usual shapes: the part with the keyboard first, then the others in their order, and new
+	/// empty ones where there are too few. What does not fit any more can be reopened (⇧⌘T).
+	func arrange(_ shape: Shape) {
+		var kept = (focused.map { [$0] } ?? []) + parts.filter { $0.id != focus }
+		while kept.count < shape.count { kept.append(Part()) }
+		for extra in kept.dropFirst(shape.count) {
+			if extra.item != nil { closed.append(extra.visit) }
+			histories[extra.id] = nil
+		}
+		let p = kept.prefix(shape.count).map { Arrangement.part($0) }
+		zoomed = nil
+		layout = switch shape {
+		case .one: p[0]
+		case .two: .split(.across, p[0], p[1], share: 0.5)
+		case .twoStacked: .split(.down, p[0], p[1], share: 0.5)
+		case .three: .split(.across, p[0], .split(.across, p[1], p[2], share: 0.5), share: 1.0 / 3)
+		case .four: .split(.across, .split(.down, p[0], p[2], share: 0.5), .split(.down, p[1], p[3], share: 0.5), share: 0.5)
+		}
+	}
+
+	enum Shape: CaseIterable {
+		case one, two, twoStacked, three, four
+
+		var count: Int {
+			switch self {
+			case .one: 1
+			case .two, .twoStacked: 2
+			case .three: 3
+			case .four: 4
+			}
+		}
+
+		var name: String {
+			switch self {
+			case .one: "One Part"
+			case .two: "Two Side by Side"
+			case .twoStacked: "Two Stacked"
+			case .three: "Three Side by Side"
+			case .four: "Four"
+			}
+		}
+
+		/// A small picture of it.
+		var symbol: String {
+			switch self {
+			case .one: "rectangle"
+			case .two: "rectangle.split.2x1"
+			case .twoStacked: "rectangle.split.1x2"
+			case .three: "rectangle.split.3x1"
+			case .four: "square.split.2x2"
+			}
+		}
 	}
 
 	func toggleZoom() { zoomed = zoomed == nil && parts.count > 1 ? focus : nil }

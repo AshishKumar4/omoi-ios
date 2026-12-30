@@ -46,6 +46,7 @@ struct DeskWindow: View {
 		.sheet(item: Binding(get: { workspace.asking }, set: { workspace.asking = $0 })) { asking in
 			Asked(asking: asking, desk: desk, workspace: workspace).frame(minWidth: 520, minHeight: 460)
 		}
+		.overlay(alignment: .bottom) { ClosingBar(closing: desk.closing) }
 		.toolbar { DeskToolbar(desk: desk, workspace: workspace) }
 		.background { NavigationInput(workspace: workspace) }
 		.focusedSceneValue(\.workspace, workspace)
@@ -129,4 +130,43 @@ private struct Asked: View {
 
 extension FocusedValues {
 	@Entry var workspace: Workspace?
+}
+
+/// At the bottom of the window while something closed can be undone: "Closed logs. Undo". The end goes to the computer
+/// only when it leaves.
+private struct ClosingBar: View {
+	let closing: Closing
+
+	var body: some View {
+		VStack(spacing: 6) {
+			ForEach(closing.pending) { closed in
+				HStack(spacing: 12) {
+					Text(sentence(closed)).font(.system(size: 13))
+					// ⌘Z is Edit > Undo, which undoes this too; a key here would take it from a text field.
+					Button("Undo") { closing.undo(closed.id) }.buttonStyle(.borderless).fontWeight(.semibold).help("Undo (⌘Z)")
+				}
+				.padding(.horizontal, 16)
+				.frame(height: 36)
+				.glassEffect(.regular, in: .capsule)
+				.transition(.move(edge: .bottom).combined(with: .opacity))
+			}
+			if let problem = closing.problem {
+				HStack(spacing: 12) {
+					Text(problem).font(.system(size: 13)).foregroundStyle(Color.bad).lineLimit(2)
+					Button("OK") { closing.problem = nil }.buttonStyle(.borderless)
+				}
+				.padding(.horizontal, 16)
+				.frame(minHeight: 36)
+				.glassEffect(.regular, in: .capsule)
+			}
+		}
+		.padding(.bottom, 18)
+		.animation(.smooth(duration: 0.25), value: closing.pending.map(\.id))
+	}
+
+	private func sentence(_ closed: Closing.Pending) -> String {
+		let verb = if case .session = closed.what { "Ended" } else { "Closed" }
+		guard closed.wasBusy else { return "\(verb) \(closed.name)." }
+		return if case .session = closed.what { "\(verb) \(closed.name), it was working." } else { "\(verb) \(closed.name), a program ran in it." }
+	}
 }

@@ -20,8 +20,12 @@ struct DeskCommands: Commands {
 			Button("Go to…") { workspace?.isFinding = true }.keyboardShortcut("o").disabled(workspace == nil || desk.computers.isEmpty)
 			Menu("Open Recent") {
 				ForEach(recent) { entry in Button(entry.name) { workspace?.open(entry.item) } }
+				if !desk.closing.ended.isEmpty {
+					Divider()
+					ForEach(desk.closing.ended) { ended in Button("Resume \(ended.title)") { resume(ended) } }
+				}
 			}
-			.disabled(recent.isEmpty)
+			.disabled(recent.isEmpty && desk.closing.ended.isEmpty)
 			Divider()
 			Button("Add Computer…") { workspace?.asking = .addComputer }.disabled(workspace == nil || desk.computers.isEmpty)
 		}
@@ -30,6 +34,9 @@ struct DeskCommands: Commands {
 			Button(workspace?.asking != nil ? "Close Sheet" : "Close Part") { close() }.keyboardShortcut("w")
 			Button("Close Window") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w", modifiers: [.command, .shift])
 			Button("Reopen Closed Part") { workspace?.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(workspace?.canReopen != true)
+			Divider()
+			// What the part with the keyboard shows ends on the computer, with Undo for a while.
+			Button(focus?.terminal != nil ? "Close Terminal" : "End Session") { closeShown() }.disabled(shownEntry == nil)
 		}
 		CommandGroup(after: .pasteboard) {
 			Divider()
@@ -46,6 +53,12 @@ struct DeskCommands: Commands {
 			Button(workspace?.zoomed == nil ? "Only This Part" : "All Parts") { workspace?.toggleZoom() }.keyboardShortcut(.return, modifiers: [.command, .shift]).disabled((workspace?.parts.count ?? 0) < 2)
 			Button("Split Right") { workspace?.split(.across) }.keyboardShortcut("d").disabled(workspace == nil)
 			Button("Split Down") { workspace?.split(.down) }.keyboardShortcut("d", modifiers: [.command, .shift]).disabled(workspace == nil)
+			Menu("Layout") {
+				ForEach(Workspace.Shape.allCases, id: \.self) { shape in
+					Button { workspace?.arrange(shape) } label: { Label(shape.name, systemImage: shape.symbol) }
+				}
+			}
+			.disabled(workspace == nil)
 			Divider()
 			Button("Bigger Text") { Look.shared.size = min(Look.shared.size + 0.05, 1.4) }.keyboardShortcut("+")
 			Button("Smaller Text") { Look.shared.size = max(Look.shared.size - 0.05, 0.75) }.keyboardShortcut("-")
@@ -92,6 +105,28 @@ struct DeskCommands: Commands {
 	}
 
 	private var focus: Focus? { workspace.map { Focus(desk: desk, workspace: $0) } }
+
+	/// The sidebar's row of what the part with the keyboard shows.
+	private var shownEntry: Lineup.Entry? { workspace?.focused?.item.flatMap { Lineup(desk.computers).entry(for: $0) } }
+
+	private func closeShown() {
+		guard let entry = shownEntry else { return }
+		desk.closing.close(entry, undo: NSApp.keyWindow?.undoManager)
+	}
+
+	/// A session ended here goes on, in a new process, where the part with the keyboard is.
+	private func resume(_ ended: Closing.Ended) {
+		guard let workspace, let computer = desk.computer(ended.computer) else { return }
+		let (part, shown) = (workspace.focus, workspace.focused?.item)
+		Task {
+			do {
+				let pid = try await computer.remote.ask(.start(in: ended.cwd, resuming: ended.sessionId), for: Started.self).pid
+				workspace.open(.session(computer: computer.id, conversation: ended.sessionId, pid: pid), in: part, replacing: shown)
+			} catch {
+				desk.closing.problem = "\(ended.title) did not resume: \(error.localizedDescription)"
+			}
+		}
+	}
 
 	/// A computer is reached that can start what is asked for.
 	private var hasLive: Bool { desk.computers.contains { $0.remote.isCurrent } }

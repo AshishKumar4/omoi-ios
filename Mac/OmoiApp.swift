@@ -39,6 +39,8 @@ struct OmoiApp: App {
 final class Quitting: NSObject, NSApplicationDelegate {
 	func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
 		Task { @MainActor in
+			// What could still be undone is not ended.
+			Desk.shared.closing.cancelAll()
 			await Desk.shared.save()
 			NSApp.reply(toApplicationShouldTerminate: true)
 		}
