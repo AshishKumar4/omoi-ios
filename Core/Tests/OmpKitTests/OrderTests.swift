@@ -466,6 +466,27 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	await remote.forget()
 }
 
+/// A session being warmed whose follow the computer answers early, while it asks the session, and then closes: it is not
+/// current, so it is not kept as one that sends by itself; what it has kept goes as any kept one (review, P1).
+@Test @MainActor func aWarmedSessionClosedAfterAnEarlyAnswerLeavesNothingBehind() async throws {
+	let name = "test-\(UUID().uuidString)"
+	try await LocalCopy(id: name).save(Data(#"{"entries":[],"hasMore":false,"outbox":[{"id":"\#(UUID().uuidString)","text":"kept","images":[]}]}"#.utf8), of: "a")
+	let early = Flag()
+	let follows = answering([7: "a"])
+	let link = HandLink(first: [ready, sessions([(7, "a")])]) { data in
+		guard !early.isSet, let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let command = frame["f"] as? [String: Any],
+			command["type"] as? String == "follow", let id = command["id"] as? String
+		else { return follows(data) }
+		early.set()
+		let snapshot = #"{"entries":[],"reset":true,"hasMore":false,"status":{"sessionId":"a","asking":true}}"#
+		return [#"{"s":7,"f":{"type":"response","id":"\#(id)","command":"follow","success":true,"data":\#(snapshot)}}"#, #"{"t":"closed","pid":7}"#]
+	}
+	let remote = computer(link, copy: name)
+	await remote.start()
+	try await until("the kept message", seconds: 15) { link.prompts == ["kept"] }
+	await remote.forget()
+}
+
 /// A conversation with something kept to send, whose first follow the computer refuses: it goes out all the same.
 @Test @MainActor func whatIsKeptGoesOutAfterAFollowThatFailed() async throws {
 	let name = "test-\(UUID().uuidString)"

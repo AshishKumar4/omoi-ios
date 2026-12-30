@@ -136,7 +136,7 @@ public final class Remote {
 	}
 	/// The owner is back: what the lock kept closed can be read, and the connection may have died meanwhile.
 	public func check() async {
-		for session in Array(open.values) + Array(warmed.values) { session.conversation.unlocked() }
+		for session in followed { session.conversation.unlocked() }
 		findWaiting()
 		await connection.check()
 	}
@@ -230,6 +230,12 @@ public final class Remote {
 			try? await Task.sleep(for: .seconds(4))
 			if !Task.isCancelled { self?.isLate = true }
 		}
+	}
+
+	/// Every session the connection may follow: those open and those being warmed, each once, as one can be both.
+	private var followed: [Session] {
+		var seen = Set<ObjectIdentifier>()
+		return (Array(open.values) + Array(warmed.values)).filter { seen.insert(ObjectIdentifier($0)).inserted }
 	}
 
 	/// Brings the sessions most likely to be opened up to date, all at once: each opens as it is now, with nothing to wait
@@ -584,7 +590,7 @@ public final class Remote {
 				for session in Array(open.values) where session.isOnScreen { follow(session) }
 			} else {
 				isCurrent = false
-				for session in open.values { session.conversation.lostConnection() }
+				for session in followed { session.conversation.lostConnection() }
 				for screen in screens.values { screen.disconnected() }
 			}
 		case .ready(let ready):
@@ -633,7 +639,8 @@ public final class Remote {
 		case .message(let pid, let message): (open[pid] ?? warmed[pid])?.conversation.read(message)
 		case .answered(let answered): answered()
 		case .closed(let pid):
-			guard let session = open[pid] else { return }
+			// One being warmed hears it too: it is not current, and kept only if it is opened.
+			guard let session = open[pid] ?? warmed[pid] else { return }
 			session.conversation.interrupted()
 			// The computer stopped following it: the next follow waits, longer each time unless the session told something
 			// in between. A follow on its way hears it too.
