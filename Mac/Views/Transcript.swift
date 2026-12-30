@@ -122,11 +122,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var restored: Anchor?
 	/// Shown before its width was known: it shows once the list has laid itself out.
 	private var waitsForWidth = false
-	/// The turn that was the last one when the list last showed: a new one after it means a message went out.
-	private var lastTurn: String?
-	/// The turn before the newest one shows as it did while it was the last, until the newest one's question has gone up
-	/// out of sight: what the reader read does not fold under their eyes as they send.
-	private var held: (turn: String, until: String)?
+
 
 	init() {
 		super.init(frame: .zero)
@@ -168,7 +164,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			let list = Kept.lists[kept]
 			(self.session, self.kept, items, heights, turned) = (session, kept, [], list?.heights ?? [:], list?.turned ?? [])
 			(remembered, restored, isFollowing) = (list?.rows ?? [:], list?.place, list.map { $0.place == nil } ?? true)
-			(lastTurn, held) = (nil, nil)
 			loadingOlder?.cancel()
 			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
 		}
@@ -214,10 +209,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	private func rows(of session: Session) -> [Row] {
 		let look = Look.shared
-		let held = held?.turn
-		return Row.rows(of: session.turns, isWorking: session.status.working == true, foldsAll: look.detail == .answers, holds: { $0.id == held }) {
-			(look.detail == .everything) != turned.contains($0.id)
-		}
+		return Row.rows(of: session.turns, isWorking: session.status.working == true, foldsAll: look.detail == .answers) { (look.detail == .everything) != turned.contains($0.id) }
 	}
 
 	/// What the end of the list shows now, as a number that changes with it.
@@ -235,10 +227,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard let session, !waitsForWidth else { return }
 		let refreshing = signposts.beginInterval("rows")
 		defer { signposts.endInterval("rows", refreshing) }
-		// A new turn while the reader reads the end: the one before stays as it is in sight.
-		let last = session.turns.last?.id
-		if let before = lastTurn, let last, before != last, isFollowing { held = (before, last) }
-		lastTurn = last
 		// A row the same as before keeps its number; comparing is cheap where nothing changed, as the values share storage.
 		// A list made anew knows the rows it showed when it was left.
 		var known = items.isEmpty ? remembered : [:]
@@ -258,12 +246,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		loadOlderInSight()
 	}
 
-	/// The newest turn's question went up out of sight: the turn before it folds, above the reader.
-	private func letGoOfHeld() {
-		guard let held, let at = items.firstIndex(where: { $0.id == held.until }), table.rect(ofRow: at).minY < contentView.bounds.minY else { return }
-		self.held = nil
-		DispatchQueue.main.async { [weak self] in self?.refresh() }
-	}
+
 
 	/// Rows that came or went are taken out and put in where they are, the others stay as they were; what changed in place
 	/// is measured again where it is. The row at the top of the sight stays where it is, unless the reader reads the end.
@@ -296,7 +279,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 		if !changed.isEmpty { still { table.noteHeightOfRows(withIndexesChanged: changed) } }
 		settle(anchor)
-		letGoOfHeld()
 		measureSight(anchor)
 		if let opening, !items.isEmpty {
 			signposts.endInterval("open", opening, "\(self.items.count) rows")
@@ -639,7 +621,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	@objc private func scrolled() {
 		witness("the sight moved")
 		loadOlderInSight()
-		letGoOfHeld()
 		// Moved by the table as it tiles: the rows that came into sight are measured once it is done, in the list's layout.
 		if table.busy > 0 { return needsLayout = true }
 		if !isMoving { measureSight(isFollowing ? nil : top()) }
