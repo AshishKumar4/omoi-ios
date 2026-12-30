@@ -76,6 +76,11 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The end's row, there once: what shows is what is measured. A second copy to measure drifted from the one in the
 	/// row, whichever way it was made (44 points for 51 in the runs 52812890638 and 52824840004).
 	private let tailCell = TailCell()
+	/// The views of rows, in and out of sight, and which request for one was each one's last.
+	private var cells: [String: (cell: Cell, asked: Int)] = [:]
+	private var asks = 0
+	/// Another one with each change of what is around the rows, such as light and dark.
+	private var surroundings = 0
 	/// The table is asking its delegate now: for the witness of what changes it meanwhile.
 	private var asked = 0
 	private var session: Session?
@@ -85,6 +90,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var items: [Item] = []
 	/// Heights by item, for the version and width they were measured at; one measured at another serves for a guess.
 	private var heights: [String: (version: Int, width: CGFloat, height: CGFloat)] = [:]
+	/// What rows not measured yet are taken for: a table given its rows anew asks for all of them.
+	private var guesses: [String: (version: Int, width: CGFloat, height: CGFloat)] = [:]
 	/// Rows that are guessed are measured soon, a few at a time.
 	private var isRefining = false
 	/// The list moves itself: who moves it measures what comes into sight, under their own anchor.
@@ -301,36 +308,30 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		loadOlderInSight()
 	}
 
-	/// Rows that came or went are taken out and put in where they are, the others stay as they were; what changed in place
-	/// is measured again where it is. The row at the top of the sight stays where it is, unless the reader reads the end.
+	/// What changed in place is shown and measured again where it is. Where rows came or went the table takes all of them
+	/// anew, each with the view it had: taken out and put in one by one, those that move are left at the edges of the sight,
+	/// drawn over the others. The row at the top of the sight stays where it is, unless the reader reads the end.
 	private func apply(_ next: [Item]) {
 		// A list made anew goes back to where the reader was.
 		let anchor = isFollowing ? holds : restored ?? top()
 		restored = nil
 		let before = items
 		items = next
-		let (old, new) = (before.map(\.id), next.map(\.id))
-		// The same at the start and at the end; between them, what went and what came.
-		let start = zip(old, new).prefix { $0 == $1 }.count
-		var end = 0
-		while end < min(old.count, new.count) - start, old[old.count - 1 - end] == new[new.count - 1 - end] { end += 1 }
-		let (went, came) = (IndexSet(start..<(old.count - end)), IndexSet(start..<(new.count - end)))
-		let changed = IndexSet((0..<start).filter { before[$0].version != next[$0].version } + ((new.count - end)..<new.count).filter { before[$0 - new.count + old.count].version != next[$0].version })
-		guard !went.isEmpty || !came.isEmpty || !changed.isEmpty else { return }
-		if before.isEmpty {
-			table.reloadData()
-			// As high as its rows before the sight goes to one of them, or to the end.
-			table.tile()
-		} else if !went.isEmpty || !came.isEmpty {
-			still {
-				table.beginUpdates()
-				table.removeRows(at: went, withAnimation: [])
-				table.insertRows(at: came, withAnimation: [])
-				table.endUpdates()
+		if before.map(\.id) == next.map(\.id) {
+			let changed = IndexSet(next.indices.filter { before[$0].version != next[$0].version })
+			guard !changed.isEmpty else { return }
+			for row in changed { showAgain(row) }
+			still { table.noteHeightOfRows(withIndexesChanged: changed) }
+		} else {
+			// The text the reader selected in keeps the keys.
+			let holder = (window?.firstResponder as? NSView).flatMap { $0.isDescendant(of: table) ? $0 : nil }
+			byItself {
+				table.reloadData()
+				// As high as its rows before the sight goes to one of them, or to the end.
+				table.tile()
 			}
+			if let holder, holder.window != nil, holder.window === window, window?.firstResponder !== holder { window?.makeFirstResponder(holder) }
 		}
-		for row in changed { showAgain(row) }
-		if !changed.isEmpty { still { table.noteHeightOfRows(withIndexesChanged: changed) } }
 		settle(anchor)
 		measureSight(anchor)
 		followAtEnd()
@@ -340,14 +341,35 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
-	/// Every row the table holds takes what it shows anew; the others do when they are made.
+	/// Every row takes what it shows anew: those the table holds now, the others when it asks for them.
 	private func showAgain() {
+		surroundings += 1
 		table.enumerateAvailableRowViews { _, row in if row < items.count { showAgain(row) } }
 	}
 
 	private func showAgain(_ row: Int) {
 		if case .tail = items[row] { return tailCell.show(content(of: items[row])) }
-		(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? Cell)?.show(content(of: items[row]))
+		if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? Cell { fill(cell, with: items[row]) }
+	}
+
+	/// Nothing where it shows that already, in the same width and surroundings.
+	private func fill(_ cell: Cell, with item: Item) {
+		cell.show(Cell.Shown(id: item.id, version: item.version, width: rowWidth, surroundings: surroundings)) { content(of: item) }
+	}
+
+	/// The view of a row: its own, as long as it has one. A new one takes that of a row the table has let go of the longest
+	/// ago, once there are enough.
+	private func cell(of id: String) -> Cell {
+		asks += 1
+		if let known = cells[id] {
+			cells[id] = (known.cell, asks)
+			return known.cell
+		}
+		let spare = cells.count < 48 ? nil : cells.filter { table.row(for: $0.value.cell) < 0 }.min { $0.value.asked < $1.value.asked }
+		if let spare { cells[spare.key] = nil }
+		let cell = spare?.value.cell ?? Cell()
+		cells[id] = (cell, asks)
+		return cell
 	}
 
 	private func content(of item: Item) -> AnyView {
@@ -392,8 +414,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			showAgain(row)
 			return tailCell
 		}
-		let cell = tableView.makeView(withIdentifier: Cell.name, owner: self) as? Cell ?? Cell()
-		cell.show(content(of: items[row]))
+		let cell = cell(of: items[row].id)
+		fill(cell, with: items[row])
 		return cell
 	}
 
@@ -474,9 +496,12 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		case .row(.thoughts, _): return 52
 		case .row(.work, _): return Look.shared.detail == .everything ? 200 : 26
 		}
+		if let made = guesses[item.id], made.version == item.version, made.width == width { return made.height }
 		let column = max(120, min(width, Transcript.column) - Transcript.side(for: width) * 2)
 		let lines = text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, Int(ceil(CGFloat($1.count) * 8.5 / column))) }
-		return CGFloat(lines) * 25 + 12
+		let height = CGFloat(lines) * 25 + 12
+		guesses[item.id] = (item.version, width, height)
+		return height
 	}
 
 	/// The rows in sight are measured before they are drawn, under the anchor from before the change: one taken from
@@ -568,14 +593,21 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 	}
 
-	/// A row of the list: a SwiftUI view, given again whenever what it shows changes.
+	/// A row of the list: a SwiftUI view, given again whenever what it shows changes. It has no identifier: the table would
+	/// give it to any row.
 	private final class Cell: NSView {
-		static let name = NSUserInterfaceItemIdentifier("row")
+		struct Shown: Equatable {
+			let id: String
+			let version: Int
+			let width: CGFloat
+			let surroundings: Int
+		}
+
+		private var shown: Shown?
 		private let host = NSHostingView(rootView: AnyView(EmptyView()))
 
 		init() {
 			super.init(frame: .zero)
-			identifier = Self.name
 			host.sizingOptions = []
 			// A row needs no safe area; asking for it goes up through the table, which lays itself out then, also while
 			// it asks its delegate (AppKit's "reentrant operation in its NSTableView delegate").
@@ -588,7 +620,11 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 		/// At the top of the row: should the row be taller than what it shows for a moment, the text stays where the row
 		/// begins.
-		func show(_ view: AnyView) { host.rootView = AnyView(view.frame(maxHeight: .infinity, alignment: .top)) }
+		func show(_ next: Shown, _ view: () -> AnyView) {
+			guard next != shown else { return }
+			shown = next
+			host.rootView = AnyView(view().frame(maxHeight: .infinity, alignment: .top))
+		}
 
 		override func layout() {
 			super.layout()
