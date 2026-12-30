@@ -10,14 +10,17 @@ import SwiftUI
 		[keysStayInTheirPart(), aClickStaysHere()].filter { !$0 }.count
 	}
 
-	/// After the keyboard goes from a terminal to an empty part beside it, nothing typed goes on into the terminal: not by
-	/// the window's own route, nor when the old view still gets a key.
+	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
+	/// and the old view, should it still get a key or text, sends nothing.
 	private static func keysStayInTheirPart() -> Bool {
 		let (window, workspace, link) = make("@1")
 		defer { window.close() }
 		guard let screen = window.contentView?.firstDescendant(ScreenView.self) else { return fail("keys", "no terminal shows") }
 		let terminalPart = workspace.focus
-		window.sendEvent(key("a", in: window))
+		// Keys go to the view directly: a key the window gave to a responder without a use for it would beep.
+		guard window.firstResponder === screen else { return fail("keys", "the terminal is not the first responder") }
+		// Enter, by its name: no input method stands between it and the view, which a window never key here has none of.
+		screen.keyDown(with: enter(in: window))
 		settle(window)
 		let typed = inputs(link)
 		guard typed > 0 else { return fail("keys", "a key in the terminal did not go out") }
@@ -25,8 +28,8 @@ import SwiftUI
 		settle(window)
 		guard workspace.focus != terminalPart else { return fail("keys", "the keyboard did not move") }
 		if window.firstResponder === screen { return fail("keys", "the terminal is still the first responder") }
-		window.sendEvent(key("b", in: window))
-		screen.keyDown(with: key("c", in: window))
+		// The old view, should it still get a key or text.
+		screen.keyDown(with: enter(in: window))
 		screen.insertText("d", replacementRange: NSRange(location: NSNotFound, length: 0))
 		settle(window)
 		guard inputs(link) == typed else { return fail("keys", "input went on into the terminal: \(inputs(link) - typed) frames") }
@@ -42,10 +45,11 @@ import SwiftUI
 		guard views.count == 2, let other = views.first(where: { !$0.isActive }) else { return fail("click", "two panes do not show") }
 		let before = link.sent.count
 		let point = other.convert(CGPoint(x: other.bounds.midX, y: other.bounds.midY), to: nil)
+		// What the window does with a click into a view that takes the keyboard, as a window that is never key here would.
+		window.makeFirstResponder(other)
 		for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-			if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
-				window.sendEvent(event)
-			}
+			guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+			if type == .leftMouseDown { other.mouseDown(with: event) } else { other.mouseUp(with: event) }
 		}
 		settle(window)
 		guard other.isActive else { return fail("click", "the clicked pane did not take the keyboard") }
@@ -77,8 +81,8 @@ import SwiftUI
 		}
 	}
 
-	private static func key(_ character: String, in window: NSWindow) -> NSEvent {
-		NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: 0)!
+	private static func enter(in window: NSWindow) -> NSEvent {
+		NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 0x24)!
 	}
 
 	/// Frames that carry input to a screen.
