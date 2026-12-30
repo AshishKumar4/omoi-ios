@@ -20,10 +20,10 @@ index 0fa7286..6c6eb77 100644
  	golang.org/x/term v0.48.0 // indirect
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..fa2bd53
+index 0000000..019776c
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,455 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -138,11 +138,10 @@ index 0000000..fa2bd53
 +	// peer is the one of the newest dial, which was dial number since.
 +	peer  netip.Addr
 +	since uint64
-+	// heard is the peer that answered last, when heardAt dials had begun:
-+	// also an answer to an older dial counts for a newer one to the same peer
-+	// that began before it.
-+	heard    netip.Addr
-+	heardAt  uint64
++	// heard is when each peer last answered, as the number of dials begun by
++	// then: also an answer to an older dial counts for a newer one to the same
++	// peer that began before it.
++	heard    map[netip.Addr]uint64
 +	repaired bool
 +}
 +
@@ -168,7 +167,10 @@ index 0000000..fa2bd53
 +func (w *way) hear(peer netip.Addr) {
 +	w.mu.Lock()
 +	defer w.mu.Unlock()
-+	w.heard, w.heardAt = peer, w.dials
++	if w.heard == nil {
++		w.heard = map[netip.Addr]uint64{}
++	}
++	w.heard[peer] = w.dials
 +	if w.peer == peer {
 +		w.repaired = false
 +	}
@@ -177,7 +179,8 @@ index 0000000..fa2bd53
 +// answered reports whether the peer of the newest dial answered since that
 +// dial began. Call it with mu held.
 +func (w *way) answered() bool {
-+	return w.heard == w.peer && w.heardAt >= w.since
++	at, ok := w.heard[w.peer]
++	return ok && at >= w.since
 +}
 +
 +// mending is what mend did, as tailscale_mend tells it.
@@ -478,10 +481,10 @@ index 0000000..fa2bd53
 +}
 diff --git a/proxy_test.go b/proxy_test.go
 new file mode 100644
-index 0000000..e5fb646
+index 0000000..4b0f7d9
 --- /dev/null
 +++ b/proxy_test.go
-@@ -0,0 +1,588 @@
+@@ -0,0 +1,597 @@
 +package main
 +
 +import (
@@ -999,9 +1002,9 @@ index 0000000..e5fb646
 +}
 +
 +// The way follows the newest dial: an answer counts for it when it came after
-+// that dial began, also while it looked up its peer by name, and a dial that
-+// looked up its peer after a newer one began does not take the newer one's
-+// place.
++// that dial began, also while it looked up its peer by name, whatever other
++// peers answer later; and a dial that looked up its peer after a newer one
++// began does not take the newer one's place.
 +func TestWayFollowsTheNewestDial(t *testing.T) {
 +	pc, other := netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("100.64.0.2")
 +	answered := func(w *way) bool {
@@ -1025,6 +1028,15 @@ index 0000000..e5fb646
 +	before.found(before.begin(), pc)
 +	if answered(&before) {
 +		t.Error("an answer from before the newest dial counts for it")
++	}
++
++	var crossed way
++	crossed.found(crossed.begin(), pc)
++	crossed.found(crossed.begin(), other)
++	crossed.hear(other)
++	crossed.hear(pc)
++	if !answered(&crossed) {
++		t.Error("a late answer of an older dial's peer hid the newest dial's")
 +	}
 +
 +	var late way
