@@ -30,9 +30,9 @@ final class AppModel {
 	/// A Tailscale address is reached through the app's own Tailscale, any other one directly.
 	private func path(to host: String) -> NetworkPath {
 		guard Tailnet.reaches(host) else { return { _ in .ephemeral } }
-		let tailnet = tailnet ?? Tailnet(name: "omp-iphone") { page in await MainActor.run { self.joinPage = page } }
+		let tailnet = tailnet ?? Tailnet(name: "omp-iphone", note: LinkLog.note) { page in await MainActor.run { self.joinPage = page } }
 		self.tailnet = tailnet
-		return { _ in try await tailnet.configuration() }
+		return { misses in try await tailnet.configuration(misses: misses) }
 	}
 
 	func connect(with text: String) async {
