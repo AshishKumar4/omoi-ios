@@ -26,7 +26,7 @@ struct TextPiece: NSViewRepresentable {
 	/// The lines it shows at most, the last one ending in "…".
 	var lineLimit: Int?
 	/// A click that selects nothing, opens no link and no comment.
-	var clicked: (() -> Void)?
+	var clicked: (@MainActor () -> Void)?
 	@Environment(\.selecting) private var selecting
 
 	func makeNSView(context: Context) -> PieceView { PieceView() }
@@ -46,7 +46,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	private(set) var key = PieceKey(row: "", path: [])
 	private(set) var text = NSAttributedString()
 	private(set) var source: String?
-	var clicked: (() -> Void)?
+	var clicked: (@MainActor () -> Void)?
 	private var wraps = true
 	private var lineLimit: Int?
 	private(set) weak var selecting: Selecting?
@@ -225,9 +225,21 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 		return selecting.menu(for: event, in: self)
 	}
 
+	/// A key that is not a comment moves the conversation, as the system binds it: Page Up and Down, Home and End,
+	/// ⌘↑ and ⌘↓, the arrows, Space and Shift-Space.
 	override func keyDown(with event: NSEvent) {
-		if selecting?.type(event) != true { super.keyDown(with: event) }
+		if selecting?.type(event) != true { interpretKeyEvents([event]) }
 	}
+
+	override func insertText(_ text: Any) {
+		guard (text as? String) == " ", let scroller = outermostScrollView else { return super.insertText(text) }
+		NSApp.currentEvent?.modifierFlags.contains(.shift) == true ? scroller.scrollPageUp(nil) : scroller.scrollPageDown(nil)
+	}
+
+	override func moveUp(_ sender: Any?) { outermostScrollView?.scrollLineUp(sender) }
+	override func moveDown(_ sender: Any?) { outermostScrollView?.scrollLineDown(sender) }
+	override func moveToBeginningOfDocument(_ sender: Any?) { outermostScrollView?.scrollToBeginningOfDocument(sender) }
+	override func moveToEndOfDocument(_ sender: Any?) { outermostScrollView?.scrollToEndOfDocument(sender) }
 
 	@objc func copy(_ sender: Any?) { selecting?.copy() }
 

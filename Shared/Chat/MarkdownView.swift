@@ -2,6 +2,8 @@ import OmpKit
 import SwiftUI
 
 struct MarkdownView: View, Equatable {
+	nonisolated static func == (a: Self, b: Self) -> Bool { (a.text, a.isWet, a.size, a.fills, a.whole, a.source) == (b.text, b.isWet, b.size, b.fills, b.whole, b.source) && (a.clicked == nil) == (b.clicked == nil) }
+
 	let text: String
 	/// Still being written: the last words fade in.
 	var isWet = false
@@ -12,13 +14,15 @@ struct MarkdownView: View, Equatable {
 	var whole: String?
 	/// Whose text it is, when it is not the session's own.
 	var source: String?
+	/// A click on its text that selects nothing.
+	var clicked: (@MainActor () -> Void)?
 
 	var body: some View {
 		let blocks = MarkdownBlock.blocks(of: text)
 		VStack(alignment: .leading, spacing: 12) {
 			ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
 				#if os(macOS)
-					MacBlock(block: block, index: index, isWet: isWet && index == blocks.count - 1, size: size, source: source)
+					MacBlock(block: block, index: index, isWet: isWet && index == blocks.count - 1, size: size, source: source, clicked: clicked)
 				#else
 					view(of: block, isWet: isWet && index == blocks.count - 1).opensToRead(whole ?? text, block: index, from: source)
 				#endif
@@ -174,6 +178,7 @@ private struct CodeBlock: View {
 		let isWet: Bool
 		let size: CGFloat
 		let source: String?
+		let clicked: (@MainActor () -> Void)?
 		@Environment(\.row) private var row
 
 		private var key: PieceKey { PieceKey(row: row ?? "", path: [index]) }
@@ -213,19 +218,58 @@ private struct CodeBlock: View {
 			let text = Lettering.letters(styled, font: font, color: color)
 			text.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: spacing), range: NSRange(location: 0, length: text.length))
 			if dries { Lettering.drying(text, color: color) }
-			return TextPiece(key: key, text: text, source: source)
+			return TextPiece(key: key, text: text, source: source, clicked: clicked)
 		}
 	}
 #endif
 
-/// A message on its way: it waits for the PC, or was refused.
+extension EnvironmentValues {
+	/// Puts a text into the message field of the conversation, after what is there.
+	@Entry var keepsInField: (@MainActor (String) -> Void)?
+}
+
+/// A message on its way: it waits for the PC, or was refused. One the PC holds can be changed in its place before the agent
+/// reads it: a click makes it a field, Return saves, Esc leaves it as it was (CONTRACT 3e).
 struct PendingView: View {
 	let message: Pending
 	let session: Session
+	@State private var changing: String?
+	@State private var outcome: String?
+	@FocusState private var isChanging: Bool
+	@Environment(\.keepsInField) private var keepsInField
+
+	private var canChange: Bool { message.isTaken && message.problem == nil && session.isCurrent }
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
-			PromptBubble(prompt: Turn.Prompt(text: message.text, images: message.images.count)).opacity(0.6)
+			if let changing {
+				TextField("Message", text: Binding(get: { changing }, set: { self.changing = $0 }), axis: .vertical)
+					.lineLimit(1...12)
+					.textFieldStyle(.plain)
+					.font(.reading)
+					.focused($isChanging)
+					.onSubmit(save)
+					#if os(macOS)
+						.onExitCommand { self.changing = nil }
+					#endif
+					.padding(.horizontal, 16)
+					.padding(.vertical, 11)
+					.background(Color.accent.opacity(0.16), in: .rect(cornerRadius: 20, style: .continuous))
+					.overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.accent.opacity(0.6), lineWidth: 1) }
+					.onAppear { isChanging = true }
+				HStack(spacing: 18) {
+					Button("Cancel") { self.changing = nil }.foregroundStyle(Color.quiet)
+					Button("Save", action: save).bold().foregroundStyle(Color.accent)
+				}
+				.font(.meta)
+				.buttonStyle(.plain)
+			} else {
+				PromptBubble(prompt: Turn.Prompt(text: message.text, images: message.images.count), clicked: canChange ? change : nil).opacity(0.6)
+					.contentShape(.rect)
+					.onTapGesture { if canChange { change() } }
+					.help(canChange ? "Change it before the agent reads it" : "")
+			}
+			if let outcome { Text(outcome).font(.meta).foregroundStyle(Color.quiet) }
 			if let problem = message.problem {
 				Text(problem).font(.meta).foregroundStyle(Color.bad)
 				HStack(spacing: 18) {
@@ -237,9 +281,27 @@ struct PendingView: View {
 				// Not sent while it cannot be noted: after a restart it would be lost, or go out a second time.
 				Text("Not sent yet: \(waits.sentence)").font(.meta).foregroundStyle(waits == .starting ? Color.quiet : Color.bad)
 			} else {
-				Label(message.isTaken ? "On your PC, waits for the agent" : session.isCurrent ? "Sending" : "Waits for your PC", systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
+				Label(message.isMoved ? "Changed. It waits at the end of the line." : message.isTaken ? "On your PC, waits for the agent" : session.isCurrent ? "Sending" : "Waits for your PC", systemImage: "clock").font(.text(12.5)).foregroundStyle(Color.faint)
 			}
 		}
 		.frame(maxWidth: .infinity, alignment: .trailing)
+	}
+
+	private func change() { (changing, outcome) = (message.text, nil) }
+
+	private func save() {
+		guard let changing else { return }
+		self.changing = nil
+		let text = changing.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !text.isEmpty, text != message.text else { return }
+		Task {
+			do {
+				if try await session.change(message.id, to: text) == .read {
+					// Read already: the change is not sent by itself; the owner finds it in the message field.
+					keepsInField?(text)
+					outcome = keepsInField == nil ? "The agent had read it already. Your change was not sent." : "The agent had read it already. Your change is in the message field."
+				}
+			} catch { outcome = "Not changed: \(error.localizedDescription)" }
+		}
 	}
 }

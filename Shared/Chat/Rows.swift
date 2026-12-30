@@ -32,6 +32,8 @@ struct RowView: View {
 
 struct PromptBubble: View {
 	let prompt: Turn.Prompt
+	/// A click on its text, where the text is not selected.
+	var clicked: (@MainActor () -> Void)?
 	@State private var isOpen = false
 	@Environment(\.reveal) private var reveal
 
@@ -41,7 +43,7 @@ struct PromptBubble: View {
 		VStack(alignment: .leading, spacing: 8) {
 			if prompt.images > 0 { Tag(text: prompt.images == 1 ? "1 photo" : "\(prompt.images) photos", icon: "photo.fill", color: .accent) }
 			if !prompt.text.isEmpty {
-				MarkdownView(text: isLong && !isOpen ? prompt.text.start(of: 520, lines: 12) : prompt.text, fills: false, whole: prompt.text, source: "my message").equatable()
+				MarkdownView(text: isLong && !isOpen ? prompt.text.start(of: 520, lines: 12) : prompt.text, fills: false, whole: prompt.text, source: "my message", clicked: clicked)
 				if isLong { Button(isOpen ? "Show less" : "Show all") { reveal { isOpen.toggle() } }.font(.meta).foregroundStyle(Color.accent).buttonStyle(.plain) }
 			}
 		}

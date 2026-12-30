@@ -24,6 +24,10 @@ struct ConversationPane: View {
 		VStack(spacing: 0) {
 			Transcript(session: session, isAtEnd: $isAtEnd, jump: jump) { workspace.asking = .agents(computer: computer.id, pid: session.pid, first: $0) }
 				.readsTexts(in: conversation) { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
+				.environment(\.keepsInField) { [computer, session] text in
+					let key = Drafts.key(computer: computer.id, session: session)
+					Drafts.shared[key].text = [Drafts.shared[key].text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+				}
 				.overlay(alignment: .bottom) { toTheEnd }
 				.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView().controlSize(.small) } } }
 			foot
