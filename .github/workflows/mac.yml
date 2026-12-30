@@ -163,6 +163,24 @@ jobs:
             -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-iphone.log 2>&1 ||
             { grep -E "error:" build-iphone.log | sort -u | head -60; exit 1; }
 
+      # Not signed: whoever installs it signs it with their own certificate and profile.
+      - name: The iPhone app, for a device
+        id: device
+        if: success() && env.ONLY_NUMBERS != 'true' && inputs.version == ''
+        run: |
+          xcodebuild -project OMP.xcodeproj -scheme OMP -configuration Release -destination "generic/platform=iOS" \
+            -derivedDataPath derived -quiet CODE_SIGNING_ALLOWED=NO build >build-device.log 2>&1 ||
+            { grep -E "error:" build-device.log | sort -u | head -40; exit 1; }
+          ditto -c -k --keepParent derived/Build/Products/Release-iphoneos/OMP.app omoi-app-ios-unsigned.zip
+
+      - name: The iPhone app, as a file
+        if: success() && steps.device.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: omoi-app-ios-unsigned
+          path: omoi-app-ios-unsigned.zip
+          if-no-files-found: error
+
       - name: Its Info.plist and signature
         if: env.ONLY_NUMBERS != 'true'
         run: |
