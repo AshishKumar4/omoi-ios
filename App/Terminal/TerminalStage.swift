@@ -19,6 +19,8 @@ struct TerminalStage: View {
 	/// All that is not drawing: the pane that shows, its screen and size, the key row's Ctrl and Alt, what is typed.
 	@State private var phone: PhoneTerminal
 	@State private var model = TerminalScreenModel()
+	/// That it is at the PC's size, not the phone's.
+	@State private var hasSaidSize = false
 	@AppStorage("terminal.fontSize") private var fontSize = 12.0
 
 	init(remote: Remote, terminalID: String, paneID: String?, startedHere: Bool, go: @escaping (Terminal) -> Void = { _ in }) {
@@ -41,11 +43,13 @@ struct TerminalStage: View {
 			.overlay(alignment: .top) { condition }
 			.overlay(alignment: .bottomTrailing) { if model.isBack { toTheEnd } }
 			.overlay(alignment: .bottom) { if let notice = keys.notice { Notice(text: notice) { keys.say(nil) }.padding(.bottom, 12) } }
+			// Measured from the edge of the screen, as the band above it is: the safe area is in it.
 			.padding(.top, Stage.top - 4)
 			KeyRow(latch: phone.latch, bindings: keys.bindings, hasKeyboard: model.hasKeyboard, send: type, tmux: act, paste: paste) {
 				if model.hasKeyboard { model.hideKeyboard() } else { model.showKeyboard() }
 			}
 		}
+		.ignoresSafeArea(.container, edges: .top)
 		.background(Color(platform: TerminalColors.background).ignoresSafeArea())
 		.overlay(alignment: .top) { band }
 		.ownHead()
@@ -77,7 +81,10 @@ struct TerminalStage: View {
 			default: break
 			}
 		}
-		.onChange(of: screen?.lost) { keys.say("Not sent: the connection broke as it went.") }
+		.onChange(of: screen?.lost) { before, now in
+			// The first screen, and one of another pane, bring a count of their own.
+			if let before, let now, now > before { keys.say("Not sent: the connection broke as it went.") }
+		}
 	}
 
 	// MARK: Parts
@@ -126,6 +133,8 @@ struct TerminalStage: View {
 		case .ended(let text, canShowAgain: false): Gone(text: text, action: nil)
 		case .unreached(let text): WaitLine(text: text, busy: false)
 		case .opening: WaitLine(text: "Opening the terminal", busy: true)
+		// Said once as it opens, over its first lines; after that it is in the menu.
+		case .atOtherSize where hasSaidSize: EmptyView()
 		case .atOtherSize:
 			Button { phone.fit() } label: {
 				HStack(spacing: 6) {
@@ -139,6 +148,11 @@ struct TerminalStage: View {
 			}
 			.buttonStyle(.plain)
 			.padding(.top, 8)
+			.transition(.opacity)
+			.task {
+				try? await Task.sleep(for: .seconds(6))
+				if !Task.isCancelled { withAnimation { hasSaidSize = true } }
+			}
 		case nil: EmptyView()
 		}
 	}
