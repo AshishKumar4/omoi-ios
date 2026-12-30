@@ -633,9 +633,10 @@ import SwiftUI
 		}
 		settle(window)
 		guard left < 12 else { return fail("last line", "after the reply the last line is \(Int(left)) below the visible rect") }
+		// Up as a reader goes up, two pages: the transcript takes the reader's own scrolling.
 		let clip = scroll.contentView
-		clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, clip.bounds.minY - 900)))
-		scroll.reflectScrolledClipView(clip)
+		scroll.scrollPageUp(nil)
+		scroll.scrollPageUp(nil)
 		settle(window)
 		let read = clip.bounds.minY
 		guard left > 300 else { return fail("last line", "a scroll up did not leave the end (\(Int(left)) above it)") }
