@@ -232,14 +232,24 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	}
 
 	override func insertText(_ text: Any) {
-		guard (text as? String) == " ", let scroller = outermostScrollView else { return super.insertText(text) }
-		NSApp.currentEvent?.modifierFlags.contains(.shift) == true ? scroller.scrollPageUp(nil) : scroller.scrollPageDown(nil)
+		guard (text as? String) == " " else { return super.insertText(text) }
+		forward(NSApp.currentEvent?.modifierFlags.contains(.shift) == true ? #selector(NSResponder.scrollPageUp(_:)) : #selector(NSResponder.scrollPageDown(_:)), nil)
 	}
 
-	override func moveUp(_ sender: Any?) { outermostScrollView?.scrollLineUp(sender) }
-	override func moveDown(_ sender: Any?) { outermostScrollView?.scrollLineDown(sender) }
-	override func moveToBeginningOfDocument(_ sender: Any?) { outermostScrollView?.scrollToBeginningOfDocument(sender) }
-	override func moveToEndOfDocument(_ sender: Any?) { outermostScrollView?.scrollToEndOfDocument(sender) }
+	override func moveUp(_ sender: Any?) { forward(#selector(NSResponder.scrollLineUp(_:)), sender) }
+	override func moveDown(_ sender: Any?) { forward(#selector(NSResponder.scrollLineDown(_:)), sender) }
+	override func moveToBeginningOfDocument(_ sender: Any?) { forward(#selector(NSResponder.scrollToBeginningOfDocument(_:)), sender) }
+	override func moveToEndOfDocument(_ sender: Any?) { forward(#selector(NSResponder.scrollToEndOfDocument(_:)), sender) }
+	override func scrollPageUp(_ sender: Any?) { forward(#selector(NSResponder.scrollPageUp(_:)), sender) }
+	override func scrollPageDown(_ sender: Any?) { forward(#selector(NSResponder.scrollPageDown(_:)), sender) }
+	override func pageUp(_ sender: Any?) { forward(#selector(NSResponder.scrollPageUp(_:)), sender) }
+	override func pageDown(_ sender: Any?) { forward(#selector(NSResponder.scrollPageDown(_:)), sender) }
+	override func scrollToBeginningOfDocument(_ sender: Any?) { forward(#selector(NSResponder.scrollToBeginningOfDocument(_:)), sender) }
+	override func scrollToEndOfDocument(_ sender: Any?) { forward(#selector(NSResponder.scrollToEndOfDocument(_:)), sender) }
+
+	/// The keys move what the piece is in, not the piece: the conversation's list where it is one, else whoever on the
+	/// responder chain answers. A plain scroll view answers none of these.
+	private func forward(_ action: Selector, _ sender: Any?) { _ = outermostScrollView?.tryToPerform(action, with: sender) }
 
 	@objc func copy(_ sender: Any?) { selecting?.copy() }
 
