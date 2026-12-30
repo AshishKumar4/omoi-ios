@@ -108,6 +108,28 @@
 	nonisolated enum Scripted {
 		static let bindings = ##"{"prefix":"C-b","repeatTime":500,"keys":[{"key":"c","command":"new-window -c \"$HOME\"","repeat":false},{"key":"%","command":"split-window -h","repeat":false},{"key":"\"","command":"split-window","repeat":false},{"key":"Left","command":"select-pane -L","repeat":true},{"key":"z","command":"resize-pane -Z","repeat":false},{"key":"x","command":"confirm-before -p \"kill-pane #P? (y/n)\" kill-pane","repeat":false},{"key":",","command":"command-prompt -I \"#W\" { rename-window \"%%\" }","repeat":false},{"key":"n","command":"next-window","repeat":false},{"key":"p","command":"previous-window","repeat":false},{"key":"0","command":"select-window -t :=0","repeat":false},{"key":"w","command":"choose-tree -Zw","repeat":false},{"key":"[","command":"copy-mode","repeat":false},{"key":"d","command":"detach-client","repeat":false},{"key":"o","command":"select-pane -t :.+","repeat":false}]}"##
 
+		/// The providers a made-up computer adds accounts of. Never a real account: every address is example.com.
+		static let providers = #"[{"id":"anthropic","name":"Claude","signIn":true,"key":true},{"id":"openai-codex","name":"Codex","signIn":true,"key":false},{"id":"antigravity-cli","name":"agy","signIn":true,"key":false,"warning":"Google does not support this use of its subscription. It may limit or close an account that is used this way."},{"id":"github-copilot","name":"Copilot","signIn":true,"key":false},{"id":"xai-oauth","name":"Grok","signIn":true,"key":true}]"#
+
+		/// A sign-in that came as far as the code to bring back from the provider's page.
+		static let signInSteps: [SignInStep] = try! JSONDecoder().decode(
+			[SignInStep].self,
+			from: Data(#"[{"kind":"open","url":"https://example.com/sign-in","instructions":"Sign in with the account to add, then copy the code the page shows."},{"kind":"paste","message":"Paste the code, or the address the browser ended on."}]"#.utf8),
+		)
+
+		/// An account being added on the made-up computer: its answer, with the steps it has come to.
+		@MainActor static func started(on remote: Remote) -> Data {
+			remote.demo(signIn: "demo", steps: signInSteps)
+			return Data(#"{"signIn":"demo"}"#.utf8)
+		}
+
+		/// The code brought back: the made-up computer added the account.
+		@MainActor static func answered(on remote: Remote) -> Data {
+			let added = try! JSONDecoder().decode(SignInStep.self, from: Data(#"{"kind":"done","account":{"provider":"antigravity-cli","label":"new@example.com"}}"#.utf8))
+			remote.demo(signIn: "demo", steps: signInSteps + [added])
+			return Data("{}".utf8)
+		}
+
 		/// - Parameter phone: with a window started on a phone as well, which takes the phone's size.
 		static func link(phone: Bool = false) -> ScriptedLink {
 			let now = Date.now.timeIntervalSince1970 * 1000

@@ -10,19 +10,20 @@ final class DesignTests: XCTestCase {
 		XCTAssertTrue(app.buttons["left"].waitForExistence(timeout: 6), "what is left")
 		app.buttons["left"].tap()
 		XCTAssertTrue(app.buttons["Statistics"].waitForExistence(timeout: 4), "leads to the usage")
-		// Adding an account says what it risks, and only then leads to Google.
-		let add = app.buttons["Add a Google account"]
+		// Adding an account says what it risks, and only then leads to the provider's page, right where it was asked.
+		let add = app.buttons["add-antigravity-cli"]
 		for _ in 0..<3 where !add.isHittable { app.swipeUp(velocity: .slow) }
 		add.tap()
-		XCTAssertTrue(app.buttons["Accept and go on"].waitForExistence(timeout: 4), "the risk")
-		app.buttons["Accept and go on"].tap()
+		XCTAssertTrue(app.buttons["Accept and sign in"].waitForExistence(timeout: 4), "the risk")
+		app.buttons["Accept and sign in"].tap()
 		let code = app.textFields["code"]
-		XCTAssertTrue(app.buttons["Open Google"].waitForExistence(timeout: 4), "the way to Google")
-		XCTAssertFalse(app.buttons["Finish"].isEnabled, "no end without a code")
+		XCTAssertTrue(app.buttons["Open the sign-in page"].waitForExistence(timeout: 4), "the way to the page")
+		XCTAssertFalse(app.buttons["Go on"].isEnabled, "no end without a code")
 		code.tap()
 		code.typeText("4/0AbCd")
-		app.buttons["Finish"].tap()
-		XCTAssertTrue(close.waitForNonExistence(timeout: 4), "signed in")
+		app.buttons["Go on"].tap()
+		XCTAssertTrue(app.staticTexts["Added new@example.com"].waitForExistence(timeout: 4), "added")
+		XCTAssertTrue(app.buttons["Open the sign-in page"].waitForNonExistence(timeout: 4), "and out of the way")
 		for _ in 0..<3 { app.swipeDown() }
 		app.buttons["Statistics"].tap()
 		app.tabBars.buttons["Settings"].tap()
