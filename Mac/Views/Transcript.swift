@@ -96,6 +96,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		table.delegate = self
 		documentView = table
 		(drawsBackground, hasVerticalScroller, hasHorizontalScroller, autohidesScrollers) = (false, true, false, true)
+		(verticalLineScroll, verticalPageScroll) = (24, 40)
 		automaticallyAdjustsContentInsets = false
 		contentInsets = NSEdgeInsets(top: 22, left: 0, bottom: 12, right: 0)
 		contentView.postsBoundsChangedNotifications = true
@@ -413,35 +414,26 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		readerMoved()
 	}
 
-	override func scrollPageUp(_ sender: Any?) {
-		super.scrollPageUp(sender)
+	// The keys move it as a document: NSScrollView itself answers none of these, they come to it from the responder chain.
+	override func scrollPageUp(_ sender: Any?) { keyScroll(by: -page) }
+	override func scrollPageDown(_ sender: Any?) { keyScroll(by: page) }
+	override func pageUp(_ sender: Any?) { keyScroll(by: -page) }
+	override func pageDown(_ sender: Any?) { keyScroll(by: page) }
+	override func scrollLineUp(_ sender: Any?) { keyScroll(by: -verticalLineScroll) }
+	override func scrollLineDown(_ sender: Any?) { keyScroll(by: verticalLineScroll) }
+	override func scrollToBeginningOfDocument(_ sender: Any?) { keyScroll(by: -.greatestFiniteMagnitude) }
+	override func scrollToEndOfDocument(_ sender: Any?) { keyScroll(by: .greatestFiniteMagnitude) }
+
+	/// A page keeps a little of the one before in sight.
+	private var page: CGFloat { contentView.bounds.height - verticalPageScroll }
+
+	private func keyScroll(by distance: CGFloat) {
+		let top = -contentInsets.top
+		let end = max(top, table.bounds.height + contentInsets.bottom - contentView.bounds.height)
+		move(to: min(end, max(top, contentView.bounds.minY + distance)))
 		readerMoved()
 	}
 
-	override func scrollPageDown(_ sender: Any?) {
-		super.scrollPageDown(sender)
-		readerMoved()
-	}
-
-	override func scrollLineUp(_ sender: Any?) {
-		super.scrollLineUp(sender)
-		readerMoved()
-	}
-
-	override func scrollLineDown(_ sender: Any?) {
-		super.scrollLineDown(sender)
-		readerMoved()
-	}
-
-	override func scrollToBeginningOfDocument(_ sender: Any?) {
-		super.scrollToBeginningOfDocument(sender)
-		readerMoved()
-	}
-
-	override func scrollToEndOfDocument(_ sender: Any?) {
-		super.scrollToEndOfDocument(sender)
-		readerMoved()
-	}
 
 	/// Who follows the end goes on following it when the list gets less room; a new width measures the rows again, and the
 	/// row under the eye stays where it is.
