@@ -13,10 +13,14 @@ import SwiftUI
 		resting()
 	}
 
-	/// What the app takes of one core while a conversation is in front, its agent working and then ready. Animations run
-	/// only in a window on a screen, so this needs a screen, as a runner has one.
+	/// What the app takes of one core while a conversation is in front, its agent working and then ready, against a limit:
+	/// at rest the app takes next to nothing. Animations run only in a window on a screen, so this is measured on GitHub's
+	/// runner, never on anyone's own Mac.
 	private static func resting() {
-		for working in [true, false] {
+		guard onRunner else { return print("measure rest: only on GitHub's runner, whose screen is there for it") }
+		// A window is put on the screen once the app has launched as an app.
+		NSApp.finishLaunching()
+		for (working, limit) in [(true, 10.0), (false, 3.0)] {
 			let (window, remote, _) = conversation(pairs: 20, working: working)
 			window.setFrame(CGRect(x: 0, y: 0, width: 1000, height: 700), display: true)
 			window.orderFrontRegardless()
@@ -24,7 +28,9 @@ import SwiftUI
 			let (cpu, start) = (cpuSeconds(), CACurrentMediaTime())
 			RunLoop.main.run(until: .now + 10)
 			let share = (cpuSeconds() - cpu) / (CACurrentMediaTime() - start) * 100
-			print(String(format: "measure rest: %.1f %% of one core over 10 s, agent %@, window visible: %@", share, working ? "working" : "ready", window.occlusionState.contains(.visible) ? "yes" : "no"))
+			let isVisible = window.occlusionState.contains(.visible)
+			let failed = !isVisible ? "FAILED: the window is not on the screen, so nothing moves in it; " : share > limit ? String(format: "FAILED: over the limit of %.0f %%; ", limit) : ""
+			print(String(format: "measure rest: %@%.1f %% of one core over 10 s, agent %@", failed, share, working ? "working" : "ready"))
 			// Where that time goes, apart from the numbers: sampling slows what it samples.
 			sample(working ? "rest-working" : "rest-ready", seconds: 4)
 			window.close()
