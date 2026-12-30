@@ -51,7 +51,7 @@ import SwiftUI
 			RunLoop.main.run(until: .now + looks)
 			return took
 		}
-		let first = [11, 12].map(turn(to:))
+		let first = [11, 12].map { turn(to: $0) }
 		report("switch, first visit", first, over: "2 conversations")
 		report("switch, back again", (0..<12).map { turn(to: $0 % 2 == 0 ? 11 : 12) }, over: "12 clicks")
 		// Where that time goes, apart from the numbers.
