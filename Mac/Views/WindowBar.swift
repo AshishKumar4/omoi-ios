@@ -218,7 +218,7 @@ struct NavigationInput: NSViewRepresentable {
 						MainActor.assumeIsolated {
 							guard let workspace else { return }
 							let isOver = phase == .ended || phase == .cancelled
-							workspace.swiped = isOver ? nil : (row, Double(-amount))
+							workspace.swiped = isOver ? nil : (item: row, amount: Double(-amount))
 							if phase == .ended, isComplete { workspace.closesRow(row) }
 						}
 					}
