@@ -874,7 +874,22 @@ import UniformTypeIdentifiers
 		settle(window)
 		guard let field = window.firstResponder as? NSTextView else { return fail("drop", "the message field does not have the keyboard: \(String(describing: window.firstResponder))") }
 		let files: [NSPasteboard.PasteboardType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
-		guard !field.registeredDraggedTypes.contains(where: files.contains) else { return fail("drop", "the message field takes files: \(field.registeredDraggedTypes.map(\.rawValue))") }
+		for state in ["with the keyboard", "with something typed", "with the keyboard again"] {
+			switch state {
+			case "with something typed":
+				field.insertText("Look at this", replacementRange: field.selectedRange())
+				settle(window)
+				Drafts.shared[key].text = ""
+			case "with the keyboard again":
+				window.makeFirstResponder(nil)
+				settle(window)
+				window.makeFirstResponder(field.delegate as? NSTextField ?? field)
+			default: break
+			}
+			settle(window)
+			guard let text = window.firstResponder as? NSTextView else { continue }
+			guard !text.registeredDraggedTypes.contains(where: files.contains) else { return fail("drop", "the message field \(state) takes files: \(text.registeredDraggedTypes.map(\.rawValue).prefix(6))") }
+		}
 		var target: NSView? = field
 		while let view = target, !view.registeredDraggedTypes.contains(.fileURL) { target = view.superview }
 		guard let target else { return fail("drop", "nothing above the field takes a file") }
