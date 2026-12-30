@@ -35,8 +35,11 @@ jobs:
           system_profiler SPDisplaysDataType | grep -E "Chipset|Metal|Vendor|Display" || echo "no display information"
 
       - name: The service's Swift types, from omoi at scripts/omoi-revision
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          revision=$(cat scripts/omoi-revision)
+          # GitHub gives a commit by its whole name only.
+          revision=$(gh api "repos/AshishKumar4/omoi/commits/$(cat scripts/omoi-revision)" --jq .sha)
           git init -q "$RUNNER_TEMP/omoi" && cd "$RUNNER_TEMP/omoi"
           git remote add origin https://github.com/AshishKumar4/omoi.git
           git sparse-checkout set --no-cone /sdk/swift/omp-rpc
