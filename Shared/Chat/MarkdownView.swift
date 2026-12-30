@@ -293,8 +293,9 @@ struct PendingView: View {
 	/// What becomes of it now, in a few words.
 	private var state: String {
 		if message.editing != nil { return "Changing…" }
-		// The PC tells its line by number and it is not in it, though not written down yet: the agent has it.
-		if message.isTaken, session.status.waiting != nil, place == nil { return "The agent has it" }
+		// The PC tells its line by number (no line when nothing waits) and it is not in it, though not written down yet:
+		// the agent has it.
+		if message.isTaken, session.canEditWaiting || session.canRemoveWaiting, place == nil { return "The agent has it" }
 		if let place { return (place.kind == .followUp ? "After this" : "Next") + ", waits for the agent" }
 		return message.isTaken ? "On your PC, waits for the agent" : session.isCurrent ? "Sending" : "Waits for your PC"
 	}
