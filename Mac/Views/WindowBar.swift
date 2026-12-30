@@ -173,6 +173,14 @@ struct NavigationInput: NSViewRepresentable {
 			monitor = nil
 		}
 
+		/// The row of the sidebar under the pointer.
+		private func row(at event: NSEvent) -> Item? {
+			guard let workspace, let content = event.window?.contentView else { return nil }
+			var point = content.convert(event.locationInWindow, from: nil)
+			if !content.isFlipped { point.y = content.bounds.height - point.y }
+			return workspace.rows.first { $0.value.contains(point) }?.key
+		}
+
 		private func handle(_ event: NSEvent) -> NSEvent? {
 			switch event.type {
 			// Buttons 4 and 5 of a mouse.
@@ -185,6 +193,18 @@ struct NavigationInput: NSViewRepresentable {
 			case .scrollWheel:
 				// A sideways swipe of two fingers that begins, as the system's "swipe between pages" has it.
 				guard event.phase == .began, NSEvent.isSwipeTrackingFromScrollEventsEnabled, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 2 else { return event }
+				// To the left over a row of the sidebar: the row goes with the fingers, and closes when let go far enough.
+				if event.scrollingDeltaX < 0, let workspace, let row = row(at: event) {
+					event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount], dampenAmountThresholdMin: -1, max: 0) { [weak workspace] amount, phase, isComplete, _ in
+						MainActor.assumeIsolated {
+							guard let workspace else { return }
+							let isOver = phase == .ended || phase == .cancelled
+							workspace.swiped = isOver ? nil : (row, Double(-amount))
+							if phase == .ended, isComplete { workspace.closesRow(row) }
+						}
+					}
+					return nil
+				}
 				let goesBack = event.scrollingDeltaX > 0
 				guard goesBack ? workspace?.canGoBack == true : workspace?.canGoForward == true else { return event }
 				event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount], dampenAmountThresholdMin: goesBack ? 0 : -1, max: goesBack ? 1 : 0) { [weak self] _, phase, isComplete, _ in
