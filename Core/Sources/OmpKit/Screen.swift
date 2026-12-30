@@ -75,8 +75,6 @@ public final class Screen {
 	@ObservationIgnored public private(set) var history: [Int: TerminalLine] = [:]
 	/// This view gives the window its size; one that does not only looks.
 	public private(set) var sizes: Bool
-	/// What it was opened as: a new opening, as after a lost connection, gives back a size taken since.
-	private let sizesFirst: Bool
 	/// Input that went out and did not arrive, since the connection broke as it went.
 	public private(set) var lost = 0
 	/// It has shown since it was opened.
@@ -90,6 +88,8 @@ public final class Screen {
 	@ObservationIgnored public var onClip: (@MainActor (String) -> Void)?
 
 	private let remote: Remote
+	/// The opening whose picture shows: the history and the styles kept are of it, since each opening numbers its styles.
+	private var pictured: String?
 	/// The size it was opened with, for opening it again after a lost connection.
 	private var wanted: (columns: Int, rows: Int)?
 	private var asked: Set<Int> = []
@@ -101,7 +101,6 @@ public final class Screen {
 		self.pane = pane
 		self.remote = remote
 		self.sizes = sizes
-		sizesFirst = sizes
 	}
 
 	/// Shows the pane at this size; with `sizes`, the window takes it.
@@ -116,11 +115,12 @@ public final class Screen {
 		send(Opening(v: view, pane: pane.named, columns: columns, rows: rows, sizes: sizes))
 	}
 
-	/// Opens the pane again as it was, as after a lost connection or once it runs something else.
+	/// Opens the pane again, as after a lost connection or once it runs something else. It only looks then: meanwhile the
+	/// window can have become another screen's, and it takes this size again only when the user asks (`takeSize`).
 	public func reopen(_ pane: Terminal.Pane? = nil) {
 		if let pane { self.pane = pane }
 		guard let wanted else { return }
-		sizes = sizesFirst
+		sizes = false
 		open(columns: wanted.columns, rows: wanted.rows)
 	}
 
@@ -137,9 +137,18 @@ public final class Screen {
 		send(Sizing(v: view, sizes: true))
 	}
 
-	/// What is typed reaches the program now: the view is open, the program runs, and the computer is reached. Its first
-	/// picture may still be on its way: the computer keeps the keys until then.
-	public var takesInput: Bool { view != nil && ended == nil && remote.state == .online }
+	/// What is typed reaches the program now: the view shows the program as it is, the program runs, and the computer is
+	/// reached. Before the first picture of an opening nothing is taken: the user has not seen what they type into.
+	public var takesInput: Bool { view != nil && ended == nil && hasShown && remote.state == .online }
+
+	/// What typed input is bound to: this opening of the pane, as it runs this process. Another opening, as after a lost
+	/// connection, or another process is something else.
+	public struct Bound: Hashable, Sendable {
+		public var view: String
+		public var pane: Terminal.Pane.Named
+	}
+
+	public var bound: Bound? { view.map { Bound(view: $0, pane: pane.named) } }
 
 	/// Sends what was typed; false when nothing can take it now, which the user is to see.
 	@discardableResult public func send(_ input: [ScreenInput]) -> Bool {
@@ -178,6 +187,7 @@ public final class Screen {
 
 	func apply(_ step: ScreenStep) {
 		guard step.v == view else { return }
+		if pictured != view { (history, styles, pictured) = ([:], [0: .plain], view) }
 		var change = Change()
 		if let size = step.size, size.count == 2 {
 			(columns, rows) = (size[0], size[1])
