@@ -123,6 +123,10 @@ public actor Connection {
 		var finish: @Sendable (Result<Data, any Error>) -> Void
 	}
 	private var waiting: [String: Waiting] = [:]
+	/// The sessions this app opened, and whether each still is: the hub hears a session's commands only between its
+	/// opening and its closing on this link, and drops all else unanswered. One closed since is asked nothing until it
+	/// is opened again.
+	private var channels: [Int: Bool] = [:]
 	private var calls = 0
 	private var running: Task<Void, Never>?
 	private var pause: Task<Void, Never>?
@@ -389,6 +393,7 @@ public actor Connection {
 	private func drop() {
 		link?.close()
 		link = nil
+		channels = channels.mapValues { _ in false }
 		let unanswered = waiting.values
 		waiting = [:]
 		for request in unanswered { request.finish(.failure(LinkError.disconnected)) }
@@ -494,6 +499,7 @@ public actor Connection {
 	}
 
 	public func close(_ pid: Int) async {
+		channels[pid] = false
 		settle(pid)
 		try? await door("close", pid)
 	}
@@ -518,6 +524,9 @@ public actor Connection {
 		of pid: Int?, opens: Bool, _ message: (String) -> some Encodable & Sendable, finish: @escaping @Sendable (Result<Data, any Error>) -> Void
 	) {
 		guard let link else { return finish(.failure(LinkError.disconnected)) }
+		if let pid {
+			if opens { channels[pid] = true } else if channels[pid] == false { return finish(.failure(LinkError.closed)) }
+		}
 		calls += 1
 		let id = "c\(calls)"
 		let frame = message(id)
@@ -562,6 +571,7 @@ public actor Connection {
 		case "result": if let id = head.id { answer(id, .success(data)) }
 		case "closed":
 			guard let pid = head.pid else { break }
+			channels[pid] = false
 			settle(pid, because: .closed)
 			emit.yield(.closed(pid: pid))
 		case "error": throw LinkError.refused(head.message ?? "The PC refused the connection.")

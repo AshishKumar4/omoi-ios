@@ -255,10 +255,7 @@ public final class Remote {
 					if let opened = open[session.pid] { follow(opened) }
 					continue
 				}
-				if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[session.pid] = kept } else {
-					await rest(kept)
-					await connection.close(session.pid)
-				}
+				if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[session.pid] = kept } else { await putAway(kept) }
 			}
 		}
 	}
@@ -290,17 +287,24 @@ public final class Remote {
 	private func letGo(_ session: Session) async {
 		guard !session.isOnScreen, session.conversation.state.isSettled, open[session.pid] === session else { return }
 		open[session.pid] = nil
-		await rest(session)
-		await connection.close(session.pid)
+		await putAway(session)
 	}
 
-	/// Keeps a session let go, once the core has heard it is not followed any more: opened again, it is followed anew.
-	private func rest(_ session: Session) async {
+	/// Puts away a session no longer open: it rests with all it holds at once, so that opened again it is this one, and is
+	/// closed at the computer once the core heard it is not followed any more. Opened again meanwhile, it is not closed,
+	/// which would end its new follow: it is followed now that the core heard that.
+	private func putAway(_ session: Session) async {
+		if let id = session.sessionId {
+			rested.removeAll { $0.sessionId == id }
+			rested = rested.suffix(11) + [session]
+		}
 		session.conversation.lostConnection()
 		await session.conversation.caughtUp()
-		guard session.sessionId != nil else { return }
-		rested.removeAll { $0.sessionId == session.sessionId }
-		rested = rested.suffix(11) + [session]
+		guard open[session.pid] == nil, warmed?.pid != session.pid else {
+			if let opened = open[session.pid] { follow(opened) }
+			return
+		}
+		await connection.close(session.pid)
 	}
 
 	/// The session of a conversation: as it was let go, or anew from its kept copy.

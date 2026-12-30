@@ -464,6 +464,17 @@ private final class Links: Sendable {
 	await remote.forget()
 }
 
+/// A session the computer closed is asked nothing until it is opened again: the hub would drop it unanswered, so it
+/// fails at once (review, P1).
+@Test @MainActor func aClosedSessionIsAskedNothingUntilItIsOpenedAgain() async throws {
+	let pc = NumberedPC()
+	let (remote, session, link, _) = try await numberedSession(pc)
+	link.give([#"{"t":"closed","pid":7}"#])
+	try await until("closed") { !session.isCurrent }
+	await #expect(throws: LinkError.closed) { _ = try await session.run(Wire.Command.GetAvailableCommands()) }
+	await remote.forget()
+}
+
 /// The entry tells first that a change did not take, and the view gives the words back; the answer that comes after
 /// does not give them again.
 @Test @MainActor func aChangeIsSettledOnce() async throws {
