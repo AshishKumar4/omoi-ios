@@ -25,7 +25,7 @@ struct SupervisorMenu: View {
 	private func supervise(_ conversation: String, by supervisor: String?) {
 		guard supervisor != session.supervisedBy else { return }
 		Task {
-			do { let _: NoData = try await remote.ask(.supervise(conversation, by: supervisor, prior: session.supervisedBy)) } catch { failed("\(session.label.name): \(error.localizedDescription)") }
+			do { _ = try await remote.ask(.supervise(conversation, by: supervisor, prior: session.supervisedBy)) } catch { failed("\(session.label.name): \(error.localizedDescription)") }
 		}
 	}
 }
