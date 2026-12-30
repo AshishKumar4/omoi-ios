@@ -185,10 +185,10 @@ struct LocalCopy: Sendable {
 			.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
 			.sorted { $0.1 > $1.1 }.dropFirst(Self.conversations)
 		for (file, _) in old {
-			// What was written and not sent yet is nowhere else, so one that cannot be read stays, and so does one whose
-			// newest state is not written yet.
+			// What was written and not sent yet is nowhere else, nor are words still to be given back to the user: one that
+			// cannot be read stays, and so does one whose newest state is not written yet.
 			guard Self.unwritten.withLock({ $0[file] == nil }), let data = try? Data(contentsOf: file),
-				let kept = try? JSONDecoder().decode(Conversation.self, from: data), kept.outbox.isEmpty
+				let kept = try? JSONDecoder().decode(Conversation.self, from: data), kept.outbox.isEmpty, kept.editsNotTaken?.isEmpty != false
 			else { continue }
 			try? FileManager.default.removeItem(at: file)
 		}
@@ -308,7 +308,16 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 	/// within a character.
 	func matches(_ words: String, cut left: Int, pictures: Int) -> Bool {
 		guard images.count == pictures, !words.isEmpty || pictures > 0 else { return false }
-		return text.utf16.starts(with: words.utf16) && text.utf16.count == words.utf16.count + left
+		return Self.says(text, words, cut: left)
+	}
+
+	/// The words of an entry are `text`: the PC sends a long message's start only, and how much it left out.
+	static func says(_ text: String, _ entry: Entry) -> Bool {
+		says(text, entry.text, cut: entry.blocks.reduce(0) { $0 + ($1.type == "text" ? $1.elided ?? 0 : 0) })
+	}
+
+	private static func says(_ text: String, _ words: String, cut left: Int) -> Bool {
+		text.utf16.starts(with: words.utf16) && text.utf16.count == words.utf16.count + left
 	}
 
 	/// Goes out again by itself: it is known not to be on the PC, or the PC takes it once only.
@@ -316,8 +325,15 @@ public struct Pending: Codable, Hashable, Sendable, Identifiable {
 		(sent, isTaken, isListed, isFollowed, isInDoubt, problem) = (false, false, false, false, false, nil)
 	}
 
-	/// It left what the PC took without coming into the conversation: the user took it back at the terminal.
+	/// It left what the PC took without coming into the conversation: the user took it back at the terminal. A change of
+	/// it whose answer was lost is settled here: its words are the user's last on it, so they show, and they are what goes
+	/// if it goes again.
 	mutating func takenBack() {
+		if let editing {
+			text = editing.text
+			if let pictures = editing.images { images = pictures }
+			self.editing = nil
+		}
 		(sent, isTaken, isListed, isFollowed, isTakenBack) = (false, false, false, false, true)
 		problem = "Taken back at the terminal."
 	}
