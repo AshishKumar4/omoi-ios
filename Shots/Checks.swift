@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), theTextUnderTheEyeStays()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -93,6 +93,50 @@ import SwiftUI
 		guard left > 300 else { return fail("leave", "the reader scrolled up, and it went back to \(Int(left)) above its end") }
 		print("check leave: ok")
 		return true
+	}
+
+	/// In the middle of a long conversation, a page that comes in above leaves the text under the eye where it is; a
+	/// narrower window leaves the row under the eye where it begins.
+	private static func theTextUnderTheEyeStays() -> Bool {
+		let (window, remote, scroll, _) = longConversation()
+		defer { window.close() }
+		guard let scroll, let paper = scroll.documentView else { return fail("still", "no conversation shows") }
+		scroll.contentView.scroll(to: NSPoint(x: 0, y: paper.frame.height / 2))
+		scroll.reflectScrolledClipView(scroll.contentView)
+		settle(window)
+		guard let (key, top) = underTheEye(in: window, scroll) else { return fail("still", "no text in sight") }
+		let earlier = (1...10).flatMap { number in
+			["user", "assistant"].map { role in
+				#"{"type":"message","id":"early-\#(role)\#(number)","timestamp":"2026-12-29T09:00:00Z","message":{"role":"\#(role)","content":[{"type":"text","text":"Earlier \#(number), long enough to take a few lines of its own in the column."}]}}"#
+			}
+		}
+		remote.demo(11, earlier: "[\(earlier.joined(separator: ","))]", hasMore: false)
+		settle(window)
+		guard let moved = place(of: key, in: window).map({ $0 - top }), abs(moved) < 2 else {
+			return fail("still", "a page above moved the text under the eye by \(place(of: key, in: window).map { Int($0 - top) } ?? 9999) points")
+		}
+		guard let (row, rowTop) = underTheEye(in: window, scroll, firstOfRow: true) else { return fail("still", "no row in sight") }
+		window.setContentSize(NSSize(width: 980, height: 800))
+		settle(window)
+		guard let after = place(of: row, in: window), abs(after - rowTop) < 2 else {
+			return fail("still", "a narrower window moved the row under the eye by \(place(of: row, in: window).map { Int($0 - rowTop) } ?? 9999) points")
+		}
+		print("check still: ok")
+		return true
+	}
+
+	/// The text nearest the top of the sight, and where its top is in the window; with `firstOfRow`, the first text of
+	/// the row there, which begins where the row begins.
+	private static func underTheEye(in window: NSWindow, _ scroll: NSScrollView, firstOfRow: Bool = false) -> (PieceKey, CGFloat)? {
+		let sight = scroll.convert(scroll.contentView.frame, to: nil)
+		let shown = (window.contentView?.descendants(PieceView.self) ?? []).map { ($0.key, $0.convert($0.bounds, to: nil).maxY) }.filter { $0.1 <= sight.maxY && $0.1 > sight.minY }
+		guard let nearest = shown.max(by: { $0.1 < $1.1 }) else { return nil }
+		guard firstOfRow else { return nearest }
+		return shown.filter { $0.0.row == nearest.0.row }.max { $0.1 < $1.1 }
+	}
+
+	private static func place(of key: PieceKey, in window: NSWindow) -> CGFloat? {
+		window.contentView?.descendants(PieceView.self).first { $0.key == key && $0.window != nil }.map { $0.convert($0.bounds, to: nil).maxY }
 	}
 
 	/// A scroll of the trackpad, in one of its phases (began 1, changed 2, ended 4).

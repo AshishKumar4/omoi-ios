@@ -44,6 +44,12 @@
 			open[pid]?.status = try! JSONDecoder().decode(Wire.FollowStatus.self, from: Data(status.utf8))
 		}
 
+		/// A page of earlier entries comes in above those of an open session.
+		public func demo(_ pid: Int, earlier entries: String, hasMore: Bool) {
+			open[pid]?.entries.insert(contentsOf: try! JSONDecoder().decode([Entry].self, from: Data(entries.utf8)), at: 0)
+			open[pid]?.hasMore = hasMore
+		}
+
 		/// The reply an open session writes now.
 		public func demo(_ pid: Int, reply: Session.Reply?) {
 			open[pid]?.reply = reply
