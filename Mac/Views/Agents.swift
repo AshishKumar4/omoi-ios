@@ -10,7 +10,8 @@ struct AgentsSheet: View {
 	@State private var chosen: String?
 	@Environment(\.dismiss) private var dismiss
 
-	init(session: Session, first: String?) {
+	init(computer: String, session: Session, first: String?) {
+		self.computer = computer
 		self.session = session
 		_chosen = State(initialValue: first ?? session.status.agents?.first?.id)
 	}
