@@ -56,8 +56,14 @@ struct Dock: View {
 
 	var body: some View {
 		let status = session.status
-		// While some work, they are in the island.
-		let agents = (status.agents ?? []).contains(where: \.isRunning) ? [] : status.agents ?? []
+		let all = status.agents ?? []
+		let working = all.filter(\.isRunning)
+		#if os(macOS)
+			let agents = working + all.filter { !$0.isRunning }
+		#else
+			// While some work, they are in the island.
+			let agents = working.isEmpty ? all : []
+		#endif
 		let tasks = (status.todos ?? []).flatMap(\.tasks)
 		let done = tasks.count { $0.status == .completed || $0.status == .abandoned }
 		let changes = session.turns.last?.steps.flatMap { $0.facts.changes ?? [] } ?? []
@@ -69,9 +75,11 @@ struct Dock: View {
 				ScrollView(.horizontal) {
 					HStack(spacing: 7) {
 						if !agents.isEmpty {
-							chip("\(agents.count) agents finished") { show(.agents(nil)) } content: {
+							let done = all.count - working.count
+							chip(working.isEmpty ? "\(done) agents finished" : "\(working.count) agents working, \(done) finished") { show(.agents(nil)) } content: {
 								HStack(spacing: -7) { ForEach(agents.prefix(5), id: \.id) { Face(name: $0.id, size: 23).background(Color.page, in: .rect(cornerRadius: 8)) } }
-								Text("done").font(.text(13)).foregroundStyle(Color.quiet)
+								if !working.isEmpty { Text("\(working.count) working").font(.text(13, .semibold)).foregroundStyle(.alive) }
+								if done > 0 { Text(working.isEmpty ? "done" : "\(done) done").font(.text(13)).foregroundStyle(Color.quiet) }
 							}
 						}
 						if done < tasks.count {
