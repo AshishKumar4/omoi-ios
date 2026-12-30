@@ -235,7 +235,7 @@ extension EnvironmentValues {
 
 	/// The newest message the PC holds opens, if there is one.
 	func askLast(in session: Session) -> Bool {
-		guard let last = session.outbox.last(where: { $0.isTaken && $0.problem == nil }) else { return false }
+		guard session.canEditWaiting, let last = session.outbox.last(where: { $0.isTaken && $0.problem == nil }) else { return false }
 		asked = last.id
 		return true
 	}
@@ -251,7 +251,7 @@ struct PendingView: View {
 	@State private var outcome: String?
 	@Environment(\.keepsInField) private var keepsInField
 
-	private var canChange: Bool { message.isTaken && message.problem == nil && session.isCurrent }
+	private var canChange: Bool { message.isTaken && message.problem == nil && session.isCurrent && session.canEditWaiting }
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
