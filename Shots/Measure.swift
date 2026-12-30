@@ -37,7 +37,7 @@ import SwiftUI
 		window.contentView = host
 		defer { window.close() }
 		RunLoop.main.run(until: .now + 1)
-		func turn(to pid: Int) -> Double {
+		func turn(to pid: Int, looks: TimeInterval = 0.8) -> Double {
 			let start = CACurrentMediaTime()
 			workspace.open(item(pid))
 			while CACurrentMediaTime() - start < 5 {
@@ -48,12 +48,20 @@ import SwiftUI
 			}
 			let took = (CACurrentMediaTime() - start) * 1000
 			// The reader looks at it for a while; rows out of sight are measured meanwhile.
-			RunLoop.main.run(until: .now + 0.8)
+			RunLoop.main.run(until: .now + looks)
 			return took
 		}
 		let first = [11, 12].map(turn(to:))
 		report("switch, first visit", first, over: "2 conversations")
 		report("switch, back again", (0..<12).map { turn(to: $0 % 2 == 0 ? 11 : 12) }, over: "12 clicks")
+		// Where that time goes, apart from the numbers.
+		if let sample = sampling("switch", seconds: 8) {
+			var click = 0
+			while sample.isRunning {
+				_ = turn(to: click % 2 == 0 ? 11 : 12, looks: 0.05)
+				click += 1
+			}
+		}
 	}
 
 	/// What the app takes of one core at rest, against a limit: with the owner's desk at work (three sessions working in

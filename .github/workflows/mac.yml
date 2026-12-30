@@ -6,7 +6,7 @@ name: Mac
 
 on:
   push:
-    # A branch under measure/ is measured only: numbers without checks, pictures or the app.
+    # A branch under measure/, or a commit that says [numbers], is measured only: no checks, pictures or apps.
     branches: [main, "build/**", "measure/**"]
   workflow_dispatch:
   # omoi's release builds the app from here, at the commit it names.
@@ -31,7 +31,7 @@ permissions:
 env:
   TAILSCALE: 6e39932dde8ba75d13a79281cb0792d78e74e79f
   VERSION: ${{ inputs.version }}
-  ONLY_NUMBERS: ${{ startsWith(github.ref, 'refs/heads/measure/') }}
+  ONLY_NUMBERS: ${{ startsWith(github.ref, 'refs/heads/measure/') || contains(github.event.head_commit.message, '[numbers]') }}
   SHOTS: derived/Build/Products/Debug/OmoiShots.app/Contents/MacOS/OmoiShots
 
 jobs:
