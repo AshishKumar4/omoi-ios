@@ -191,7 +191,7 @@ struct WaitingLine: View {
 
 	/// This app's, by its number.
 	private var own: Pending? { submission.flatMap { number in session.outbox.first { $0.submission == number } } }
-	private var canChange: Bool { own != nil && session.isCurrent && session.canEditWaiting }
+	private var canChange: Bool { submission.map { session.canEdit($0) } == true }
 
 	var body: some View {
 		VStack(alignment: .trailing, spacing: 6) {
