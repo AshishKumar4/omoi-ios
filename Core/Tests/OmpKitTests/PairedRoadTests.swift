@@ -11,7 +11,8 @@
 	/// service, to stop it and to start it.
 	private let pairedLink = ProcessInfo.processInfo.environment["OMP_PAIRED_LINK"]
 
-	@MainActor private func until(_ what: String, seconds: Double = 20, for condition: () -> Bool) async throws {
+	/// Its own name: the order tests have an `until` of the same form for the whole module.
+	@MainActor private func reach(_ what: String, seconds: Double = 20, for condition: () -> Bool) async throws {
 		let end = Date.now.addingTimeInterval(seconds)
 		while !condition() {
 			guard Date.now < end else { throw LinkError.refused("Timed out waiting for \(what)") }
@@ -50,40 +51,40 @@
 		let remote = Remote(pc, key: kept)
 		remote.followsTerminals = true
 		await remote.start()
-		try await until("the list and the terminals") { remote.isCurrent && remote.sessions.contains { $0.controllable } && !remote.terminals.isEmpty }
+		try await reach("the list and the terminals") { remote.isCurrent && remote.sessions.contains { $0.controllable } && !remote.terminals.isEmpty }
 		#expect(remote.features.contains("terminals"))
 
 		// A conversation, with a picture.
 		let pid = try #require(remote.sessions.first { $0.controllable }).pid
 		let session = remote.session(pid)
-		try await until("the session") { session.isCurrent }
+		try await reach("the session") { session.isCurrent }
 		session.send("road picture \(run)", images: [try picture()])
-		try await until("the reply", seconds: 40) { session.outbox.isEmpty && session.entries.contains { $0.message?.role == "assistant" && $0.text.contains("road picture \(run)") } }
+		try await reach("the reply", seconds: 40) { session.outbox.isEmpty && session.entries.contains { $0.message?.role == "assistant" && $0.text.contains("road picture \(run)") } }
 		#expect(session.turns.contains { $0.prompt?.text.contains("road picture \(run)") == true && $0.prompt?.images == 1 })
 
 		// A terminal of its own: started, shown at this size, typed and pasted into, split, closed.
 		let home = try #require(remote.home)
 		let started = try await remote.ask(.startTerminal(in: home), for: StartedTerminal.self).terminal
-		try await until("the new terminal in the list") { remote.terminals.contains { $0.id == started.id } }
+		try await reach("the new terminal in the list") { remote.terminals.contains { $0.id == started.id } }
 		let pane = try #require(started.activePane)
 		let screen = Screen(pane, in: remote, sizes: true)
 		screen.open(columns: 90, rows: 24)
-		try await until("its first picture") { screen.hasShown && screen.takesInput }
+		try await reach("its first picture") { screen.hasShown && screen.takesInput }
 		#expect(screen.send([.text("echo typed-\(run)"), .key("Enter")]))
-		try await until("what was typed") { screen.shownText.contains("\ntyped-\(run)") }
+		try await reach("what was typed") { screen.shownText.contains("\ntyped-\(run)") }
 		#expect(screen.send([.paste("echo pasted-\(run)"), .key("Enter")]))
-		try await until("what was pasted") { screen.shownText.contains("\npasted-\(run)") }
+		try await reach("what was pasted") { screen.shownText.contains("\npasted-\(run)") }
 		_ = try await screen.run("split-window -h")
-		try await until("the split") { remote.terminals.first { $0.id == started.id }?.panes.count == 2 }
+		try await reach("the split") { remote.terminals.first { $0.id == started.id }?.panes.count == 2 }
 
 		// A sleep: the connection goes, what is written meanwhile goes once it is back, once.
 		await remote.stop()
-		try await until("the loss") { !session.isCurrent }
+		try await reach("the loss") { !session.isCurrent }
 		session.send("while asleep \(run)")
 		await remote.start()
-		try await until("the message of the sleep", seconds: 40) { session.isCurrent && session.outbox.isEmpty && session.entries.contains { $0.message?.role == "assistant" && $0.text.contains("while asleep \(run)") } }
+		try await reach("the message of the sleep", seconds: 40) { session.isCurrent && session.outbox.isEmpty && session.entries.contains { $0.message?.role == "assistant" && $0.text.contains("while asleep \(run)") } }
 		#expect(session.entries.count { $0.message?.role == "user" && $0.text == "while asleep \(run)" } == 1)
-		try await until("the screen again") { screen.takesInput }
+		try await reach("the screen again") { screen.takesInput }
 
 		// Another network: the connection is asked whether it still answers, and goes on.
 		await remote.check()
@@ -91,22 +92,22 @@
 
 		// The service restarts: everything comes back by itself.
 		try await ask("RESTART")
-		try await until("the service again", seconds: 60) { remote.isCurrent && session.isCurrent && screen.takesInput }
+		try await reach("the service again", seconds: 60) { remote.isCurrent && session.isCurrent && screen.takesInput }
 		#expect(screen.send([.text("echo after-\(run)"), .key("Enter")]))
-		try await until("typing after the restart") { screen.shownText.contains("\nafter-\(run)") }
+		try await reach("typing after the restart") { screen.shownText.contains("\nafter-\(run)") }
 		let split = try #require(remote.terminals.first { $0.id == started.id })
 		screen.close()
 		_ = try await remote.ask(.close(split.id, panes: split.panes))
-		try await until("the closed terminal gone") { !remote.terminals.contains { $0.id == started.id } }
+		try await reach("the closed terminal gone") { !remote.terminals.contains { $0.id == started.id } }
 		await remote.stop()
 
 		// A computer that is off when the app starts: it says so, and comes by itself once it is on.
 		try await ask("STOP")
 		let later = Remote(pc, key: kept)
 		await later.start()
-		try await until("the word that it is away", seconds: 15) { later.isLate && !later.isCurrent }
+		try await reach("the word that it is away", seconds: 15) { later.isLate && !later.isCurrent }
 		try await ask("START")
-		try await until("the computer once it is on", seconds: 60) { later.isCurrent && !later.sessions.isEmpty }
+		try await reach("the computer once it is on", seconds: 60) { later.isCurrent && !later.sessions.isEmpty }
 		await later.stop()
 	}
 #endif
