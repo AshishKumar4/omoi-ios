@@ -732,6 +732,8 @@ import SwiftUI
 		let words = "Run the payment tests again"
 		guard waits(window, until: { session.canEditWaiting && session.canRemoveWaiting }) else { return fail("same words", "the session never said it changes and takes back by number") }
 		let key = Drafts.key(computer: computer, session: session)
+		// The checks share one session: each begins with an empty message field.
+		Drafts.shared[key] = Drafts.Draft()
 		// The third goes with a picture: taken back, it brings it back too.
 		let photo = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .jpeg, properties: [:]) ?? Data()
 		session.send(words)
@@ -767,6 +769,7 @@ import SwiftUI
 		let (words, changed) = ("Run the payment tests again", "Run only the refund tests")
 		guard waits(window, until: { session.canEditWaiting }) else { return fail("late change", "the session never said it changes by number") }
 		let key = Drafts.key(computer: computer, session: session)
+		Drafts.shared[key] = Drafts.Draft()
 		session.send(words)
 		guard waits(window, until: { session.outbox.first?.isTaken == true }) else { return fail("late change", "the message never reached the PC's line") }
 		WaitingEdits.shared.asked = session.outbox[0].id
