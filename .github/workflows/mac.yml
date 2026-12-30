@@ -174,12 +174,14 @@ jobs:
           CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/pictures" 2>&1 | tail -60
           ls -la out/pictures | head -60
 
-      - name: How a long conversation scrolls
-        # Also after a check failed: a red check costs neither the pictures nor the numbers.
+      - name: How a long conversation opens, scrolls and grows, and what the app takes at rest
+        # Also after a check failed: a red check costs neither the pictures nor the numbers. A limit that does not hold
+        # fails the run.
         if: (success() || failure()) && steps.shots.outcome == 'success' && inputs.version == ''
         timeout-minutes: 10
-        continue-on-error: true
-        run: CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/measure" measure 2>&1 | grep -E "^measure" || echo "this build does not measure"
+        run: |
+          CFFIXED_USER_HOME=$PWD/home "$SHOTS" "$PWD/out/measure" measure 2>&1 | tee measure.log | grep -E "^measure" || echo "this build does not measure"
+          ! grep -q "^measure .*FAILED" measure.log
 
       # Also after a build that failed: what it did build shortens the next one.
       - name: Derived data, kept for the next runs
@@ -206,6 +208,7 @@ jobs:
           name: logs-${{ github.sha }}
           path: |
             checks.log
+            measure.log
             build-*.log
             out/measure/
           if-no-files-found: warn
