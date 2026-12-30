@@ -184,6 +184,8 @@ public final class Session {
 		// The snapshot is applied in its place among the frames: a frame sent after it is never undone by it. Early: a busy
 		// session opens at once from its file; a PC without it answers as before.
 		tellsAgentsByChange = false
+		// The session tells it again right after the answer, from the process it runs in now.
+		canEditWaiting = false
 		try await connection.call(Wire.Command.Follow(after: entries.isEmpty ? nil : leaf, early: true), in: pid, opens: true) { [weak self] snapshot in
 			self?.apply(snapshot)
 		}
@@ -265,6 +267,7 @@ public final class Session {
 			tool.done = frame.done ?? false
 			tool.failed = frame.isError ?? false
 			tools[frame.toolCallId] = tool
+		case .ready(let ready): canEditWaiting = ready.supportsEditQueuedMessage == true
 		case .rpcAgentEvent(.notice(let frame)): notices = notices.suffix(4) + [Notice(isProblem: frame.level != .info, text: frame.message)]
 		default: break
 		}
@@ -461,17 +464,26 @@ public final class Session {
 	/// Changes a message that waits in the PC's line, where it stands: the same number, the same place (CONTRACT 3e). True
 	/// once it is changed; false when the agent has it already and nothing changed: the new text is then the caller's to
 	/// keep in the message field, never sent by itself.
-	/// - Parameter submission: the number the message went out with, as `status.taken` names it.
-	public func edit(_ submission: String, to text: String, images: [Data] = []) async throws -> Bool {
-		let pictures = images.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") }
-		guard try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures.isEmpty ? nil : pictures)).edited else { return false }
+	/// Offered only where `canEditWaiting`.
+	/// - Parameters:
+	///   - submission: the number the message went out with, as `status.waiting` or `status.taken` names it.
+	///   - images: none keeps its pictures, an empty list takes them away, a list puts these in their place.
+	public func edit(_ submission: String, to text: String, images: [Data]? = nil) async throws -> Bool {
+		let pictures = images.map { $0.map { Wire.ImageContent(data: $0.base64EncodedString(), mimeType: "image/jpeg") } }
+		guard try await run(Wire.Command.EditQueuedMessage(submission: submission, message: text, images: pictures)).edited else { return false }
 		// Ours keeps the new text, on disk too: it is that message until its entry comes, with the same number.
 		if let index = outbox.firstIndex(where: { $0.submission == submission }) {
-			(outbox[index].text, outbox[index].images) = (text, images)
+			outbox[index].text = text
+			if let images { outbox[index].images = images }
 			save()
 		}
 		return true
 	}
+
+	/// The session's own process changes a waiting message where it stands: its `ready`, which comes right after each
+	/// follow's answer, says `supportsEditQueuedMessage`. False until it came, and elsewhere (`omp --mode rpc`, an older
+	/// session): there editing is not offered.
+	public private(set) var canEditWaiting = false
 
 	public func discard(_ message: Pending.ID) {
 		outbox.removeAll { $0.id == message }
