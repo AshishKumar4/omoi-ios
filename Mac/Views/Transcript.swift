@@ -300,12 +300,15 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		switch item {
 		case .older: shown = AnyView(ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 8))
 		case .row(let row, _): shown = AnyView(RowView(row: row, context: context))
-		case .tail:
+		case .tail(let version):
 			guard let session else { return AnyView(EmptyView()) }
 			// What LiveTail shows changes with more than the end's version tells ("Thinking" after a tool's result, where a
 			// waiting message stands): its own height says when the row must take another.
 			let tail = VStack(alignment: .leading, spacing: 13) { LiveTail(session: session, isAtEnd: isFollowing) }.fixedSize(horizontal: false, vertical: true)
-			shown = isInRow ? AnyView(tail.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] in self?.tailMeasured($0) }) : AnyView(tail)
+			// The sizer is handed the same session each time: SwiftUI would take what it read of it before, as the change it
+			// observed is told only later, and measure the end one step behind (44 points for 51 in run 52812890638). As a
+			// new view for each version, it reads the session as it is now.
+			shown = isInRow ? AnyView(tail.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] in self?.tailMeasured($0) }) : AnyView(tail.id(version))
 		}
 		return AnyView(
 			shown
