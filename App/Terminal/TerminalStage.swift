@@ -200,6 +200,9 @@ struct TerminalStage: View {
 			case .sendPrefix: if let prefix = keys.bindings?.prefix { send(.key(prefix)) }
 			case .sidebar: dismiss()
 			case .copyMode: model.hideKeyboard()
+			// One pane shows at a time: the next and the one before, as the map goes.
+			case .pane(.next), .pane(.side(.right)), .pane(.side(.down)): step(1)
+			case .pane(.previous), .pane(.side(.left)), .pane(.side(.up)): step(-1)
 			default: break
 			}
 		}

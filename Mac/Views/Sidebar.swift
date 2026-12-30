@@ -11,6 +11,8 @@ struct Sidebar: View {
 	@FocusState private var hasKeyboard: Bool
 	/// The row the keys move over while the sidebar has them.
 	@State private var cursor: Item?
+	/// What asks before a terminal of the list closes, and names what runs in it.
+	@State private var closing: TerminalControl?
 	@Environment(\.accessibilityReduceMotion) private var still
 
 	private var isSlim: Bool { workspace.sidebar == .slim }
@@ -56,6 +58,7 @@ struct Sidebar: View {
 		}
 		.frame(maxHeight: .infinity, alignment: .top)
 		.background(Color.card)
+		.background { if let closing { Color.clear.asks(for: closing) } }
 		.accessibilityElement(children: .contain)
 		.accessibilityLabel("Sidebar")
 	}
@@ -151,6 +154,14 @@ struct Sidebar: View {
 				Button("Stop") { Task { try? await entry.computer.remote.interrupt(session.pid) } }
 			}
 			if entry.computer.remote.isNew(session) { Button("Mark as Seen") { entry.computer.remote.look(at: session.pid) } }
+		}
+		if case .terminal(let terminal) = entry.kind {
+			Divider()
+			Button("Close Terminal…") {
+				let control = TerminalControl(remote: entry.computer.remote)
+				closing = control
+				control.askToClose(terminal)
+			}
 		}
 	}
 
