@@ -13,6 +13,19 @@ public protocol Link: Sendable {
 	/// connection's call, as a slow line answers late too.
 	func answers(within seconds: Double) async -> Bool
 	func close()
+	/// Its other end answered once it was reached (a PC's greeting), before it is opened. One that answers only once
+	/// opened (a process that says it is ready) is opened beside the live link before that one is let go.
+	var answersWhenReached: Bool { get }
+}
+
+extension Link {
+	public var answersWhenReached: Bool { false }
+}
+
+/// A link reached beside the live one, and whether it was opened already.
+private struct Spare: Sendable {
+	let link: any Link
+	let isOpen: Bool
 }
 
 /// Makes a link that is not open yet. Asked before every connection, since a network can need work first.
@@ -97,9 +110,9 @@ public actor Connection {
 	/// Since when the link is live.
 	private var live = ContinuousClock.now
 	/// The connection being made: its tries, and since when.
-	private var attempt: (reaching: Task<any Link, any Error>, since: ContinuousClock.Instant)?
+	private var attempt: (reaching: Task<Spare, any Error>, since: ContinuousClock.Instant)?
 	/// A connection reached beside a check of the live one: taken at once if that one does not answer.
-	private var spare: Task<any Link, any Error>?
+	private var spare: Task<Spare, any Error>?
 	/// Tries in a row that got no greeting (`NetworkPath`).
 	private var misses = 0
 	/// How long the last try that was greeted took, from its start: the line's own pace, which a second try beside a slow
@@ -244,7 +257,7 @@ public actor Connection {
 		// seconds as on a plane, keeps its connection and all it carries. One not needed is closed before it proves
 		// anything.
 		let (start, checked) = (ContinuousClock.now, live)
-		if beside, spare == nil { spare = Task { try await reach(counting: false) } }
+		if beside, spare == nil { spare = Task { try await reachBeside() } }
 		let reaching = spare
 		let answers = await link.answers(within: seconds)
 		LinkLog.note("link check ping=\(answers ? "ok" : "late") ms=\(LinkLog.ms(since: start))\(reaching == nil ? "" : answers ? " spare=closed" : " spare=kept")")
@@ -271,7 +284,7 @@ public actor Connection {
 		guard let spare else { return }
 		self.spare = nil
 		spare.cancel()
-		Task { try? await spare.value.close() }
+		Task { try? await spare.value.link.close() }
 	}
 
 	private func run() async {
@@ -310,14 +323,15 @@ public actor Connection {
 	private func connect() async throws {
 		let since = ContinuousClock.now
 		// One reached beside a check of the link before is taken first.
-		let reaching = spare ?? Task { try await reach(counting: true) }
+		let reaching = spare ?? Task { Spare(link: try await reach(counting: true), isOpen: false) }
 		spare = nil
 		attempt = (reaching, since)
 		defer {
 			// After a stop, it may be that of the next start.
 			if attempt?.since == since { attempt = nil }
 		}
-		let link = try await withTaskCancellationHandler { try await reaching.value } onCancel: { reaching.cancel() }
+		let reached = try await withTaskCancellationHandler { try await reaching.value } onCancel: { reaching.cancel() }
+		let link = reached.link
 		misses = 0
 		if Task.isCancelled {
 			link.close()
@@ -330,7 +344,7 @@ public actor Connection {
 		}
 		defer { limit.cancel() }
 		do {
-			try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() }
+			if !reached.isOpen { try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() } }
 			try Task.checkCancellation()
 		} catch {
 			link.close()
@@ -342,6 +356,20 @@ public actor Connection {
 		self.link = link
 		(heard, live) = (.now, .now)
 		set(.online)
+	}
+
+	/// A link beside the live one that shows its other end answers: greeted, or else opened, so that the live one is let go
+	/// only for one that works.
+	private func reachBeside() async throws -> Spare {
+		let link = try await reach(counting: false)
+		if link.answersWhenReached { return Spare(link: link, isOpen: false) }
+		do {
+			try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() }
+		} catch {
+			link.close()
+			throw error
+		}
+		return Spare(link: link, isOpen: true)
 	}
 
 	/// The first try that reaches the computer. One with no greeting after each time of `racing` gets another beside it,

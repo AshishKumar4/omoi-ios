@@ -165,3 +165,17 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	#expect(tries.misses == [0, 1, 0])
 	await remote.forget()
 }
+
+/// A link beside a silent one that answers only once opened, as a process over ssh, is opened before the silent one
+/// goes, and once only: what the silent one held is let go only for one that works.
+@Test @MainActor func aSpareThatAnswersOnlyOnceOpenedIsOpenedFirst() async throws {
+	let (silent, spare) = (HandLink(first: [ready, list], alive: false, greets: false), HandLink(first: [ready, list], greets: false))
+	let tries = Tries([.link(silent), .link(spare)])
+	let (remote, connection) = reached(tries)
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	await connection.check(within: 0.1, beside: true)
+	try await until("online over the spare") { silent.isClosed && remote.isCurrent }
+	#expect(spare.opens == 1 && silent.opens == 1)
+	await remote.forget()
+}

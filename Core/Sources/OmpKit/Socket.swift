@@ -130,6 +130,8 @@ struct PairedLink: Link {
 	func receive() async throws -> Data { try await socket.receive() }
 	func answers(within seconds: Double) async -> Bool { await socket.answers(within: seconds) }
 	func close() { socket.close() }
+	/// The PC greets before anything is proved.
+	var answersWhenReached: Bool { true }
 }
 
 private final class CertificatePin: NSObject, URLSessionDelegate {
