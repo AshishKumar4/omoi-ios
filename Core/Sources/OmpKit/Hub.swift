@@ -29,7 +29,9 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	public var cwd: String?
 	public var status: Status
 	/// The question the session waits on.
-	public var dialog: Wire.ExtensionUiRequest?
+	public let dialog: Wire.ExtensionUiRequest?
+	/// What it asks, as the shared core reads its dialog: read once, as the session comes.
+	public let question: Question?
 	/// The last thing it said, or what it does now.
 	public var line: String?
 	/// The tool behind `line`, or `thinking` or `writing`; absent at rest.
@@ -84,6 +86,7 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 		cwd = try field.decodeIfPresent(String.self, forKey: .cwd)
 		status = try field.decode(Status.self, forKey: .status)
 		dialog = try field.decodeIfPresent(Wire.ExtensionUiRequest.self, forKey: .dialog)
+		question = Question(try field.decodeIfPresent(JSONValue.self, forKey: .dialog))
 		line = try field.decodeIfPresent(String.self, forKey: .line)
 		doing = try field.decodeIfPresent(String.self, forKey: .doing)
 		output = try field.decodeIfPresent(String.self, forKey: .output)
@@ -350,11 +353,6 @@ public struct Usage: Codable, Hashable, Sendable {
 		public var problem: String?
 		public var limits: [Limit]
 		public var held: Bool { hold != nil }
-		/// Percent left of the limit that ends first; one for some of the models counts only where there is no other.
-		public var left: Double? {
-			let general = limits.filter { $0.family == nil }
-			return (general.isEmpty ? limits : general).compactMap(\.left).min()
-		}
 
 		public var id: String { "\(provider)/\(credentialId.map(String.init) ?? label)" }
 	}

@@ -328,16 +328,19 @@ extension View {
 	}
 }
 
-/// What is left for the sessions, a provider beside the other: of each the account with the most.
+/// What is left for the sessions, a provider beside the other: of each the account sessions take next, as the shared
+/// core says.
 private struct UsageStrip: View {
 	let remote: Remote
 	let show: () -> Void
 
-	private var left: [(id: String, left: Double)] {
-		Dictionary(grouping: (remote.usage?.accounts ?? []).filter { !$0.held }, by: \.provider)
-			.compactMap { provider, accounts in accounts.compactMap(\.left).max().map { (id: provider, left: $0) } }
-			.sorted { Usage.place(of: $0.id) < Usage.place(of: $1.id) }
-			.prefix(4).map { $0 }
+	private var left: [(id: String, name: String, left: Double)] {
+		guard let usage = remote.usage else { return [] }
+		let lines = (remote.usageLook?.inUse ?? []).compactMap { line -> (id: String, name: String, left: Double)? in
+			guard usage.accounts.indices.contains(Int(line.account)), usage.accounts[Int(line.account)].limits.indices.contains(Int(line.limit)) else { return nil }
+			return usage.accounts[Int(line.account)].limits[Int(line.limit)].left.map { (line.provider, line.name, $0) }
+		}
+		return Array(lines.prefix(4))
 	}
 
 	var body: some View {
@@ -347,7 +350,7 @@ private struct UsageStrip: View {
 					ForEach(left, id: \.id) { item in
 						VStack(alignment: .leading, spacing: 6) {
 							HStack(alignment: .firstTextBaseline, spacing: 0) {
-								Text(Usage.name(of: item.id)).font(.text(12.5, .medium)).foregroundStyle(Color.quiet)
+								Text(item.name).font(.text(12.5, .medium)).foregroundStyle(Color.quiet)
 								Spacer(minLength: 2)
 								Text("\(Int(item.left))%").font(.mono(12.5, .bold)).foregroundStyle(Bar.color(item.left))
 							}
@@ -438,8 +441,9 @@ private struct AskCard: View {
 	@State private var sent: String?
 	@State private var problem: String?
 
+	/// Answered with one tap where one key answers it, as the core says, and its options fit.
 	private var options: [Question.Option]? {
-		guard let question = session.question, question.parts.count == 1, case .choice(let options, false, _) = question.parts[0].control, options.count <= 4 else { return nil }
+		guard let options = session.question?.quickOptions, options.count <= 4 else { return nil }
 		return options
 	}
 
@@ -494,7 +498,7 @@ private struct AskCard: View {
 	}
 
 	private func answer(_ question: Question, _ option: Question.Option) async {
-		guard let response = question.response(choices: [question.parts[0].id: [option.id]], texts: [:]) else { return }
+		guard let response = question.quickAnswer(option) else { return }
 		sent = option.id
 		do { _ = try await remote.ask(.answer(session.pid, response)) } catch {
 			problem = error.localizedDescription

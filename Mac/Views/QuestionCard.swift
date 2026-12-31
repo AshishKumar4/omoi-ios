@@ -26,10 +26,10 @@ struct QuestionCard: View {
 
 	/// Nothing is sent that the user did not give for this very question, not even what it presets.
 	private var response: JSONValue? { answered == question.id ? question.response(choices: choices, texts: texts) : nil }
-	/// The one choice that numbers its options, when there is only one.
+	/// The one choice that numbers its options: where one key answers the question, as the core says.
 	private var numbered: (part: Question.Part, options: [Question.Option])? {
-		for part in question.parts { if case .choice(let options, _, _) = part.control { return (part, options) } }
-		return nil
+		guard let quick = question.quick, let part = question.parts.first(where: { $0.id == quick.part }), let options = question.quickOptions else { return nil }
+		return (part, options)
 	}
 
 	var body: some View {
@@ -92,7 +92,7 @@ struct QuestionCard: View {
 			// Numbers only while every answer is in sight: one that is not can not be meant.
 			let numbers = isAllShown && numbered?.part.id == part.id
 			ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-				ChoiceLine(number: numbers && index < 9 ? index + 1 : nil, label: option.label, detail: option.detail, many: many, isOn: choices[part.id]?.contains(option.id) == true) { choose(option.id, in: part.id, many: many) }
+				ChoiceLine(number: numbers ? index + 1 : nil, label: option.label, detail: option.detail, many: many || question.isChecklist, isOn: choices[part.id]?.contains(option.id) == true) { choose(option.id, in: part.id, many: many) }
 					.disabled(option.disabled)
 			}
 			if other {

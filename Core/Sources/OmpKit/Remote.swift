@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OmoiCore
 import OmpRpc
 
 /// A computer and all its sessions and terminals, as the app shows them.
@@ -51,7 +52,12 @@ public final class Remote {
 	/// The themes of its terminal, once known.
 	public private(set) var theme: SessionListChange.Theme?
 	/// What is left of each account, as last asked.
-	public internal(set) var usage: Usage?
+	public internal(set) var usage: Usage? {
+		didSet { usageLook = usage.flatMap { try? JSONEncoder().encode($0) }.flatMap { OmoiCore.usageLook(usage: $0) } }
+	}
+	/// The accounts as the apps show them, by the shared core's rules: providers in order and by name, the one in use,
+	/// what is left of each, the foot of the list.
+	public private(set) var usageLook: UsageLook?
 	/// The providers an account can be added of, once asked.
 	public internal(set) var providers: [Provider]?
 	/// The steps of each account being added, by its sign-in, in their order.

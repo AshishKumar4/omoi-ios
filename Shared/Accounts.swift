@@ -27,11 +27,8 @@ struct AccountsView: View {
 	private var accounts: [Usage.Account] { remote.usage?.accounts ?? [] }
 	private var known: [Provider] { remote.providers ?? [] }
 
-	private var sections: [(id: String, accounts: [Usage.Account])] {
-		Dictionary(grouping: accounts, by: \.provider)
-			.map { ($0.key, $0.value.sorted { ($0.isKey == true ? 1 : 0, $0.label) < ($1.isKey == true ? 1 : 0, $1.label) }) }
-			.sorted { Usage.place(of: $0.id) < Usage.place(of: $1.id) }
-	}
+	/// By provider, as the shared core orders and names them.
+	private var sections: [AccountSection] { remote.usageLook?.sections ?? [] }
 
 	/// Providers an account could be added of that have none yet.
 	private var others: [Provider] {
@@ -44,22 +41,21 @@ struct AccountsView: View {
 			if !canAdd, remote.usage != nil {
 				Text("Update omp on \(remote.name) to add accounts from here.").font(.text(13)).foregroundStyle(Color.quiet)
 			}
-			ForEach(sections, id: \.id) { section in
+			ForEach(sections, id: \.provider) { section in
 				VStack(alignment: .leading, spacing: 0) {
-					Heading(Usage.name(of: section.id)).padding(.bottom, 2)
-					let keys = section.accounts.filter { $0.isKey == true }
-					ForEach(section.accounts) { account in
+					Heading(section.name).padding(.bottom, 2)
+					ForEach(section.accounts.filter { Int($0.index) < accounts.count }, id: \.index) { place in
+						let account = accounts[Int(place.index)]
 						AccountLine(
 							account: account,
-							name: account.isKey == true ? (keys.count > 1 ? "API key \((keys.firstIndex(of: account) ?? 0) + 1)" : "API key") : account.label,
-							// The one in use is the one not set aside; a click makes another that one.
-							isUsed: !account.held && section.accounts.allSatisfy { $0 == account || $0.held },
+							place: place,
+							provider: section.name,
 							canSignOut: canAdd || account.provider == "antigravity-cli",
 							act: act,
-							signInAgain: account.problem != nil && account.isKey != true && canAdd && known.contains { $0.id == section.id && $0.signIn } ? { adding = Adding(provider: section.id, own: account.provider == "antigravity-cli") } : nil,
+							signInAgain: account.problem != nil && account.isKey != true && canAdd && known.contains { $0.id == section.provider && $0.signIn } ? { adding = Adding(provider: section.provider, own: account.provider == "antigravity-cli") } : nil,
 						)
 					}
-					if canAdd, let provider = known.first(where: { $0.id == section.id }) { add(provider) }
+					if canAdd, let provider = known.first(where: { $0.id == section.provider }) { add(provider) }
 				}
 			}
 			if canAdd {
@@ -113,14 +109,19 @@ struct AccountsView: View {
 /// One account: a click uses it; what is left of it below; the rest behind a quiet menu.
 private struct AccountLine: View {
 	let account: Usage.Account
-	let name: String
-	/// Sessions use this one: the others of its provider are set aside.
-	let isUsed: Bool
+	/// Its name, whether sessions use it, and what is left of it, as the shared core says.
+	let place: AccountPlace
+	/// The name of its provider.
+	let provider: String
 	let canSignOut: Bool
 	let act: (HubRequest) async -> Void
 	let signInAgain: (() -> Void)?
 	@State private var isBusy = false
 	@State private var asksSignOut = false
+
+	private var name: String { place.name }
+	/// Sessions use this one: the others of its provider are set aside; a click makes another that one.
+	private var isUsed: Bool { place.isUsed }
 
 	private var blocks: [Usage.Block] { (account.blocks ?? []).filter { $0.until > Date.now.timeIntervalSince1970 * 1000 } }
 	private var allModels: Usage.Block? { blocks.filter(\.scope.isEmpty).max { $0.until < $1.until } }
@@ -151,7 +152,6 @@ private struct AccountLine: View {
 			if let signInAgain {
 				Button("Sign in again", action: signInAgain).font(.text(14, .semibold)).foregroundStyle(Color.accent).buttonStyle(.plain)
 			}
-			let provider = Usage.name(of: account.provider)
 			ForEach(Array(account.limits.enumerated()), id: \.offset) { _, limit in
 				LimitLine(limit: limit, label: limit.label.hasPrefix(provider) ? String(limit.label.dropFirst(provider.count + 1)) : limit.label)
 					.opacity(account.held ? 0.45 : 1)
@@ -174,7 +174,7 @@ private struct AccountLine: View {
 		} else if let block = allModels {
 			Text("Ran out; back \(Self.time(block.until))").font(.text(12.5)).foregroundStyle(Color.bad)
 		} else {
-			let words = [account.left.map { "\(Int($0))% left" }, isUsed ? "in use" : nil].compactMap(\.self).joined(separator: " · ")
+			let words = [place.left.map { "\(Int($0))% left" }, isUsed ? "in use" : nil].compactMap(\.self).joined(separator: " · ")
 			if !words.isEmpty { Text(words.prefix(1).uppercased() + words.dropFirst()).font(.text(12.5)).foregroundStyle(Color.quiet) }
 		}
 	}
@@ -352,7 +352,8 @@ struct AddAccount: View {
 		} else {
 			HStack(spacing: 10) {
 				Group {
-					if step.secret == true { SecureField(step.placeholder ?? "", text: $typed) } else { TextField(step.placeholder ?? "Code or address", text: $typed) }
+					// Hidden: a key, and a code brought back from a sign-in, which signs in as the owner.
+					if step.secret == true || step.kind == .paste { SecureField(step.placeholder ?? "Code or address", text: $typed) } else { TextField(step.placeholder ?? "Code or address", text: $typed) }
 				}
 				.font(.mono(15)).field()
 				.accessibilityIdentifier("code")

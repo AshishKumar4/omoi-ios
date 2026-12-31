@@ -534,16 +534,16 @@ private struct UsageFooter: View {
 		VStack(spacing: 6) {
 			ForEach(lines, id: \.provider) { line in
 				HStack(spacing: 8) {
-					Text(Usage.name(of: line.provider)).lineLimit(1).frame(width: 64, alignment: .leading)
+					Text(line.name).lineLimit(1).frame(width: 64, alignment: .leading)
 					Bar(left: line.limit.left ?? 0).frame(height: 4)
 					Text("\(Int(line.limit.left ?? 0))%").frame(width: 32, alignment: .trailing)
 					if let resets = line.limit.resetsAt { Text(Self.until(resets)).frame(width: 46, alignment: .trailing) }
 				}
 				.font(.system(size: 11).monospacedDigit())
 				.foregroundStyle(Color.quiet)
-				.help("\(Usage.name(of: line.provider)): \(Int(line.limit.left ?? 0))% left of \(line.limit.label)\(line.accounts > 1 ? ", the best of \(line.accounts) accounts" : "")")
+				.help("\(line.name): \(Int(line.limit.left ?? 0))% left of \(line.limit.label)\(line.accounts > 1 ? ", the best of \(line.accounts) accounts" : "")")
 				.accessibilityElement(children: .ignore)
-				.accessibilityLabel("\(Usage.name(of: line.provider)), \(line.limit.label): \(Int(line.limit.left ?? 0)) percent left")
+				.accessibilityLabel("\(line.name), \(line.limit.label): \(Int(line.limit.left ?? 0)) percent left")
 			}
 		}
 		.padding(.horizontal, 18)
@@ -551,17 +551,13 @@ private struct UsageFooter: View {
 		.task(id: computer?.remote.isCurrent) { if computer?.remote.isCurrent == true { await computer?.remote.refreshUsage() } }
 	}
 
-	/// Each provider in use, with the window that ends first of the account sessions take next: of those not set aside
-	/// and without a problem, the one with the most left.
-	private var providers: [(provider: String, limit: Usage.Limit, accounts: Int)] {
-		let usable = (computer?.remote.usage?.accounts ?? []).filter { !$0.held && $0.problem == nil && $0.isKey != true && !$0.limits.isEmpty }
-		return Dictionary(grouping: usable, by: \.provider).compactMap { provider, accounts in
-			guard let best = accounts.max(by: { ($0.left ?? 100) < ($1.left ?? 100) }) else { return nil }
-			let general = best.limits.filter { $0.family == nil && $0.left != nil }
-			guard let tightest = (general.isEmpty ? best.limits.filter { $0.left != nil } : general).min(by: { ($0.left ?? 100) < ($1.left ?? 100) }) else { return nil }
-			return (provider, tightest, accounts.count)
+	/// Each provider in use, with the window that ends first of the account sessions take next, as the shared core says.
+	private var providers: [(provider: String, name: String, limit: Usage.Limit, accounts: Int)] {
+		guard let remote = computer?.remote, let usage = remote.usage else { return [] }
+		return (remote.usageLook?.inUse ?? []).compactMap { line in
+			guard usage.accounts.indices.contains(Int(line.account)), usage.accounts[Int(line.account)].limits.indices.contains(Int(line.limit)) else { return nil }
+			return (line.provider, line.name, usage.accounts[Int(line.account)].limits[Int(line.limit)], Int(line.accounts))
 		}
-		.sorted { Usage.place(of: $0.provider) < Usage.place(of: $1.provider) }
 	}
 
 	static func short(_ label: String) -> String {

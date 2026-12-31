@@ -1,24 +1,6 @@
 import OmpKit
 import SwiftUI
 
-extension Usage {
-	/// Where a provider comes in a list: the ones used most first, then by name.
-	static func place(of provider: String) -> String { ["anthropic": "0", "antigravity-cli": "1", "openai-codex": "2"][provider] ?? "3\(name(of: provider))" }
-
-	/// The name the owner knows a provider by.
-	static func name(of provider: String) -> String {
-		switch provider {
-		case "anthropic": "Claude"
-		case "openai-codex": "Codex"
-		case "antigravity-cli": "agy"
-		case "google-antigravity": "Antigravity"
-		case "xai-oauth": "Grok"
-		case "github-copilot": "Copilot"
-		default: provider.replacing("-", with: " ").capitalized
-		}
-	}
-}
-
 /// One limit on one line.
 struct LimitLine: View {
 	let limit: Usage.Limit
