@@ -354,16 +354,16 @@ public final class Remote {
 	/// it was opened or warmed meanwhile, whose new follow that would end.
 	private func run<Command: WireCommand>(_ command: Command, in pid: Int) async throws {
 		let isFollowed = { self.open[pid] != nil || self.warmed[pid] != nil }
-		// One being warmed may not be open on this connection yet, as before its follow went or after a reconnect: the
-		// command opens it itself, ahead of its frame. It is closed after only if nothing follows it by then; the warm's
-		// own close waits for the answer.
-		let opens = open[pid] == nil
+		// Its own `open` goes ahead of it, always: one just opened on screen or being warmed may not be open on this
+		// connection yet, before its follow went or after a reconnect, and the PC drops what comes for a session not
+		// open. An open session takes it as nothing. It is closed after only if nothing followed it before or after.
+		let wasFollowed = isFollowed()
 		let result: Result<Void, any Error>
 		do {
-			_ = try await connection.call(command, in: pid, opens: opens)
+			_ = try await connection.call(command, in: pid, opens: true)
 			result = .success(())
 		} catch { result = .failure(error) }
-		if opens, !isFollowed() { await connection.close(pid) }
+		if !wasFollowed, !isFollowed() { await connection.close(pid) }
 		try result.get()
 	}
 
