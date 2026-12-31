@@ -22,6 +22,8 @@ import OmpKit
 		/// Where its Undo is registered.
 		weak var undo: UndoManager?
 
+		/// The session in the window, or none: one that began there meanwhile is not closed with it.
+		let pid: Int64?
 		/// To resume from Open Recent, once it ended.
 		let resume: Ended?
 
@@ -109,7 +111,7 @@ import OmpKit
 		let closed = Pending(
 			computer: computer, item: entry.item, name: entry.name, wasBusy: busy, what: what,
 			until: .now + .seconds(busy ? Self.seconds.busy : Self.seconds.quiet), connection: computer.remote.connections, undo: undo,
-			resume: resume)
+			pid: entry.row.pid, resume: resume)
 		pending.append(closed)
 		computer.hidden.insert(entry.item)
 		let id = closed.id
@@ -168,7 +170,7 @@ import OmpKit
 			closed.computer.hidden.remove(closed.item)
 		}
 		let remote = closed.computer.remote
-		guard remote.isCurrent, remote.connections == closed.connection, living(closed.what, on: closed.computer) != nil else {
+		guard remote.isCurrent, remote.connections == closed.connection, let now = living(closed.what, on: closed.computer), now.row.pid == closed.pid else {
 			problem = "\(closed.name) has changed meanwhile and was left running."
 			return
 		}

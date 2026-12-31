@@ -27,10 +27,10 @@ struct MainTabs: View {
 		.tabBarMinimizeBehavior(.onScrollDown)
 		.tabViewBottomAccessory(isEnabled: path.isEmpty && place == .sessions) { startBar }
 		.overlay(alignment: .top) { if path.isEmpty { IslandWings(remote: remote) { showing = .agents } } }
-		// Over a conversation, it has its place below that one's own; the list of sessions shows it itself.
+		// Over a conversation, it has its place below that one's own.
 		.overlay(alignment: .top) {
 			if path.last?.pid == nil || place != .sessions {
-				ReplyBanner(remotes: [remote]) { _, _ in place == .sessions && path.isEmpty } open: { open($1.pid) }.padding(.horizontal, 12)
+				ReplyBanner(remotes: [remote]) { _, _ in false } open: { open($1.pid) }.padding(.horizontal, 12)
 			}
 		}
 		.statusBarHidden()

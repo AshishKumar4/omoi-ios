@@ -234,9 +234,9 @@ public final class Remote {
 	}
 
 	/// The sessions whose answer the owner was not told of yet, the newest first.
-	public var news: [Listed] { listed.filter { $0.section == .replied && $0.since > began && told[$0.key] != $0.since } }
-	/// The owner is told of it: each answer is told once.
-	public func tell(_ row: Listed) { told[row.key] = row.since }
+	public var news: [Listed] { listed.filter { row in row.section == .replied && row.since > began && session(of: row)?.sessionId.map { told[$0] != row.since } == true } }
+	/// The owner is told of it: each answer is told once, whatever process its conversation runs in.
+	public func tell(_ row: Listed) { if let id = session(of: row)?.sessionId { told[id] = row.since } }
 
 	private func watchDelay() {
 		guard !isCurrent else {

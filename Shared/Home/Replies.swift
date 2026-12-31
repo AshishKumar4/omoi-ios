@@ -55,7 +55,7 @@ struct ReadsReplies: View {
 /// answer stays first in the list until it is read. Several stand below each other, on a phone one after another.
 struct ReplyBanner: View {
 	let remotes: [Remote]
-	/// Whether the session shows here already, or the list that has it first.
+	/// Whether the session shows here already.
 	let shows: (Remote, HubSession) -> Bool
 	let open: (Remote, HubSession) -> Void
 	@State private var told: [Told] = []
@@ -77,7 +77,7 @@ struct ReplyBanner: View {
 	}
 
 	var body: some View {
-		let shown = told.filter { !$0.isOver }.prefix(Self.most)
+		let shown = told.filter { !$0.isOver }
 		VStack(spacing: 8) {
 			ForEach(shown) { item in
 				ReplyCard(session: item.session, row: item.row) {
@@ -89,19 +89,30 @@ struct ReplyBanner: View {
 		}
 		.animation(.spring(duration: 0.45, bounce: 0.2), value: shown.map(\.id))
 		.sensoryFeedback(.success, trigger: shown.last?.id) { _, now in now != nil }
-		.onChange(of: isInFront ? remotes.flatMap { $0.news.map(\.since) } : [], initial: true) { _, news in if !news.isEmpty { tell() } }
+		.onChange(of: isInFront ? remotes.flatMap { $0.news.map(\.since) } : [], initial: true) { tell() }
+		// One read elsewhere makes room too.
+		.onChange(of: shown.count) { tell() }
 	}
 
-	private func forget(_ item: Told) { told.removeAll { $0.id == item.id } }
+	/// A card goes, and the next takes its place.
+	private func forget(_ item: Told) {
+		told.removeAll { $0.id == item.id }
+		tell()
+	}
 
+	/// Only what has room is told now: the rest stays news, also for the next screen when this one goes.
 	private func tell() {
+		guard isInFront else { return }
 		told.removeAll(where: \.isOver)
 		for remote in remotes {
 			for row in remote.news {
-				remote.tell(row)
-				guard let session = remote.session(of: row), !shows(remote, session) else { continue }
-				told.removeAll { $0.remote === remote && $0.row.key == row.key }
-				told.append(Told(remote: remote, session: session, row: row))
+				guard let session = remote.session(of: row) else { continue }
+				if shows(remote, session) {
+					remote.tell(row)
+				} else if told.count < Self.most {
+					remote.tell(row)
+					told.append(Told(remote: remote, session: session, row: row))
+				}
 			}
 		}
 	}

@@ -374,6 +374,15 @@ import UniformTypeIdentifiers
 		if closing.problem != "logs has changed meanwhile and was left running." { failed.append("the bar said \(closing.problem ?? "nothing")") }
 		closing.problem = nil
 
+		// A session begins in the shell of a window before the time is over: it is not ended with it.
+		guard let build = Lineup([computer]).terminals.first(where: { $0.name == "build" }) else { return fail("exact", "no terminal build") }
+		closing.close(build, undo: nil)
+		link.push(#"{"t":"sessions","changed":[{"pid":150,"sessionId":"N","tty":"/dev/pts/2","project":"/home/a/shop","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#)
+		settle(window)
+		settle(window)
+		if sent("terminal", "close") != 0 { failed.append("a session that began in the window was ended with it") }
+		closing.problem = nil
+
 		// Conversation A moves from process 100 to 200, and 100 shows B by then.
 		let row = { (pid: Int, id: String) in #"{"pid":\#(pid),"sessionId":"\#(id)","name":"s\#(pid)","project":"/home/a/shop","status":"idle","since":1,"runningAgents":0,"controllable":true}"# }
 		link.push(#"{"t":"sessions","sessions":[\#(row(100, "A"))]}"#)
