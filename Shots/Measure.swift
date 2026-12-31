@@ -16,6 +16,7 @@ import SwiftUI
 		growing()
 		growing(isSampled: true)
 		writing()
+		writing(isSampled: true)
 		sending()
 		resting()
 	}
@@ -311,27 +312,36 @@ import SwiftUI
 
 	/// An agent at work, its turn growing: each entry it writes (a thought with its call, then the call's result) comes at
 	/// the end of a turn of 200, as the computer sends it, timed from there to what Core Animation is handed. A new entry
-	/// costs most where its turn is long.
-	private static func writing() {
+	/// costs most where its turn is long. Told apart: one that is a row of its own, and one that changes a row there.
+	private static func writing(isSampled: Bool = false) {
 		let lines = Stretch.messages(260)
 		let ask = #"{"type":"message","id":"ask","timestamp":"2026-12-29T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Find why the retries double, and fix it."}]}}"#
 		let status = #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"working":true}"#
 		let (window, remote, _) = conversation(entries: "[\(([ask] + lines[..<200]).joined(separator: ","))]", status: status)
 		defer { window.close() }
 		let session = remote.session(11)
-		var (steps, missed): ([Double], Int) = ([], 0)
+		guard let table = window.contentView?.descendants(TranscriptView.self).filter({ !$0.isHiddenOrHasHiddenAncestor }).first?.documentView as? NSTableView else { return print("measure written: FAILED: no conversation shows") }
+		let sample = isSampled ? sampling("written", seconds: 4) : nil
+		var (added, changed, missed): ([Double], [Double], Int) = ([], [], 0)
 		for entry in lines[200...] {
-			let (start, version) = (CACurrentMediaTime(), session.version)
+			let (start, version, rows) = (CACurrentMediaTime(), session.version, table.numberOfRows)
 			remote.demo(11, written: "[\(entry)]")
 			// Until the session took it in, wherever it reads it.
 			while session.version == version, CACurrentMediaTime() - start < 1 { RunLoop.main.run(mode: .default, before: .now) }
 			if session.version == version { missed += 1 }
 			window.displayIfNeeded()
 			CATransaction.flush()
-			steps.append((CACurrentMediaTime() - start) * 1000)
+			let took = (CACurrentMediaTime() - start) * 1000
+			if table.numberOfRows == rows { changed.append(took) } else { added.append(took) }
 			RunLoop.main.run(until: .now + 0.012)
 		}
-		report("written", steps, over: "60 entries at the end of a turn of 200\(missed > 0 ? ", FAILED: \(missed) never showed" : "")")
+		if let sample {
+			while sample.isRunning { RunLoop.main.run(until: .now + 0.1) }
+			return
+		}
+		report("written", added + changed, over: "60 entries at the end of a turn of 200\(missed > 0 ? ", FAILED: \(missed) never showed" : "")")
+		report("written, a row more", added, over: "\(added.count) of them")
+		report("written, a row changed", changed, over: "\(changed.count) of them")
 	}
 
 	/// Up and down apart, over a stretch of turns that fold, each with its steps, a table and code. Up, rows above get
