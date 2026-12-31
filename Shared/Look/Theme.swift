@@ -1,7 +1,7 @@
 import OmpKit
 import SwiftUI
 
-/// The colors of a theme, in the order scripts/themes.ts writes them.
+/// The colors of a theme, in the order the shared core keeps them (`Tint` of its theme.rs).
 enum Tint: Int, CaseIterable {
 	case page, card, raised, line, ink, quiet, faint, accent, good, bad, warning
 	case green, blue, cyan, yellow, magenta, green2, blue2, cyan2, yellow2, magenta2
@@ -9,38 +9,18 @@ enum Tint: Int, CaseIterable {
 	case keyword, string, number, type, function, variable, comment, punctuation, think, thought
 }
 
-/// One of OMP's own terminal themes.
-struct Theme: Decodable, Identifiable {
+/// One of OMP's own terminal themes, as the shared core keeps them.
+struct Theme: Identifiable {
 	let name: String
+	/// `dark-tokyo-night` is Tokyo Night.
+	let title: String
 	let isDark: Bool
 	let colors: [UInt32]
 	var id: String { name }
 
-	init(from decoder: any Decoder) throws {
-		var list = try decoder.unkeyedContainer()
-		name = try list.decode(String.self)
-		isDark = try list.decode(Int.self) == 1
-		var hex = try list.decode(String.self)[...]
-		var colors: [UInt32] = []
-		while !hex.isEmpty {
-			colors.append(UInt32(hex.prefix(6), radix: 16) ?? 0)
-			hex = hex.dropFirst(6)
-		}
-		self.colors = colors
-	}
-
 	subscript(_ tint: Tint) -> Color { Color(platform: Platform.color(colors[tint.rawValue])) }
 
-	/// `dark-tokyo-night` is Tokyo Night.
-	var title: String {
-		let words = name.split(separator: "-").filter { ($0 != "dark" && $0 != "light") || name.count < 6 }
-		return words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
-	}
-
-	static let all: [Theme] = {
-		guard let file = Bundle.main.url(forResource: "Themes", withExtension: "json"), let data = try? Data(contentsOf: file) else { return [] }
-		return (try? JSONDecoder().decode([Theme].self, from: data)) ?? []
-	}()
+	static let all: [Theme] = themes().map { Theme(name: $0.name, title: $0.title, isDark: $0.isDark, colors: $0.colors) }
 	static func named(_ name: String) -> Theme? { all.first { $0.name == name } }
 }
 
@@ -116,21 +96,13 @@ struct Theme: Decodable, Identifiable {
 	/// On ink.
 	static var inverse: Color { of(.page) }
 
-	/// The color a name always has, such as an agent's or a project's.
-	static func own(_ name: String) -> Color {
-		let hues: [Tint] = [.blue2, .yellow2, .magenta, .cyan, .green2, .warning, .magenta2, .blue]
-		return of(hues[Int(name.stableHash % UInt64(hues.count))])
-	}
+	/// The color a name always has, such as an agent's or a project's, as in every app.
+	static func own(_ name: String) -> Color { of(Tint(rawValue: Int(ownTint(name: name)))!) }
 }
 
 extension String {
-	/// The same in every launch, unlike `hashValue`.
-	var stableHash: UInt64 {
-		var hash = utf8.reduce(14_695_981_039_346_656_037 as UInt64) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
-		// The last letters alone decide the low bits otherwise.
-		hash ^= hash >> 33
-		return (hash &* 0xff51_afd7_ed55_8ccd) >> 7
-	}
+	/// The same in every launch, unlike `hashValue`, and in every app.
+	var stableHash: UInt64 { OmoiCore.stableHash(text: self) }
 }
 
 @MainActor extension Font {

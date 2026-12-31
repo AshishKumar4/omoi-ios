@@ -1,6 +1,8 @@
 import Foundation
+import OmoiCore
 
-/// A comment on a text: on a part of it, or on all of it.
+/// A comment on a text: on a part of it, or on all of it. Its rules are the shared core's (the words it is on, where they
+/// are again, the message comments make); its places are those of AppKit's and UIKit's texts, in UTF-16 units.
 public struct Note: Identifiable, Hashable, Sendable {
 	public let id: UUID
 	/// Where the part is in the text as it is shown; nil stands for all of it.
@@ -11,13 +13,8 @@ public struct Note: Identifiable, Hashable, Sendable {
 	public let source: String?
 
 	public init(on range: NSRange?, of shown: String, text: String) {
-		id = UUID()
-		self.text = text
-		source = nil
-		let part = range.flatMap { $0.length > 0 ? Range($0, in: shown) : nil }
-		self.range = part == nil ? nil : range
-		// The spaces before a line of code belong to it.
-		quote = part.map { shown[$0].trimmingCharacters(in: .newlines) }
+		let place = noteOn(shown: shown, range: range.map(NoteRange.init))
+		(id, self.range, quote, self.text, source) = (UUID(), place.range.map(NSRange.init), place.quote, text, nil)
 	}
 
 	/// A comment on words as they were selected, in the text `source` names; nil for all of it.
@@ -28,44 +25,29 @@ public struct Note: Identifiable, Hashable, Sendable {
 	/// The same note on a text that may have grown since. A part that is not there any more keeps its words, not its place.
 	public func anchored(in shown: String) -> Note {
 		guard let range, let quote else { return self }
-		if let part = Range(range, in: shown), shown[part].trimmingCharacters(in: .newlines) == quote { return self }
-		return Note(id: id, range: shown.range(of: quote).map { NSRange($0, in: shown) }, quote: quote, text: text, source: source)
+		let now = noteAnchored(shown: shown, range: NoteRange(range), quote: quote).map(NSRange.init)
+		return now == range ? self : Note(id: id, range: now, quote: quote, text: text, source: source)
 	}
 
 	private init(id: UUID, range: NSRange?, quote: String?, text: String, source: String?) {
 		(self.id, self.range, self.quote, self.text, self.source) = (id, range, quote, text, source)
 	}
+
+	fileprivate var said: NoteText { NoteText(quote: quote, text: text, source: source) }
 }
 
 extension [Note] {
 	/// All of them as one message, set as OMP sets the comments of its own `/annotate`.
-	public func feedback(on source: String) -> String {
-		let parts = enumerated().map { index, note in note.part(index + 1, of: nil) }
-		return (["# Feedback on \(source)"] + parts).joined(separator: "\n\n")
-	}
+	public func feedback(on source: String) -> String { notesFeedback(notes: map(\.said), on: source) }
 
 	/// Comments that may be on several texts: on one, as `feedback(on:)`; on more, each says which it is on.
-	public var feedback: String {
-		let sources = Set(compactMap(\.source))
-		guard sources.count > 1 else { return feedback(on: sources.first ?? "your reply") }
-		return (["# Feedback"] + enumerated().map { index, note in note.part(index + 1, of: note.source) }).joined(separator: "\n\n")
-	}
+	public var feedback: String { notesFeedback(notes: map(\.said), on: nil) }
 }
 
-extension Note {
-	/// One comment of a message of comments, with the words it is on.
-	fileprivate func part(_ number: Int, of source: String?) -> String {
-		guard let quote else { return "## \(number). \(source.map { "Feedback on all of \($0)" } ?? "General feedback")\n\n\(text)" }
-		let isInline = !quote.contains { $0.isNewline || $0 == "`" }
-		return "## \(number). Feedback on this part\(source.map { " of \($0)" } ?? ""):\n\n\(isInline ? "\"\(quote)\"" : quote.fenced)\n\n\(text)"
-	}
+extension NoteRange {
+	init(_ range: NSRange) { self.init(location: UInt64(range.location), length: UInt64(range.length)) }
 }
 
-extension String {
-	/// In a fence longer than any in it.
-	fileprivate var fenced: String {
-		let longest = matches(of: /`{3,}/).map(\.output.count).max() ?? 2
-		let fence = String(repeating: "`", count: longest + 1)
-		return "\(fence)text\n\(self)\n\(fence)"
-	}
+extension NSRange {
+	init(_ range: NoteRange) { self.init(location: Int(range.location), length: Int(range.length)) }
 }
