@@ -1,4 +1,5 @@
 import Foundation
+import OmpRpc
 import Synchronization
 import Testing
 
@@ -177,5 +178,24 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	await connection.check(within: 0.1, beside: true)
 	try await until("online over the spare") { silent.isClosed && remote.isCurrent }
 	#expect(spare.opens == 1 && silent.opens == 1)
+	await remote.forget()
+}
+
+/// A command the user waits for (a name, a stop) is sent to a session this link never opened only after opening it, as
+/// to one being warmed whose follow has not gone yet; and its session, let go meanwhile, is closed only once it is
+/// answered, not failed as if nobody waited.
+@Test @MainActor func aCommandOpensItsSessionAndKeepsItUntilAnswered() async throws {
+	let link = HandLink(first: [ready, list])
+	let (remote, connection) = reached(Tries([.link(link)]))
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	let asked = Task { try await connection.call(Wire.Command.Abort(), in: 7) }
+	try await until("sent") { !link.requests("abort").isEmpty }
+	#expect(link.sentKinds.filter { ["open", "abort"].contains($0) } == ["open", "abort"])
+	await connection.close(7)
+	#expect(link.sent(op: "close").isEmpty)
+	link.give([#"{"s":7,"f":{"type":"response","id":"\#(link.requests("abort")[0])","command":"abort","success":true}}"#])
+	_ = try await asked.value
+	try await until("closed once answered") { link.sent(op: "close").count == 1 }
 	await remote.forget()
 }

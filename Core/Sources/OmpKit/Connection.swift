@@ -137,6 +137,8 @@ public actor Connection {
 		/// The session that was asked; nil for the PC itself.
 		var pid: Int?
 		let since = ContinuousClock.now
+		/// A command the user waits for (a name, a stop): its session's channel stays open until it is answered.
+		var holds = false
 		var finish: @Sendable (Result<Data, any Error>) -> Void
 	}
 	private var waiting: [String: Waiting] = [:]
@@ -146,6 +148,8 @@ public actor Connection {
 	private var channels: [Int: Bool] = [:]
 	/// The sessions followed ahead of need: the PC sends what the user looks at first.
 	private var ahead: Set<Int> = []
+	/// Sessions let go while a command the user waits for was on its way: closed once it is answered.
+	private var closingAfter: Set<Int> = []
 	private var calls = 0
 	private var running: Task<Void, Never>?
 	private var pause: Task<Void, Never>?
@@ -457,6 +461,7 @@ public actor Connection {
 		link?.close()
 		link = nil
 		channels = channels.mapValues { _ in false }
+		closingAfter = []
 		let unanswered = waiting.values
 		waiting = [:]
 		for request in unanswered { request.finish(.failure(LinkError.disconnected)) }
@@ -466,8 +471,10 @@ public actor Connection {
 
 	/// Runs an RPC command in an open session.
 	/// - Parameter opens: opens the session first.
+	/// Runs an RPC command the user waits for in a session: its channel stays open until the answer came.
+	/// - Parameter opens: opens the session first.
 	public func call<Command: WireCommand>(_ command: Command, in pid: Int, opens: Bool = false) async throws -> Command.Response {
-		try Self.answer(of: Command.self, in: try await request(of: pid, opens: opens) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) })
+		try Self.answer(of: Command.self, in: try await request(of: pid, opens: opens, holds: true) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) })
 	}
 
 	/// Runs an RPC command whose answer is state of the session, such as a follow: `apply` gets it in its place among
@@ -569,6 +576,13 @@ public actor Connection {
 	}
 
 	public func close(_ pid: Int) async {
+		// A command the user waits for is answered first; what else was asked has nobody to answer it.
+		if waiting.values.contains(where: { $0.pid == pid && $0.holds }) {
+			closingAfter.insert(pid)
+			for (id, request) in waiting where request.pid == pid && !request.holds { answer(id, .failure(LinkError.disconnected)) }
+			return
+		}
+		closingAfter.remove(pid)
 		channels[pid] = false
 		ahead.remove(pid)
 		settle(pid)
@@ -585,23 +599,34 @@ public actor Connection {
 		try await send(HubRequest(op: op, pid: pid))
 	}
 
-	private func request(of pid: Int? = nil, opens: Bool = false, _ message: (String) -> some Encodable & Sendable) async throws -> Data {
+	private func request(
+		of pid: Int? = nil, opens: Bool = false, holds: Bool = false, _ message: (String) -> some Encodable & Sendable
+	) async throws -> Data {
 		guard link != nil else { throw LinkError.disconnected }
-		return try await withCheckedThrowingContinuation { continuation in send(of: pid, opens: opens, message) { continuation.resume(with: $0) } }
+		return try await withCheckedThrowingContinuation { continuation in
+			send(of: pid, opens: opens, holds: holds, message) { continuation.resume(with: $0) }
+		}
 	}
 
 	/// Sends a request; `finish` gets its answer, or why there is none.
 	private func send(
-		of pid: Int?, opens: Bool, _ message: (String) -> some Encodable & Sendable, finish: @escaping @Sendable (Result<Data, any Error>) -> Void
+		of pid: Int?, opens asked: Bool, holds: Bool = false, _ message: (String) -> some Encodable & Sendable,
+		finish: @escaping @Sendable (Result<Data, any Error>) -> Void
 	) {
 		guard let link else { return finish(.failure(LinkError.disconnected)) }
+		// A session this link never opened, as one being warmed whose follow has not gone yet, is opened first: the PC
+		// drops what comes for a session not open.
+		let opens = asked || pid.map { channels[$0] == nil } == true
 		if let pid {
-			if opens { channels[pid] = true } else if channels[pid] == false { return finish(.failure(LinkError.closed)) }
+			if opens {
+				channels[pid] = true
+				closingAfter.remove(pid)
+			} else if channels[pid] == false { return finish(.failure(LinkError.closed)) }
 		}
 		calls += 1
 		let id = "c\(calls)"
 		let frame = message(id)
-		waiting[id] = Waiting(pid: pid, finish: finish)
+		waiting[id] = Waiting(pid: pid, holds: holds, finish: finish)
 		Task {
 			do {
 				// Nobody waits for it any more once the session was closed.
@@ -615,7 +640,12 @@ public actor Connection {
 	}
 
 	private func answer(_ id: String, _ result: Result<Data, any Error>) {
-		waiting.removeValue(forKey: id)?.finish(result)
+		guard let request = waiting.removeValue(forKey: id) else { return }
+		request.finish(result)
+		// The last command that held a session let go meanwhile: it closes now.
+		if let pid = request.pid, closingAfter.contains(pid), !waiting.values.contains(where: { $0.pid == pid && $0.holds }) {
+			Task { await close(pid) }
+		}
 	}
 
 	// MARK: Frames
