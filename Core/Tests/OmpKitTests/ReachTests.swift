@@ -120,3 +120,48 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	#expect(!remote.isCurrent)
 	await remote.forget()
 }
+
+/// A computer reached over `tries`, with its connection at hand.
+@MainActor private func reached(_ tries: Tries, racing: [Duration] = [.milliseconds(150), .milliseconds(400)]) -> (Remote, Connection) {
+	let connection = Connection(watching: [], racing: racing) { misses, _ in try await tries.next(misses) }
+	return (Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: connection), connection)
+}
+
+/// A late answer closes nothing: on a slow line, or one silent for a few seconds, the connection keeps all it carries.
+@Test @MainActor func aLateAnswerClosesNothing() async throws {
+	let slow = HandLink(first: [ready, list], alive: false)
+	let (remote, connection) = reached(Tries([.link(slow)]))
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	await connection.check(within: 0.1, beside: false)
+	#expect(!slow.isClosed && remote.state == .online)
+	await remote.forget()
+}
+
+/// A silent link stays while the connection beside it is not greeted either: nothing better is there.
+@Test @MainActor func aSilentLinkStaysWhenNoneBesideItIsGreeted() async throws {
+	let silent = HandLink(first: [ready, list], alive: false)
+	let tries = Tries([.link(silent), .fails])
+	let (remote, connection) = reached(tries)
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	await connection.check(within: 0.1, beside: true)
+	#expect(!silent.isClosed && remote.state == .online && tries.misses == [0, 0])
+	await remote.forget()
+}
+
+/// A line that greets slowly gets that time before a try beside the next one: a second try there only costs.
+@Test @MainActor func aSlowLineGetsItsTimeBeforeASecondTry() async throws {
+	let (first, again) = (HandLink(first: [ready, list]), HandLink(first: [ready, list]))
+	// The first connection: greeted after 300 ms, with a second try begun beside it at 150 ms.
+	let tries = Tries([.link(first, after: .milliseconds(300)), .never, .link(again, after: .milliseconds(400))])
+	let (remote, _) = reached(tries)
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	first.close()
+	try await until("online again") { again.wasOpened && remote.isCurrent }
+	try await Task.sleep(for: .milliseconds(300))
+	// The next one waited 1.5 times 300 ms before a second try: the one greeted at 400 ms had none beside it.
+	#expect(tries.misses == [0, 1, 0])
+	await remote.forget()
+}
