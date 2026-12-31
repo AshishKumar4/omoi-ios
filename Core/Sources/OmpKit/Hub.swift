@@ -49,6 +49,8 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	/// Epoch milliseconds of the last change of `status`.
 	public var since: Double
 	public var runningAgents: Int
+	/// Background commands it started and waits on; zero from an older hub, which does not tell.
+	public var runningJobs: Int
 	/// Why its last turn failed.
 	public var problem: String?
 	/// The question it asks in its terminal only.
@@ -72,7 +74,7 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 
 	private enum CodingKeys: String, CodingKey {
 		case pid, sessionId, name, tty, title, project, cwd, status, dialog, line, doing, output, model, contextPercent, cost, todos, todo, agents, since,
-			runningAgents, problem, asks, controllable, supervisedBy, reply
+			runningAgents, runningJobs, problem, asks, controllable, supervisedBy, reply
 	}
 
 	public init(from decoder: any Decoder) throws {
@@ -98,6 +100,7 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 		agents = try field.decodeIfPresent([Agent].self, forKey: .agents)
 		since = try field.decode(Double.self, forKey: .since)
 		runningAgents = try field.decode(Int.self, forKey: .runningAgents)
+		runningJobs = try field.decodeIfPresent(Int.self, forKey: .runningJobs) ?? 0
 		problem = try field.decodeIfPresent(String.self, forKey: .problem)
 		asks = try field.decodeIfPresent(String.self, forKey: .asks)
 		controllable = try field.decode(Bool.self, forKey: .controllable)
