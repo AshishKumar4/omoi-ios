@@ -916,7 +916,11 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// brings the end to a reader who had left it. Only once it stays there: what went can come back in the next frame,
 	/// and the reader reads on in it. A hand on the list says itself where it goes.
 	private func followAtEnd(now: Bool = false) {
-		guard !isFollowing, !isHeld, glide == nil, !items.isEmpty, isNearEnd else { return }
+		guard !isFollowing, !isHeld, glide == nil, !items.isEmpty, isNearEnd else {
+			// Not all the while: the next time counts from its own beginning.
+			stays?.invalidate()
+			return stays = nil
+		}
 		if now { return follow(true) }
 		guard stays == nil else { return }
 		let timer = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
