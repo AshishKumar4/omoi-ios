@@ -283,7 +283,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	required init?(coder: NSCoder) { nil }
 
 	func show(_ session: Session, kept: String, in environment: EnvironmentValues, openAgent: @escaping (String) -> Void, tellsEnd: @escaping (Bool) -> Void) {
-		if self.session !== session || self.kept != kept {
+		let isAnother = self.session !== session || self.kept != kept
+		if isAnother {
 			keep()
 			stopGlide()
 			// As it was left, if it showed before: its rows keep their numbers and heights, and the reader their place.
@@ -305,11 +306,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if isAnotherConversation { showAgain() }
 		// Its button knows nothing yet of a list shown again where the reader left it; told outside of the update.
 		tell()
+		// What changes in the session the list takes in by itself, once. Taken in here as well, each word was laid out and
+		// handed to Core Animation twice.
+		let isUpToDate = isObserving && !isAnother && !isAnotherConversation && !waitsForWidth && !items.isEmpty
 		if !isObserving { observe() }
 		// Nothing shows before its width is known: rows measured at another one would move once it is. A column that was
 		// never laid out says 100.
 		guard contentView.bounds.width > 1 else { return waitsForWidth = true }
-		refresh()
+		if !isUpToDate { refresh() }
 	}
 
 	/// Each jump goes to the end.
@@ -331,13 +335,16 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			_ = tail(of: session)
 			_ = (session.hasMore, session.isCurrent)
 		} onChange: { [weak self] in
-			Task { @MainActor in
-				guard let self else { return }
-				self.isObserving = false
-				// It takes all in at once when it shows again.
-				guard !self.isAway else { return }
-				self.refresh()
-				self.observe()
+			// In the pass of the run loop that brought the change, after it: a task would come a pass, and a frame, later.
+			RunLoop.main.perform(inModes: [.common]) {
+				MainActor.assumeIsolated {
+					guard let self else { return }
+					self.isObserving = false
+					// It takes all in at once when it shows again.
+					guard !self.isAway else { return }
+					self.refresh()
+					self.observe()
+				}
 			}
 		}
 	}
