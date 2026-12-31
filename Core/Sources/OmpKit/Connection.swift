@@ -63,7 +63,7 @@ public actor Connection {
 
 	public enum Event: Sendable {
 		case state(State)
-		/// The live link does not answer (true), or does again. It is kept meanwhile: a slow line goes on.
+		/// The live link does not answer (true), or did just now (false). It is kept meanwhile: a slow line goes on.
 		case silent(Bool)
 		case ready(Ready)
 		/// Why the last try failed, in words for the user.
@@ -158,6 +158,10 @@ public actor Connection {
 	private var state: State?
 	/// When the PC was last heard of.
 	private var heard = ContinuousClock.now
+	/// When the app last ran, as its watch tells every two seconds: longer ago, it was suspended.
+	private var awake = ContinuousClock.now
+	/// It was suspended since the last check.
+	private var hasSlept = false
 	/// The apps were told that the live link does not answer.
 	private var isSilenceTold = false
 	private var watching: Task<Void, Never>?
@@ -175,16 +179,18 @@ public actor Connection {
 	}
 
 	/// A paired PC over its TLS WebSocket. A try whose greeting has not come after 1.2 s (about seven in ten that come
-	/// at all come by then, over the relay) gets a second beside it, and one whose has not after 3.5 s a third: measured
-	/// returns waited 1 s, 5 s and 10 s and more on a path that a new try finds working.
+	/// at all come by then, over the relay) gets a second beside it, one whose has not after 3.5 s a third, and after 8 s
+	/// a fourth, by when the app's network may have to mend its way: measured returns waited 1 s, 5 s and 10 s and more
+	/// on a path that a new try finds working.
 	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { _ in .ephemeral }) {
-		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500)]) { misses, patience in
+		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500), .seconds(8)]) { misses, patience in
 			try await PairedLink.reach(pc, key: key, configuration: try await network(misses), patience: patience)
 		}
 	}
 
 	public func start() {
 		guard running == nil else { return }
+		(misses, awake, hasSlept) = (0, .now, false)
 		running = Task { await run() }
 		if !watches.isEmpty { watching = Task { await watch() } }
 	}
@@ -204,7 +210,7 @@ public actor Connection {
 						var known: Route?
 						for await path in paths {
 							let route = Route(path)
-							if let known, route != known, route.leadsOut { await self.check(within: 3) }
+							if let known, route != known, route.leadsOut { await self.check(within: 3, isNewRoute: true) }
 							known = route
 						}
 					} onCancel: { paths.cancel() }
@@ -214,6 +220,7 @@ public actor Connection {
 				group.addTask {
 					while !Task.isCancelled {
 						try? await Task.sleep(for: .seconds(2))
+						await self.runs()
 						// Over a relay, a packet after a pause was seen to take up to 5 seconds. A short silence is only asked
 						// about; after a longer one another connection is reached beside it.
 						guard await self.isInDoubt else { continue }
@@ -223,6 +230,11 @@ public actor Connection {
 				}
 			}
 		}
+	}
+
+	private func runs() {
+		if awake.duration(to: .now) > .seconds(6) { hasSlept = true }
+		awake = .now
 	}
 
 	/// Nothing comes from the PC, or something was asked and no answer comes: what the PC tells by itself does not show
@@ -247,14 +259,22 @@ public actor Connection {
 
 	/// The phone woke up or changed networks: find out now whether the connection still works. What failed before does
 	/// not make the next try wait.
-	/// - Parameter beside: another connection is reached while the live one is asked. Not for a request that is only
-	///   slow while the PC still tells things: that would make a connection every two seconds of it.
-	public func check(within seconds: Double = 1.5, beside: Bool = true) async {
+	/// - Parameters:
+	///   - beside: another connection is reached while the live one is asked. Not for a request that is only slow while
+	///     the PC still tells things: that would make a connection every two seconds of it.
+	///   - isNewRoute: the phone's way out is another one now.
+	public func check(within seconds: Double = 1.5, beside: Bool = true, isNewRoute: Bool = false) async {
 		pause?.cancel()
 		failures = 0
+		runs()
+		defer { hasSlept = false }
 		guard let link else {
-			// One that began before the phone slept or on another network may never get further.
-			if let attempt, attempt.since.duration(to: .now) > .seconds(3) { attempt.reaching.cancel() }
+			// One that began before the phone slept or on another network may never get further, and the misses were of that
+			// time. Any other goes on: on a slow line it may be about to come through.
+			if let attempt, isNewRoute || hasSlept {
+				misses = 0
+				attempt.reaching.cancel()
+			}
 			return
 		}
 		// While the app runs, a silence ends long before this: it slept, and iOS took the connection away meanwhile.
@@ -278,7 +298,7 @@ public actor Connection {
 		doubt.cancel()
 		LinkLog.note("link check ping=\(answers ? "ok" : "late") ms=\(LinkLog.ms(since: start))\(reaching == nil ? "" : answers ? " spare=closed" : " spare=kept")")
 		if answers {
-			hears()
+			hears(asked: true)
 			if let reaching, spare == reaching { letGoOfSpare() }
 			return
 		}
@@ -306,10 +326,10 @@ public actor Connection {
 		emit.yield(.silent(true))
 	}
 
-	/// The PC told something.
-	private func hears() {
+	/// The PC told something, or answered (`asked`), which no frame tells of.
+	private func hears(asked: Bool = false) {
 		heard = .now
-		guard isSilenceTold else { return }
+		guard isSilenceTold || asked else { return }
 		isSilenceTold = false
 		emit.yield(.silent(false))
 	}
@@ -422,8 +442,9 @@ public actor Connection {
 	///   the live link answered tells nothing of the way.
 	private func reach(counting: Bool) async throws -> any Link {
 		let (opening, before, start, paced) = (opening, misses, ContinuousClock.now, greetedIn)
-		// Its greeting gets twice the line's usual time more than any line's 12 s: a silence of seconds comes on top.
-		let patience = Duration.seconds(12) + (paced ?? .zero) * 2
+		// Its greeting gets twice the line's usual time more than any line's 30 s: on a plane one in five connections took
+		// 9 s before the first word of TLS, and those given up after 12 s began it all again.
+		let patience = Duration.seconds(30) + (paced ?? .zero) * 2
 		enum Try: Sendable {
 			case greeted(any Link, number: Int)
 			/// Nothing yet after a time of `racing`.

@@ -30,6 +30,8 @@ import SwiftUI
 struct ReadsReplies: View {
 	let remote: Remote
 	let pid: Int
+	/// What shows is the conversation as it is now: an answer the list tells of first is not read before it shows.
+	let isShown: Bool
 	/// It shows only in passing, as the keyboard goes through the list.
 	var isPassing: @MainActor () -> Bool = { false }
 	@IsInFront private var isInFront
@@ -41,7 +43,7 @@ struct ReadsReplies: View {
 
 	var body: some View {
 		let news = remote.sessions.first { $0.pid == pid }.map { News(since: $0.since, reply: $0.reply) }
-		let isRead = isInFront && !isPassing()
+		let isRead = isInFront && isShown && !isPassing()
 		Color.clear.accessibilityHidden(true)
 			.task(id: isRead ? news : nil) {
 				guard isRead, news != nil else { return }

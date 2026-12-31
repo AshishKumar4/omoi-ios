@@ -31,9 +31,14 @@ public actor Tailnet {
 	private var starting: Start?
 	/// The page the user was asked to open and has not finished.
 	private var page: URL?
+	/// Since when no try came through: the first of those that follow each other.
+	private var unanswered = ContinuousClock.now
 	/// The node started anew for tries that went unanswered, and no try came through since: another start would not
 	/// reach the PC either.
 	private var restarted = false
+	/// Only after this long without an answer the node starts anew, for good reason the last thing tried: on a plane's
+	/// line it needed 20 s to run again, mostly, and the tries it ended were often about to come through.
+	private static let restartsAfter = Duration.seconds(60)
 
 	/// Every line of Tailscale's own log on the console, in a debug build started with OMP_LOG.
 	private static var console: Bool {
@@ -64,8 +69,9 @@ public actor Tailnet {
 	}
 
 	/// A configuration whose connections go through the network, joined first if need be, for a try after `misses`
-	/// tries in a row that got no answer. After a miss the way to the PC is mended, unless the PC answered or is offline;
-	/// when a repair before brought no answer either, the node starts anew, once until a try with no miss before it.
+	/// tries in a row that got no answer. After a miss the way to the PC is mended, unless the PC answered, is offline, or
+	/// had too little time to answer; when repairs bring no answer for long, the node starts anew, once until a try with
+	/// no miss before it.
 	public func configuration(misses: Int = 0) async throws -> URLSessionConfiguration {
 		while let start = starting {
 			// A start under way is joined, whatever it is for.
@@ -117,17 +123,17 @@ public actor Tailnet {
 	}
 
 	private func join(misses: Int) async throws -> URLSessionConfiguration {
-		if misses == 0 { restarted = false }
+		if misses == 0 { (unanswered, restarted) = (.now, false) }
 		if let node {
 			// A node that runs stays, also through the app's sleep. Any other starts anew: after a sleep it may wait for a
 			// change of the network it can no longer see, and only a start asks the user for a new key.
 			let running = (try? await status(of: node))?.BackendState == "Running"
-			// After a miss the way to the PC is mended. A start anew is left when a repair before brought nothing either;
-			// a PC out of reach for another reason is not reached by starting again and again.
+			// After a miss the way to the PC is mended, once it is time (`mend`). A start anew is left when repairs brought
+			// nothing for long; a PC out of reach for another reason is not reached by starting again and again.
 			var exhausted = false
 			if running, misses > 0 {
 				try Task.checkCancellation()
-				exhausted = try await node.mend() == .repairedAgain && !restarted
+				exhausted = try await node.mend() == .repairedAgain && !restarted && unanswered.duration(to: .now) > Self.restartsAfter
 			}
 			if !running || exhausted {
 				await ask(nil)

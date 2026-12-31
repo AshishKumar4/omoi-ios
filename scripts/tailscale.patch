@@ -20,10 +20,10 @@ index 0fa7286..6c6eb77 100644
  	golang.org/x/term v0.48.0 // indirect
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..019776c
+index 0000000..1ce47a5
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,455 @@
+@@ -0,0 +1,493 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -53,8 +53,20 @@ index 0000000..019776c
 +
 +// dialPatience is how long a connection through the proxy may take to come
 +// about. WireGuard repeats a lost handshake after 5 seconds, which is when
-+// the SOCKS5 server itself gives up.
-+const dialPatience = 12 * time.Second
++// the SOCKS5 server itself gives up. On a plane's line one in five took
++// 9 seconds and more.
++const dialPatience = 30 * time.Second
++
++// To mend a way breaks the connection to the relay. On a slow line that is
++// what the answer was coming over, and a new one took up to 9 seconds: mended
++// after 1.2 seconds and again after 3.5, a way never came about.
++var (
++	// mendAfter is how long a peer gives no answer before its way is mended.
++	// On a plane's line one took 1.5 seconds, mostly, and 3.3 at times.
++	mendAfter = 5 * time.Second
++	// mendRest is how long a way that was repaired is left alone.
++	mendRest = 15 * time.Second
++)
 +
 +const (
 +	// pingAgain is how soon a ping without an answer is followed by the next.
@@ -129,8 +141,8 @@ index 0000000..019776c
 +}
 +
 +// way is what the newest dial learned of the way to its peer: whether that
-+// peer answered since the dial began, and whether the way was repaired since
-+// the peer last answered.
++// peer answered since the dial began, since when it did not, and when the way
++// was repaired since the peer last answered.
 +type way struct {
 +	mu sync.Mutex
 +	// dials is how many dials began, the newest last.
@@ -141,8 +153,14 @@ index 0000000..019776c
 +	// heard is when each peer last answered, as the number of dials begun by
 +	// then: also an answer to an older dial counts for a newer one to the same
 +	// peer that began before it.
-+	heard    map[netip.Addr]uint64
-+	repaired bool
++	heard map[netip.Addr]uint64
++	// asked is when the first dial of peer began that it has not answered, of
++	// those that follow each other; at is when the newest began.
++	asked, at time.Time
++	// repaired is when the way was repaired last since the peer answered, and
++	// repairs how often.
++	repaired time.Time
++	repairs  int
 +}
 +
 +// begin counts a dial that begins, and returns its number.
@@ -159,7 +177,12 @@ index 0000000..019776c
 +	w.mu.Lock()
 +	defer w.mu.Unlock()
 +	if w.dials == n {
-+		w.peer, w.since = peer, n
++		now := time.Now()
++		// One after a pause, as a suspension, is the first anew.
++		if w.peer != peer || w.answered() || now.Sub(w.at) > dialPatience {
++			w.asked = now
++		}
++		w.peer, w.since, w.at = peer, n, now
 +	}
 +}
 +
@@ -172,7 +195,7 @@ index 0000000..019776c
 +	}
 +	w.heard[peer] = w.dials
 +	if w.peer == peer {
-+		w.repaired = false
++		w.repaired, w.repairs = time.Time{}, 0
 +	}
 +}
 +
@@ -188,7 +211,8 @@ index 0000000..019776c
 +
 +const (
 +	// mendUnneeded: the peer of the newest dial answered since it began,
-+	// or is offline, or there was no dial: nothing on this side to mend.
++	// or is offline, or there was no dial: nothing on this side to mend. Or
++	// it is too early to tell: a slow line looks the same at first.
 +	mendUnneeded mending = iota
 +	// mendRepaired: the way was repaired, the first time since the peer
 +	// last answered.
@@ -201,9 +225,23 @@ index 0000000..019776c
 +// repair gives the node new ways out, after a suspension took its sockets.
 +func (s *server) repair() {
 +	s.way.mu.Lock()
-+	s.way.repaired = true
++	s.way.repairing()
 +	s.way.mu.Unlock()
 +	s.breakWays()
++}
++
++// repairing notes that the way is repaired now, and reports whether it was
++// before since the peer last answered. Call it with mu held.
++func (w *way) repairing() (again bool) {
++	w.repaired = time.Now()
++	w.repairs++
++	return w.repairs > 1
++}
++
++// rests reports whether the way is left alone: the peer had too little time to
++// answer, or a repair to bring an answer. Call it with mu held.
++func (w *way) rests() bool {
++	return time.Since(w.asked) < mendAfter || !w.repaired.IsZero() && time.Since(w.repaired) < mendRest
 +}
 +
 +// breakWays gives the node new connections to the relays, and a new UDP
@@ -217,13 +255,14 @@ index 0000000..019776c
 +	s.logf("proxy: repair")
 +}
 +
-+// mend repairs the way to the peer of the newest dial if that peer did not
-+// answer since the dial began, unless the control server says it is offline.
++// mend repairs the way to the peer of the newest dial if that peer gave no
++// answer for mendAfter, unless the control server says it is offline, and not
++// again before mendRest.
 +func (s *server) mend(ctx context.Context) (mending, error) {
 +	s.way.mu.Lock()
-+	peer := s.way.peer
++	peer, rests := s.way.peer, s.way.rests()
 +	s.way.mu.Unlock()
-+	if !peer.IsValid() {
++	if !peer.IsValid() || rests {
 +		return mendUnneeded, nil
 +	}
 +	offline, err := s.offline(ctx, peer)
@@ -233,15 +272,14 @@ index 0000000..019776c
 +	// An answer, or a dial of another peer, may have come while the control
 +	// server's word was asked: decide on what the way knows now.
 +	s.way.mu.Lock()
-+	if offline || s.way.peer != peer || s.way.answered() {
++	if offline || s.way.peer != peer || s.way.answered() || s.way.rests() {
 +		s.way.mu.Unlock()
 +		if offline {
 +			s.logf("proxy: mend peer=%v offline", peer)
 +		}
 +		return mendUnneeded, nil
 +	}
-+	again := s.way.repaired
-+	s.way.repaired = true
++	again := s.way.repairing()
 +	s.way.mu.Unlock()
 +	s.breakWays()
 +	if again {
@@ -481,10 +519,10 @@ index 0000000..019776c
 +}
 diff --git a/proxy_test.go b/proxy_test.go
 new file mode 100644
-index 0000000..4b0f7d9
+index 0000000..79fa042
 --- /dev/null
 +++ b/proxy_test.go
-@@ -0,0 +1,597 @@
+@@ -0,0 +1,640 @@
 +package main
 +
 +import (
@@ -525,6 +563,8 @@ index 0000000..4b0f7d9
 +	dead []*atomic.Bool
 +	// pcs is how many of them are the PC's, which come first.
 +	pcs int
++	// late is how long what passes takes each way, in nanoseconds.
++	late atomic.Int64
 +}
 +
 +func newRelay(t *testing.T, ip string, to int) *relay {
@@ -548,8 +588,8 @@ index 0000000..4b0f7d9
 +				dead := new(atomic.Bool)
 +				r.open = append(r.open, c, out)
 +				r.dead = append(r.dead, dead)
-+				go pass(c, out, dead)
-+				go pass(out, c, dead)
++				go r.pass(c, out, dead)
++				go r.pass(out, c, dead)
 +			}
 +			r.mu.Unlock()
 +		}
@@ -558,17 +598,31 @@ index 0000000..4b0f7d9
 +}
 +
 +// pass copies until dead is set; from then on it swallows what comes.
-+func pass(to, from net.Conn, dead *atomic.Bool) {
++func (r *relay) pass(to, from net.Conn, dead *atomic.Bool) {
++	type piece struct {
++		due time.Time
++		b   []byte
++	}
++	pieces := make(chan piece, 1<<12)
++	go func() {
++		for p := range pieces {
++			time.Sleep(time.Until(p.due))
++			if !dead.Load() {
++				to.Write(p.b)
++			}
++		}
++		if !dead.Load() {
++			to.Close()
++		}
++	}()
++	defer close(pieces)
 +	buf := make([]byte, 32<<10)
 +	for {
 +		n, err := from.Read(buf)
 +		if n > 0 && !dead.Load() {
-+			to.Write(buf[:n])
++			pieces <- piece{time.Now().Add(time.Duration(r.late.Load())), append([]byte(nil), buf[:n]...)}
 +		}
 +		if err != nil {
-+			if !dead.Load() {
-+				to.Close()
-+			}
 +			return
 +		}
 +	}
@@ -741,6 +795,29 @@ index 0000000..4b0f7d9
 +	}
 +}
 +
++// A slow line, as a plane's, where an answer takes 1.6 seconds: the app asks
++// for the way to be mended while its first connection is still on its way.
++// To mend breaks the connection to the relay, and all begins again.
++func TestProxyLeavesASlowWayAlone(t *testing.T) {
++	n := nodes(t, true)
++	phone, relay, echo := n.phone, n.relay, n.echo
++	through(t, phone, echo)
++	relay.late.Store(int64(400 * time.Millisecond))
++	relay.freeze()
++	phone.proxy.ln.Close()
++	for _, after := range []time.Duration{1200 * time.Millisecond, 3500 * time.Millisecond, 8 * time.Second} {
++		time.AfterFunc(after, func() {
++			m, err := phone.mend(context.Background())
++			t.Logf("after %v mend did %v, %v", after, m, err)
++		})
++	}
++	_, took := through(t, phone, echo)
++	t.Logf("connected after %v", took)
++	if took > 8*time.Second {
++		t.Errorf("took %v", took)
++	}
++}
++
 +// iOS takes the proxy's socket: the same node opens another.
 +func TestProxyTakenAway(t *testing.T) {
 +	n := nodes(t, true)
@@ -795,8 +872,12 @@ index 0000000..4b0f7d9
 +	}
 +}
 +
++// mend mends as if the peer had long been silent.
 +func mend(t *testing.T, s *server) mending {
 +	t.Helper()
++	after, rest := mendAfter, mendRest
++	mendAfter, mendRest = 0, 0
++	defer func() { mendAfter, mendRest = after, rest }()
 +	m, err := s.mend(context.Background())
 +	if err != nil {
 +		t.Fatal(err)

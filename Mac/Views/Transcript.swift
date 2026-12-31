@@ -239,8 +239,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		// Another conversation in the same session (a fork, a resume) has selections and comments of its own, also where
 		// its rows are the same: the rows in sight show again with it.
 		let isAnotherConversation = environment.selecting !== self.environment.selecting
+		// Loops and clocks in the rows stand still while it is not live, and go on after.
+		let isOtherwise = environment.isLive != self.environment.isLive
 		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
-		if isAnotherConversation { showAgain() }
+		if isAnotherConversation || isOtherwise { showAgain() }
 		// Its button knows nothing yet of a list shown again where the reader left it; told outside of the update.
 		tell()
 		// What changes in the session the list takes in by itself, once. Taken in here as well, each word was laid out and

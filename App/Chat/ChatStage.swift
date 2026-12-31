@@ -71,7 +71,7 @@ struct ChatStage: View {
 						.padding(.top, freshness.isLive ? 0 : 8)
 				}
 			}
-			.background { ReadsReplies(remote: remote, pid: session.pid) }
+			.background { ReadsReplies(remote: remote, pid: session.pid, isShown: freshness.isLive) }
 			.overlay { if session.turns.isEmpty { if session.isCurrent, !session.isAsking { fresh } else { ProgressView() } } }
 			.overlay(alignment: .bottom) { footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 } }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }

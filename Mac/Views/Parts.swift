@@ -397,7 +397,7 @@ private struct OpenSession<Content: View>: View {
 
 	var body: some View {
 		content
-			.background { ReadsReplies(remote: computer.remote, pid: pid) }
+			.background { ReadsReplies(remote: computer.remote, pid: pid, isShown: computer.remote.freshness.isLive) }
 			.onAppear { session = computer.show(pid) }
 			.onDisappear {
 				if let session { computer.hide(session) }

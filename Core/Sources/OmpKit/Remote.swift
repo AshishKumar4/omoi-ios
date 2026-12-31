@@ -28,6 +28,13 @@ public final class Remote {
 	public private(set) var isLate = false
 	/// When the list was live last, also before the app was started anew.
 	public private(set) var asOf: Date?
+	/// When each conversation was live last, by its id: also of those read from their kept copies.
+	@ObservationIgnored private var stopped: [String: Date] = [:]
+	/// What `asOf` and `stopped` are kept as.
+	struct AsOf: Codable {
+		var list: Date?
+		var sessions: [String: Date]
+	}
 	/// Since when the live connection gives no answer.
 	private var silentSince: Date?
 	/// When the computer told something last.
@@ -123,7 +130,8 @@ public final class Remote {
 		copy = LocalCopy(id: id)
 		seen = copy.seen()
 		returns = copy.returns()
-		asOf = copy.asOf()
+		let was = copy.asOf()
+		(asOf, stopped) = (was?.list, was?.sessions ?? [:])
 		let kept = copy.startingNotes()
 		notes = kept.map(\.note)
 		noted = Dictionary(kept.map { ($0.note.pid, $0.bytes) }, uniquingKeysWith: { _, last in last })
@@ -155,9 +163,18 @@ public final class Remote {
 	/// How a session stands to what it is now. One that ended is what it was.
 	public func freshness(of session: Session) -> Freshness {
 		if session.hasEnded { return .live }
-		return state == .online && session.isCurrent ? answering : .catchingUp(asOf: session.asOf)
+		return state == .online && session.showsNow ? answering : .catchingUp(asOf: session.asOf)
 	}
 	private var answering: Freshness { silentSince.map(Freshness.silent) ?? .live }
+
+	/// The computer goes on without telling of a session: `tell` says why to the core. It was live until it was heard last.
+	private func stops(_ session: Session, _ tell: (Conversation) -> Void) {
+		if session.isCurrent {
+			session.asOf = heardAt
+			if let id = session.sessionId { stopped[id] = heardAt }
+		}
+		tell(session.conversation)
+	}
 
 	/// Lets go of the connection. What is on the phone was saved before.
 	public func stop() async { await connection.stop() }
@@ -166,7 +183,11 @@ public final class Remote {
 	public func save() async {
 		for session in Array(open.values) { await session.conversation.caughtUp() }
 		copy.save(sessions: listing.sessions)
-		if isCurrent { copy.save(asOf: heardAt) }
+		if isCurrent {
+			asOf = heardAt
+			for session in open.values where session.isCurrent { if let id = session.sessionId { stopped[id] = heardAt } }
+		}
+		copy.save(asOf: AsOf(list: asOf, sessions: stopped.filter { id, _ in list.values.contains { $0.sessionId == id } }))
 		await copy.flush()
 	}
 	/// The owner is back: what the lock kept closed can be read, and the connection may have died meanwhile.
@@ -411,7 +432,7 @@ public final class Remote {
 			rested.removeAll { $0.sessionId == id }
 			rested = rested.suffix(11) + [session]
 		}
-		session.stops(at: heardAt) { $0.lostConnection() }
+		stops(session) { $0.lostConnection() }
 		await session.conversation.caughtUp()
 		guard open[session.pid] == nil, warmed[session.pid] == nil else {
 			if let opened = open[session.pid] { follow(opened) }
@@ -432,6 +453,7 @@ public final class Remote {
 			return session
 		}
 		let session = Session(pid: pid, sessionId: sessionId, connection: connection, copy: copy)
+		session.asOf = sessionId.flatMap { stopped[$0] }
 		session.folder = list[pid]?.project
 		session.conversation.setTakesMessages(list[pid]?.controllable == true)
 		session.platform.mayFollow = { [weak self, weak session] in
@@ -687,7 +709,7 @@ public final class Remote {
 
 	func receive(_ event: Connection.Event) {
 		switch event {
-		case .state, .problem, .silent: break
+		case .state, .problem, .silent(true): break
 		default: heardAt = .now
 		}
 		switch event {
@@ -706,7 +728,7 @@ public final class Remote {
 			} else {
 				if isCurrent { asOf = heardAt }
 				(isCurrent, silentSince) = (false, nil)
-				for session in followed { session.stops(at: heardAt) { $0.lostConnection() } }
+				for session in followed { stops(session) { $0.lostConnection() } }
 				for screen in screens.values { screen.disconnected() }
 			}
 		case .ready(let ready):
@@ -758,7 +780,7 @@ public final class Remote {
 		case .closed(let pid):
 			// One being warmed hears it too: it is not current, and kept only if it is opened.
 			guard let session = open[pid] ?? warmed[pid] else { return }
-			session.stops(at: heardAt) { $0.interrupted() }
+			stops(session) { $0.interrupted() }
 			// The computer stopped following it: the next follow waits, longer each time unless the session told something
 			// in between. A follow on its way hears it too.
 			session.conversation.refused()

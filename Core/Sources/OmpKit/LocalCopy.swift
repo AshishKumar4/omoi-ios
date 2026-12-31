@@ -93,11 +93,9 @@ struct LocalCopy: Sendable {
 	/// Seconds from opening the app until the PC's list was here, the last ones.
 	func returns() -> [Double] { read("returns") ?? [] }
 	func save(returns: [Double]) { keep(returns, as: "returns") }
-	/// When the list was live last.
-	func asOf() -> Date? { read("as-of") }
-	func save(asOf: Date) { keep(asOf, as: "as-of") }
-	/// When the copy of a conversation was written.
-	func saved(_ sessionId: String) -> Date? { try? file(of: sessionId).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+	/// When the list and each conversation were live last.
+	func asOf() -> Remote.AsOf? { read("as-of") }
+	func save(asOf: Remote.AsOf) { keep(asOf, as: "as-of") }
 	/// The copy of a conversation as it was saved last, also while that is still being written. One the lock keeps
 	/// closed is there, and cannot be read now.
 	func found(_ sessionId: String) -> Found {
