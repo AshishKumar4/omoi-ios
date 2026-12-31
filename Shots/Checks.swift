@@ -891,10 +891,15 @@ import UniformTypeIdentifiers
 			let entry = #"{"type":"message","id":"long-\#(way.count)","timestamp":"2026-12-29T11:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":\#(String(decoding: (try? JSONEncoder().encode(long(70))) ?? Data(), as: UTF8.self))}]}}"#
 			switch way {
 			case "begun anew":
-				remote.demo(11, reply: nil)
-				window.displayIfNeeded()
-				RunLoop.main.run(until: .now + 0.03)
-				remote.demo(11, reply: [(.text, long(74))])
+				// Again and again, for longer than the end takes to be followed.
+				for step in 1...14 {
+					remote.demo(11, reply: nil)
+					window.displayIfNeeded()
+					RunLoop.main.run(until: .now + 0.03)
+					remote.demo(11, reply: [(.text, long(70 + step))])
+					window.displayIfNeeded()
+					RunLoop.main.run(until: .now + 0.03)
+				}
 			case "ended at once":
 				remote.demo(11, written: "[\(entry)]")
 				remote.demo(11, reply: nil)
