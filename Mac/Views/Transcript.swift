@@ -179,6 +179,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var lifted: CGFloat = 0
 	/// The reader's place while the conversation is too short for it.
 	private var wished: Anchor?
+	/// The row the reader saw begin, and where, when they last moved the list.
+	private var place: Anchor?
 	/// The row the reader opened or closed something in, where it stood then, until it has its new height.
 	private var pressed: Anchor?
 	/// Rows that were laid out at another height than the list has for them.
@@ -292,7 +294,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			(pressed, unfit) = (nil, [])
 			(remembered, restored, isFollowing, lifted) = (list?.rows ?? [:], list?.place, list.map { $0.place == nil } ?? true, 0)
 			stays?.invalidate()
-			(wished, stays) = (nil, nil)
+			(wished, place, stays) = (nil, nil, nil)
 			loadingOlder?.cancel()
 			opening = signposts.beginInterval("open", "\(session.entryCount) entries kept")
 		}
@@ -398,7 +400,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// drawn over the others. The row at the top of the sight stays where it is, unless the reader reads the end.
 	private func apply(_ next: [Item]) {
 		// A list made anew goes back to where the reader was.
-		let anchor = isFollowing ? holds : restored ?? holds
+		if let restored, !isFollowing { place = restored }
+		let anchor = holds
 		restored = nil
 		let before = items
 		items = next
@@ -558,7 +561,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			return abs(measure(row) - stands) > 0.5
 		}
 		guard !changed.isEmpty else { return }
-		if opened != nil { pressed = nil }
+		if opened != nil { (pressed, place) = (nil, nil) }
 		still { table.noteHeightOfRows(withIndexesChanged: changed) }
 		settle(anchor)
 		measureSight(anchor)
@@ -840,19 +843,25 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		return (items[row].id, table.rect(ofRow: row).minY - sight.minY)
 	}
 
-	/// What holds the place while the list changes: nothing where the end is followed, which goes to the end instead.
-	private var holds: Anchor? { isFollowing && lifted == 0 ? nil : wished ?? top() }
+	/// What holds the place while the list changes: nothing where the end is followed, which goes to the end instead. It is
+	/// where the reader put the list, until they move it: read anew at each change, what each one rounds would add up.
+	private var holds: Anchor? {
+		guard !isFollowing || lifted > 0 else { return nil }
+		if let wished { return wished }
+		if place == nil { place = top() }
+		return place
+	}
 
 	private func settle(_ anchor: Anchor?) {
 		guard let anchor else { return isFollowing ? toEnd(animated: false) : () }
-		guard let row = items.firstIndex(where: { $0.id == anchor.id }) else { return wished = nil }
-		let place = table.rect(ofRow: row).minY - anchor.offset
+		guard let row = items.firstIndex(where: { $0.id == anchor.id }) else { return (wished, place) = (nil, nil) }
+		let goal = table.rect(ofRow: row).minY - anchor.offset
 		// What was below the reader can go for a moment, as a reply does before its entry comes or as it begins anew: there
 		// is no room for their place then, and they get it back with the room.
 		// By the rows, not the table's own height, which it learns later.
 		let last = max(-contentInsets.top, table.rect(ofRow: items.count - 1).maxY + contentInsets.bottom - contentView.bounds.height)
-		wished = !isFollowing && place > last + 1 ? anchor : nil
-		move(to: min(place, last))
+		wished = !isFollowing && goal > last + 1 ? anchor : nil
+		move(to: min(goal, last))
 	}
 
 	/// Where the sight is at the end.
@@ -936,7 +945,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if table.busy > 0 { return needsLayout = true }
 		guard !isMoving else { return }
 		// First whose move it was: the end, still followed, would take the reader back to it.
-		if isHeld { readerMoved() } else { seen = contentView.bounds.minY }
+		// Moved otherwise, as by a selection dragged past the edge: the reader reads on there.
+		if isHeld { readerMoved() } else { (seen, place) = (contentView.bounds.minY, nil) }
 		measureSight(holds)
 		followAtEnd()
 	}
@@ -993,7 +1003,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard glide == nil else { return }
 		let now = contentView.bounds.minY
 		defer { seen = now }
-		if abs(now - seen) > 0.5 { (wished, pressed) = (nil, nil) }
+		if abs(now - seen) > 0.5 { (wished, place, pressed) = (nil, nil, nil) }
 		if isFollowing {
 			// What comes makes the way to the end longer too: only how far they went themselves counts.
 			lifted = now >= end - 1 ? 0 : max(0, lifted + seen - now)
@@ -1004,7 +1014,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	private func follow(_ follows: Bool) {
-		(isFollowing, lifted, wished) = (follows, 0, nil)
+		(isFollowing, lifted, wished, place) = (follows, 0, nil, nil)
 		tell()
 	}
 
