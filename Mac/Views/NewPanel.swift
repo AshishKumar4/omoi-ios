@@ -126,7 +126,7 @@ struct NewPanel: View {
 						SessionSign(label: OmpKit.Title(start.title, name: start.name, folder: start.name), size: 26)
 						Text(start.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.ink).lineLimit(1)
 						Spacer(minLength: 0)
-						if starting == start.cwd || starting == start.sessionId { ProgressView().controlSize(.small) } else { Text("⌘\(index + 1)").font(.system(size: 11)).foregroundStyle(Color.faint) }
+						if let starting, starting == start.cwd || starting == start.sessionId { ProgressView().controlSize(.small) } else { Text("⌘\(index + 1)").font(.system(size: 11)).foregroundStyle(Color.faint) }
 					}
 					.padding(.horizontal, 8)
 					.frame(height: 40)

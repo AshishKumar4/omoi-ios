@@ -99,9 +99,10 @@ private struct WindowTitle: NSViewRepresentable {
 /// its conversation or terminal, a split, find, its facts and controls. Each says its key.
 ///
 /// It reads nothing that changes, and always has the same items: macOS takes the whole bar apart and builds it anew
-/// when its content is made anew. Each item reads what it shows itself, and shows nothing where there is nothing. The
-/// split, find and the inspector are one item of controls, not a group of items: SwiftUI made the group's items anew
-/// at each switch to another conversation, and the bar laid them out anew, a fifth of a switch.
+/// when its content is made anew. Each item reads what it shows itself, and shows nothing where there is nothing. No item
+/// is a group (ToolbarItemGroup, or a ControlGroup in one): SwiftUI makes a group's items anew whenever the window's
+/// preferences change, as at each switch to another conversation, and the bar lays them out anew, a fifth of a switch
+/// (ToolbarBridge.makeStorage, AppKitToolbarItem.makeGroupItem); an item of its own is updated where it is.
 struct DeskToolbar: ToolbarContent {
 	let desk: Desk
 	let workspace: Workspace
@@ -119,14 +120,12 @@ struct DeskToolbar: ToolbarContent {
 			.sharedBackgroundVisibility(.hidden)
 		ToolbarItem(placement: .primaryAction) { ShownPicker(workspace: workspace, bar: bar) }
 			.sharedBackgroundVisibility(.hidden)
+		ToolbarItem(placement: .primaryAction) { SplitMenu(workspace: workspace) }
 		ToolbarItem(placement: .primaryAction) {
-			ControlGroup {
-				SplitMenu(workspace: workspace)
-				Button { workspace.isFinding = true } label: { Label("Go to", systemImage: "magnifyingglass") }
-					.help("Find and go to anything (⌘K)")
-				InspectorButton(workspace: workspace, bar: bar)
-			}
+			Button { workspace.isFinding = true } label: { Label("Go to", systemImage: "magnifyingglass") }
+				.help("Find and go to anything (⌘K)")
 		}
+		ToolbarItem(placement: .primaryAction) { InspectorButton(workspace: workspace, bar: bar) }
 	}
 }
 
