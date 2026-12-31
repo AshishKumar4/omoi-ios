@@ -302,14 +302,54 @@ public final class Remote {
 		}
 	}
 
+	/// Names a session by hand, as it was when the name was asked for. A session that takes a name live puts it on its
+	/// own title at once, while it shows that conversation still; then its tmux window takes it, an empty one goes back
+	/// to tmux's own naming, and every list follows the window. One of an older omp takes the window's name when it
+	/// starts again; outside tmux it cannot be named.
+	public func name(_ session: HubSession, _ name: String) async throws {
+		let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+		// The session as it is now, while it shows the conversation it was asked about.
+		let shown = { () throws -> HubSession in
+			guard let now = self.list[session.pid], now.sessionId == session.sessionId else { throw Unnamed.moved }
+			return now
+		}
+		guard try terminal(of: shown()) != nil || session.canName else { throw Unnamed.older }
+		if session.canName { try await run(Wire.Command.NameSession(name: name, sessionId: session.sessionId), in: session.pid) }
+		// Where it runs now: naming it may have taken a while.
+		if let window = try terminal(of: shown())?.terminal { _ = try await ask(.rename(window.id, to: name)) }
+	}
+
+	/// Why a session was not named.
+	public enum Unnamed: LocalizedError {
+		/// It shows another conversation than the one it was asked about.
+		case moved
+		/// Of an older omp outside tmux: nothing carries a name for it while it runs.
+		case older
+
+		public var errorDescription: String? {
+			switch self {
+			case .moved: "It shows another conversation now. Rename it again if you want to."
+			case .older: "It runs outside tmux, in an older omp: update omp and start it again to rename it."
+			}
+		}
+	}
+
 	/// Stops what a session does now, on screen or not.
 	public func interrupt(_ pid: Int) async throws {
+		try await run(Wire.Command.Abort(), in: pid)
+	}
+
+	/// Runs a command in a session, on screen or not: one that nothing follows is opened for it, and closed after unless
+	/// it was opened or warmed meanwhile, whose new follow that would end.
+	private func run<Command: WireCommand>(_ command: Command, in pid: Int) async throws {
+		let isFollowed = { self.open[pid] != nil || self.warmed[pid] != nil }
+		let opens = !isFollowed()
 		let result: Result<Void, any Error>
 		do {
-			_ = try await connection.call(Wire.Command.Abort(), in: pid, opens: open[pid] == nil)
+			_ = try await connection.call(command, in: pid, opens: opens)
 			result = .success(())
 		} catch { result = .failure(error) }
-		if open[pid] == nil { await connection.close(pid) }
+		if opens, !isFollowed() { await connection.close(pid) }
 		try result.get()
 	}
 
@@ -688,4 +728,10 @@ public final class Remote {
 			follow(session)
 		}
 	}
+}
+
+extension RecentWork {
+	/// The folders used most, the most used first, named as the sidebar names their sessions: at most nine, one for each
+	/// of ⌘1 to ⌘9.
+	public var starts: [QuickStart] { try! OmoiCore.quickStarts(recent: JSONEncoder().encode(self), most: 9) }
 }

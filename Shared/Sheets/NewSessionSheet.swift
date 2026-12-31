@@ -7,6 +7,8 @@ struct NewSessionSheet: View {
 	let opened: (Int) -> Void
 	@Environment(\.dismiss) private var dismiss
 	@State private var recent = Fetched<RecentWork>()
+	/// The folders used most, read once the recent ones come.
+	@State private var starts: [QuickStart] = []
 	@State private var task = ""
 	@State private var folder: String?
 	@State private var starting: String?
@@ -25,6 +27,7 @@ struct NewSessionSheet: View {
 
 	var body: some View {
 		SheetPage(title: "What should it do?", close: "Cancel") {
+			if !starts.isEmpty { quick }
 			VStack(alignment: .leading, spacing: 16) {
 				TextField("Describe the work, or leave it empty", text: $task, axis: .vertical)
 					.font(.text(19)).lineLimit(3...9).focused($isWriting).accessibilityIdentifier("task")
@@ -78,11 +81,38 @@ struct NewSessionSheet: View {
 		}
 		.scrollDismissesKeyboard(.interactively)
 		.task { await recent.load(.recent, from: remote) }
+		.onChange(of: recent.value, initial: true) { starts = recent.value?.starts ?? [] }
 		.onDisappear { isClosed = true }
 		.alert("Folder on your PC", isPresented: $askingFolder) {
 			TextField("/home/you/project", text: $typedFolder).plainInput()
 			Button("Choose") { folder = typedFolder }.disabled(!typedFolder.hasPrefix("/"))
 			Button("Cancel", role: .cancel) {}
+		}
+	}
+
+	/// The folders used most, as their sessions are named: a touch starts there with what is written, a long one goes on
+	/// with the last conversation there.
+	private var quick: some View {
+		LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+			ForEach(starts, id: \.cwd) { start in
+				Button { Task { await self.start(.start(in: start.cwd), id: start.cwd, then: task) } } label: {
+					HStack(spacing: 10) {
+						SessionSign(label: OmpKit.Title(start.title, name: start.name, folder: start.name), size: 34)
+						Text(start.name).font(.text(15.5, .semibold)).foregroundStyle(Color.ink).lineLimit(1)
+						Spacer(minLength: 0)
+						if starting == start.cwd { ProgressView() }
+					}
+					.padding(8)
+					.background(Color.card, in: .rect(cornerRadius: 14, style: .continuous))
+					.contentShape(.rect)
+				}
+				.buttonStyle(PressDown())
+				.disabled(starting != nil)
+				.contextMenu {
+					Button("New Session in \(start.name)", systemImage: "plus") { Task { await self.start(.start(in: start.cwd), id: start.cwd, then: task) } }
+					if let id = start.sessionId { Button("Continue \(start.name)", systemImage: "arrow.uturn.forward") { Task { await self.start(.start(in: start.cwd, resuming: id), id: id, then: "") } } }
+				}
+			}
 		}
 	}
 

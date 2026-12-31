@@ -1,8 +1,10 @@
+import AppKit
 import OmpKit
 import SwiftUI
 
 /// All that is new, in one small panel: a session of omp or a terminal of its own, in a folder of the computer. The
-/// choice stands first, the one used last on the left; below it the folder, which begins with the folder of what is open,
+/// folders used most stand first, as their sessions are named: a click or ⌘1 to ⌘9 starts a session there, with ⌥ it
+/// goes on with the last conversation there. Then the choice, the one used last on the left; below it the folder, which begins with the folder of what is open,
 /// with recent folders under it, and the computer's own folders as one types (Tab or → goes in, `..` goes up). Return
 /// starts, Esc closes. While the choice has the keyboard, ←/→ change it and what is typed goes to the folder. What a
 /// session can take beyond that (a first message, a conversation to go on with) waits behind one quiet line.
@@ -19,6 +21,8 @@ struct NewPanel: View {
 	@State private var found: [String] = []
 	@State private var chosen: Int?
 	@State private var recent = Fetched<RecentWork>()
+	/// The folders used most, read once the recent ones come.
+	@State private var starts: [QuickStart] = []
 	@State private var showsMore = false
 	@State private var message = ""
 	@State private var starting: String?
@@ -44,6 +48,10 @@ struct NewPanel: View {
 	var body: some View {
 		let rows = rows
 		VStack(alignment: .leading, spacing: 0) {
+			if !starts.isEmpty {
+				quick.padding(12)
+				Divider().opacity(0.4)
+			}
 			choices.padding(12)
 			Divider().opacity(0.4)
 			HStack(spacing: 10) {
@@ -84,7 +92,7 @@ struct NewPanel: View {
 				}
 				Spacer(minLength: 8)
 				if starting != nil { ProgressView().controlSize(.small) }
-				Text("Return starts  ·  Esc closes").font(.system(size: 11.5)).foregroundStyle(Color.faint)
+				Text(starts.isEmpty ? "Return starts  ·  Esc closes" : "⌘1–⌘9 start, ⌥ goes on  ·  Return starts  ·  Esc closes").font(.system(size: 11.5)).foregroundStyle(Color.faint)
 			}
 			.padding(.horizontal, 16)
 			.frame(height: 34)
@@ -95,12 +103,46 @@ struct NewPanel: View {
 		.shadow(color: .black.opacity(0.25), radius: 24, y: 10)
 		.onAppear(perform: begin)
 		.task { if let remote { await recent.load(.recent, from: remote) } }
+		.onChange(of: recent.value, initial: true) { starts = recent.value?.starts ?? [] }
+		.onChange(of: workspace.quickAsked) {
+			guard let asked = workspace.quickAsked else { return }
+			workspace.quickAsked = nil
+			if starts.indices.contains(asked.number - 1) { go(starts[asked.number - 1], continues: asked.continues) }
+		}
 		.task(id: isTyped ? path : nil) { await find() }
 		.onChange(of: path) { _, now in typedUp(now) }
 		.onChange(of: kind) { _, now in lastKind = now }
 	}
 
 	// MARK: The parts
+
+	/// The folders used most, three to a line: a click starts a session there, with ⌥ it goes on with the last
+	/// conversation there.
+	private var quick: some View {
+		LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+			ForEach(Array(starts.enumerated()), id: \.element.cwd) { index, start in
+				Button { go(start, continues: NSEvent.modifierFlags.contains(.option)) } label: {
+					HStack(spacing: 9) {
+						SessionSign(label: OmpKit.Title(start.title, name: start.name, folder: start.name), size: 26)
+						Text(start.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.ink).lineLimit(1)
+						Spacer(minLength: 0)
+						if starting == start.cwd || starting == start.sessionId { ProgressView().controlSize(.small) } else { Text("⌘\(index + 1)").font(.system(size: 11)).foregroundStyle(Color.faint) }
+					}
+					.padding(.horizontal, 8)
+					.frame(height: 40)
+					.background(Color.raised.opacity(0.5), in: .rect(cornerRadius: 9, style: .continuous))
+					.contentShape(.rect)
+				}
+				.buttonStyle(.plain)
+				.disabled(starting != nil)
+				.help("A session in \(remote?.short(start.cwd) ?? start.cwd); with ⌥ it goes on with \(start.title ?? "the last conversation there")")
+				.contextMenu {
+					Button("New Session in \(start.name)") { go(start, continues: false) }
+					if start.sessionId != nil { Button("Continue \(start.name)") { go(start, continues: true) } }
+				}
+			}
+		}
+	}
 
 	/// Session and Terminal, side by side, the one used last first.
 	private var choices: some View {
@@ -296,6 +338,20 @@ struct NewPanel: View {
 				return .terminal(computer: asked.computer, id: started.terminal.id)
 			}
 		case .session: open { remote in try await session(.start(in: folder), in: remote, saying: message) }
+		}
+	}
+
+	/// A session in a folder used most, or its last conversation there; the message written goes to a new one.
+	private func go(_ start: QuickStart, continues: Bool) {
+		guard starting == nil else { return }
+		if continues {
+			guard let id = start.sessionId else {
+				problem = "\(start.name) has no conversation to go on with on \(computer?.name ?? "this computer")."
+				return
+			}
+			open(as: id) { remote in try await session(.start(in: start.cwd, resuming: id), in: remote, saying: "") }
+		} else {
+			open(as: start.cwd) { remote in try await session(.start(in: start.cwd), in: remote, saying: message) }
 		}
 	}
 

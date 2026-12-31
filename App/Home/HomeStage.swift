@@ -19,6 +19,9 @@ struct HomeStage: View {
 	let showUsage: () -> Void
 	@State private var question: Asked?
 	@State private var ending: HubSession?
+	/// The session named anew, and the name typed.
+	@State private var naming: HubSession?
+	@State private var typedName = ""
 	@State private var problem: String?
 	@State private var starting = false
 	/// A folder being typed for a new terminal.
@@ -129,6 +132,11 @@ struct HomeStage: View {
 			.confirmationDialog("End \(ending?.label.name ?? "this session")?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible, presenting: ending) { session in
 				Button("End session", role: .destructive) { if let id = session.sessionId { act { _ = try await remote.ask(.end(session.pid, showing: id)) } } }
 			} message: { _ in Text("It saves first. You can go on with it later from Start something new.") }
+			.alert("Rename \(naming?.label.name ?? "it")", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming) { session in
+				TextField("Its own name", text: $typedName).plainInput()
+				Button("Rename") { act { try await remote.name(session, typedName) } }
+				Button("Cancel", role: .cancel) {}
+			} message: { _ in Text("Its tmux window takes the name too. An empty name gives it back its own.") }
 			.alert("That did not work", isPresented: .constant(problem != nil), presenting: problem) { _ in Button("OK") { problem = nil } } message: { Text($0) }
 			.sensoryFeedback(.selection, trigger: path)
 			.task(id: remote.isCurrent) { if remote.isCurrent { await remote.refreshUsage() } }
@@ -295,6 +303,10 @@ struct HomeStage: View {
 			.contextMenu {
 				Button("Open", systemImage: "bubble.left.and.text.bubble.right") { go(session.pid, agents: false) }
 				if session.runningAgents > 0 { Button("\(session.runningAgents) agents", systemImage: Step.Kind.agent.icon) { go(session.pid, agents: true) } }
+				Button("Rename", systemImage: "pencil") {
+					typedName = session.label.name
+					naming = session
+				}
 				SupervisorMenu(session: session, remote: remote) { problem = $0 }
 				leave(session)
 			}

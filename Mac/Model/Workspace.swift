@@ -159,6 +159,12 @@ indirect enum Arrangement: Codable, Hashable {
 		var kind: NewKind
 		var folder: String?
 	}
+	/// A folder used most that the menu started from the New panel: ⌘1 to ⌘9, with ⌥ to go on with its last conversation.
+	struct QuickAsk: Equatable {
+		var number: Int
+		var continues: Bool
+	}
+	var quickAsked: QuickAsk?
 	/// Each ask gives the keyboard back to the part that has it, after the sidebar or the palette had it: also when
 	/// nothing changed in that part, which therefore would not take it by itself.
 	private(set) var keyboardAsked = 0

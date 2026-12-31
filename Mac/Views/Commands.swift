@@ -96,10 +96,20 @@ struct DeskCommands: Commands {
 			Divider()
 			Button("Next") { workspace?.step(1, in: lineup) }.keyboardShortcut("]", modifiers: [.command, .shift]).disabled(lineup.isEmpty)
 			Button("Previous") { workspace?.step(-1, in: lineup) }.keyboardShortcut("[", modifiers: [.command, .shift]).disabled(lineup.isEmpty)
-			ForEach(1...9, id: \.self) { number in
-				Button(lineup.indices.contains(number - 1) ? lineup[number - 1].name : "Entry \(number)") { entry(number) }
-					.keyboardShortcut(KeyEquivalent(Character("\(number)")))
-					.disabled(!lineup.indices.contains(number - 1))
+			// While the New panel shows, they start in the folders it shows first.
+			if workspace?.creating != nil {
+				ForEach(1...9, id: \.self) { number in
+					Button("Start in Folder \(number)") { workspace?.quickAsked = .init(number: number, continues: false) }
+						.keyboardShortcut(KeyEquivalent(Character("\(number)")))
+					Button("Continue in Folder \(number)") { workspace?.quickAsked = .init(number: number, continues: true) }
+						.keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: [.command, .option])
+				}
+			} else {
+				ForEach(1...9, id: \.self) { number in
+					Button(lineup.indices.contains(number - 1) ? lineup[number - 1].name : "Entry \(number)") { entry(number) }
+						.keyboardShortcut(KeyEquivalent(Character("\(number)")))
+						.disabled(!lineup.indices.contains(number - 1))
+				}
 			}
 			Divider()
 			Button("Part on the Left") { workspace?.go(.left) }.keyboardShortcut(.leftArrow, modifiers: [.command, .option]).disabled((workspace?.parts.count ?? 0) < 2)

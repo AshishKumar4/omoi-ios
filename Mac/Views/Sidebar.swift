@@ -1,3 +1,4 @@
+import AppKit
 import OmpKit
 import SwiftUI
 
@@ -13,6 +14,10 @@ struct Sidebar: View {
 	@FocusState private var hasKeyboard: Bool
 	/// The row the keys move over while the sidebar has them.
 	@State private var cursor: Item?
+	/// The row named anew in place, as it was when asked, and the name typed.
+	@State private var naming: Item?
+	@State private var namingEntry: Lineup.Entry?
+	@State private var typedName = ""
 	@Environment(\.undoManager) private var undoManager
 	@Environment(\.accessibilityReduceMotion) private var still
 
@@ -49,6 +54,8 @@ struct Sidebar: View {
 			.onKeyPress(.downArrow) { move(1, in: lineup) }
 			.onKeyPress(.upArrow) { move(-1, in: lineup) }
 			.onKeyPress(.return) { enter() }
+			// F2 names the chosen row anew, in place.
+			.onKeyPress(KeyEquivalent(Character(UnicodeScalar(NSF2FunctionKey)!))) { cursor.flatMap(lineup.entry(for:)).map(rename) ?? .ignored }
 			// Delete closes the chosen row, with Undo.
 			// Pressed, not held: a held key does not close one row after another.
 			.onKeyPress(.delete, phases: .down) { _ in closeCursor(in: lineup) }
@@ -101,7 +108,10 @@ struct Sidebar: View {
 			VStack(alignment: .leading, spacing: 2) {
 				if isSlim { Spacer().frame(height: 10) } else { title(name, entries.count, color) }
 				ForEach(entries) { entry in
-					EntryRow(entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: entry.computer !== desk.computers.first) {
+					EntryRow(
+						entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: entry.computer !== desk.computers.first,
+						naming: naming.map(entry.matches) == true ? EntryRow.Naming(name: $typedName, done: { give(namingEntry ?? entry, $0) }) : nil
+					) {
 						close(entry)
 					}
 						.swipedAway(workspace.swiped.flatMap { $0.item == entry.item ? $0.amount : nil } ?? 0, what: closeTitle(entry))
@@ -155,6 +165,7 @@ struct Sidebar: View {
 			workspace.split(.down)
 			workspace.open(entry.item)
 		}
+		if !isSlim { Button("Rename…") { _ = rename(entry) } }
 		if case .session(let session) = entry.kind {
 			if entry.computer.terminal(of: session) != nil { Button("Show Its Terminal") { workspace.open(entry.item, terminal: true) } }
 			if session.status == .working, session.controllable {
@@ -165,6 +176,31 @@ struct Sidebar: View {
 		}
 		Divider()
 		Button(closeTitle(entry)) { close(entry) }
+	}
+
+	/// Names a row anew in place: Return names it, an empty name gives it back its own, Esc leaves it.
+	private func rename(_ entry: Lineup.Entry) -> KeyPress.Result {
+		guard !isSlim else { return .ignored }
+		typedName = entry.name
+		naming = entry.item
+		namingEntry = entry
+		return .handled
+	}
+
+	/// A session by its window and, where it can, itself; a terminal by its window.
+	private func give(_ entry: Lineup.Entry, _ named: String?) {
+		naming = nil
+		namingEntry = nil
+		guard let named, named != entry.name else { return }
+		let remote = entry.computer.remote
+		Task {
+			do {
+				switch entry.kind {
+				case .session(let session): try await remote.name(session, named)
+				case .terminal(let terminal): _ = try await remote.ask(.rename(terminal.id, to: named.trimmingCharacters(in: .whitespacesAndNewlines)))
+				}
+			} catch { desk.closing.problem = "\(entry.name) was not renamed: \(error.localizedDescription)" }
+		}
 	}
 
 	private func closeTitle(_ entry: Lineup.Entry) -> String {
@@ -411,9 +447,18 @@ struct EntryRow: View {
 	var hasCursor = false
 	var isSlim = false
 	var showsComputer = false
+	/// Named anew in place.
+	var naming: Naming?
 	/// Closes it, with Undo: the × that the pointer shows.
 	var close: (() -> Void)?
 	@State private var isHovered = false
+	@FocusState private var isNaming: Bool
+
+	/// The name typed in place of its name, and what is done with it: the name on Return, nothing on Esc.
+	struct Naming {
+		var name: Binding<String>
+		var done: (String?) -> Void
+	}
 
 	var body: some View {
 		let color = Color.own(entry.name)
@@ -439,7 +484,23 @@ struct EntryRow: View {
 			tile
 			VStack(alignment: .leading, spacing: 2) {
 				HStack(alignment: .firstTextBaseline, spacing: 5) {
-					Text(entry.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(isAsking ? Color.attention : .ink).lineLimit(1)
+					if let naming {
+						TextField("Its own name", text: naming.name)
+							.textFieldStyle(.plain)
+							.font(.system(size: 13, weight: .semibold))
+							.focused($isNaming)
+							.onAppear { isNaming = true }
+							.onSubmit { naming.done(naming.name.wrappedValue) }
+							.onKeyPress(.escape) {
+								naming.done(nil)
+								return .handled
+							}
+							// Clicked away, it stays as it was.
+							.onChange(of: isNaming) { if !isNaming { naming.done(nil) } }
+							.help("Return names it; an empty name gives it back its own. Esc leaves it.")
+					} else {
+						Text(entry.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(isAsking ? Color.attention : .ink).lineLimit(1)
+					}
 					// The rows of the first computer have no tag; those of the others a small one with its name.
 					if showsComputer {
 						Text(entry.computer.name)
