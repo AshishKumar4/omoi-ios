@@ -383,7 +383,8 @@ private struct SessionRow: View {
 		let label = session.label
 		let color = Color.own(label.name)
 		let (isNew, hasReplied) = (row?.sign == .new, row?.section == .replied)
-		let isWorking = session.status == .working && !hasReplied
+		// Its agents and its commands work on after its own turn, as the core lists it.
+		let isWorking = row.map { $0.section == .working } ?? (session.status == .working)
 		HStack(alignment: .top, spacing: 12) {
 			SessionSign(label: label, size: 42)
 			VStack(alignment: .leading, spacing: 3) {
@@ -399,7 +400,7 @@ private struct SessionRow: View {
 				if isWorking {
 					HStack(alignment: .firstTextBaseline, spacing: 7) {
 						Image(systemName: session.signIcon).font(.system(size: 11, weight: .bold)).foregroundStyle(session.signColor).frame(width: 15)
-						Shimmer { Text(session.line ?? "Working").font(.text(14, .medium)).foregroundStyle(Color.ink) }
+						Shimmer { Text(row?.quiet ?? session.line ?? "Working").font(.text(14, .medium)).foregroundStyle(Color.ink) }
 					}
 				} else if hasReplied, let row {
 					Text(row.quiet).font(.text(14)).foregroundStyle(Color.ink).lineLimit(2)
