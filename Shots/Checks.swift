@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), everyOneIsListed(), anAnswerIsToldOnce()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -1375,6 +1375,62 @@ import UniformTypeIdentifiers
 		if let shown = list, abs(shown.frame.width - (shown.superview?.bounds.width ?? 0)) > 1 { moved.append("the list is \(Int(shown.frame.width)) wide in \(Int(shown.superview?.bounds.width ?? 0))") }
 		guard moved.isEmpty else { return fail("switch", "\(moved.count) moves; \(moved.prefix(3).joined(separator: "; "))") }
 		print("check switch: ok")
+		return true
+	}
+
+	/// Dark turns light while one conversation shows and another waits out of sight: both look as if they were opened in
+	/// that light, letter for letter.
+	private static func theLightChanges() -> Bool {
+		let said = """
+			## What I found\n\nThe pool starts **once for each file**. See `pool.ts` and [the docs](https://example.com):\n\n- one\n- *two* of them\n\n1. Create it\n\n> A pool holds its workers.\n\n```ts\nexport const pool = createPool({ size: 4 }); // the only one\n```\n\n| File | Before |\n| --- | --- |\n| `a.ts` | 41 s |
+			"""
+		let entries = { (prefix: String) in
+			"[" + ["user", "assistant"].map { role in #"{"type":"message","id":"\#(prefix)\#(role)","timestamp":"2026-12-29T10:00:00Z","message":{"role":"\#(role)","stopReason":"stop","content":[{"type":"text","text":"\#(said.replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n"))"}]}}"# }.joined(separator: ",") + "]"
+		}
+		func pictures(from first: NSAppearance.Name) -> [NSBitmapImageRep]? {
+			let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link(conversations: true) })
+			let status = #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#
+			for (pid, prefix) in [(11, "a"), (12, "b")] { remote.demo(pid, conversation: "s\(pid)", entries: entries(prefix), status: status, reply: nil, tools: [:], hasMore: false) }
+			let computer = Computer(.here, remote: remote)
+			Task { await remote.start() }
+			let workspace = Workspace()
+			let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+			let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+			window.isReleasedWhenClosed = false
+			window.contentView = host
+			defer { window.close() }
+			func picture() -> NSBitmapImageRep? {
+				host.descendants(TranscriptView.self).first { !$0.isHiddenOrHasHiddenAncestor }.flatMap(cachedPicture)
+			}
+			window.appearance = NSAppearance(named: first)
+			for pid in [11, 12] {
+				workspace.open(.session(computer: computer.id, conversation: nil, pid: pid))
+				settle(window)
+				settle(window)
+				_ = picture()
+			}
+			window.appearance = NSAppearance(named: .aqua)
+			settle(window)
+			guard let shown = picture() else { return nil }
+			workspace.open(.session(computer: computer.id, conversation: nil, pid: 11))
+			settle(window)
+			return picture().map { [shown, $0] }
+		}
+		guard let turned = pictures(from: .darkAqua), let fresh = pictures(from: .aqua) else { return fail("light", "no conversation shows") }
+		for (what, turned, fresh) in [("the one that showed", turned[0], fresh[0]), ("the one out of sight", turned[1], fresh[1])] {
+			guard turned.pixelsWide == fresh.pixelsWide, turned.pixelsHigh == fresh.pixelsHigh else { return fail("light", "\(what) has another size") }
+			var (other, inked) = (0, 0)
+			for y in stride(from: 0, to: fresh.pixelsHigh, by: 3) {
+				for x in stride(from: 0, to: fresh.pixelsWide, by: 3) {
+					guard let now = turned.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), let wanted = fresh.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+					if wanted.alphaComponent > 0.5 { inked += 1 }
+					if abs(now.redComponent - wanted.redComponent) + abs(now.greenComponent - wanted.greenComponent) + abs(now.blueComponent - wanted.blueComponent) + abs(now.alphaComponent - wanted.alphaComponent) > 0.2 { other += 1 }
+				}
+			}
+			guard inked > 500 else { return fail("light", "\(what) drew only \(inked) points") }
+			if other > inked / 200 { return fail("light", "\(what) kept the colors of the dark in \(other) of \(inked) points") }
+		}
+		print("check light: ok")
 		return true
 	}
 
