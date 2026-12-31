@@ -13,7 +13,6 @@ import SwiftUI
 		var line: String?
 		var help = ""
 		var hasSession = false
-		var isWorking = false
 		/// It shows a session that runs in a terminal.
 		var hasTerminal = false
 		var showsTerminal = false
@@ -26,7 +25,6 @@ import SwiftUI
 	private(set) var line: String?
 	private(set) var help = ""
 	private(set) var hasSession = false
-	private(set) var isWorking = false
 	private(set) var hasTerminal = false
 	private(set) var showsTerminal = false
 	private(set) var canGoBack = false
@@ -47,7 +45,6 @@ import SwiftUI
 		set(\.line, facts.line)
 		set(\.help, facts.help)
 		set(\.hasSession, facts.hasSession)
-		set(\.isWorking, facts.isWorking)
 		set(\.hasTerminal, facts.hasTerminal)
 		set(\.showsTerminal, facts.showsTerminal)
 		set(\.canGoBack, facts.canGoBack)
@@ -72,7 +69,7 @@ struct BarTeller: View {
 		let row = focus.session
 		return WindowFacts.Facts(
 			title: focus.title, detail: focus.detail, line: row.flatMap(SessionFacts.line(of:)), help: row.map(SessionFacts.help(of:)) ?? "",
-			hasSession: row != nil, isWorking: row?.status == .working,
+			hasSession: row != nil,
 			hasTerminal: row.map { focus.item?.agent == nil && focus.computer?.terminal(of: $0) != nil } ?? false,
 			showsTerminal: workspace.showing?.showsTerminal == true, canGoBack: workspace.canGoBack, canGoForward: workspace.canGoForward)
 	}
@@ -118,8 +115,6 @@ struct DeskToolbar: ToolbarContent {
 		ToolbarSpacer(.flexible)
 		ToolbarItem(placement: .primaryAction) { SessionFacts(bar: bar) }
 			.sharedBackgroundVisibility(.hidden)
-		ToolbarItem(placement: .primaryAction) { StopButton(desk: desk, workspace: workspace, bar: bar) }
-			.sharedBackgroundVisibility(.hidden)
 		ToolbarItem(placement: .primaryAction) { ShownPicker(workspace: workspace, bar: bar) }
 			.sharedBackgroundVisibility(.hidden)
 		ToolbarItemGroup(placement: .primaryAction) {
@@ -154,22 +149,6 @@ private struct WayButtons: View {
 				.help("Forward (⌘])")
 		}
 		.controlGroupStyle(.navigation)
-	}
-}
-
-private struct StopButton: View {
-	let desk: Desk
-	let workspace: Workspace
-	let bar: WindowFacts
-
-	var body: some View {
-		if bar.isWorking {
-			Button { Focus(desk: desk, workspace: workspace).stop() } label: { Label("Stop", systemImage: "stop.circle") }
-				.labelStyle(.iconOnly)
-				.buttonStyle(.glass)
-				.buttonBorderShape(.circle)
-				.help("Stop what it does (⌘.)")
-		}
 	}
 }
 

@@ -41,7 +41,8 @@ struct Bar: View {
 }
 
 extension HubSession {
-	var kind: Step.Kind { Step.Kind(tool: doing ?? "") }
+	/// What works now: its own turn's tool, else its agents, else its commands.
+	var kind: Step.Kind { Step.Kind(tool: doing ?? (status == .working ? "" : runningAgents > 0 ? "task" : "bash")) }
 	var signIcon: String { doing == "thinking" ? "sparkles" : doing == "writing" ? "text.alignleft" : kind.icon }
 	@MainActor var signColor: Color { doing == "thinking" ? .of(.magenta2) : doing == "writing" ? .accent : kind.color }
 }

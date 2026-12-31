@@ -131,7 +131,8 @@ struct Composer: View {
 					.buttonStyle(.plain)
 					.help("Session controls")
 				}
-				if isWorking, isEmpty {
+				// Also while a draft is written: the toolbar has no Stop.
+				if isWorking {
 					Button("Stop", systemImage: "stop.fill") {
 						stopping = true
 						Task {
