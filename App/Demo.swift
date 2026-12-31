@@ -3,8 +3,8 @@
 	import OmpRpc
 	import SwiftUI
 
-	/// One state of the design, chosen with OMP_DEMO: home, chat, replied, text, think, done, open, island; terminals, terminal,
-	/// terminal-wide, terminal-panes, terminal-top.
+	/// One state of the design, chosen with OMP_DEMO: home, chat, replied, text, think, done, open, island, new, rename;
+	/// terminals, terminal, terminal-wide, terminal-panes, terminal-top.
 	struct DemoScreen: View {
 		let name: String
 		private let remote: Remote
@@ -39,6 +39,10 @@
 			case "controls": ControlsSheet(remote: remote, session: remote.session(2))
 			case "agents": AgentsScreen(remote: remote, session: remote.session(2), first: nil)
 			case "usage": MainTabs(remote: remote, place: .usage)
+			// What is new, the folders used most first.
+			case "new": NewSessionSheet(remote: remote) { _ in }
+			// A session named anew, by a long touch on it.
+			case "rename": NavigationStack { HomeStage(remote: remote, path: .constant([]), naming: remote.sessions.first { $0.pid == 2 }) {} }
 			case "settings": MainTabs(remote: remote, place: .settings)
 			case "themes": NavigationStack { ThemeGallery() }
 			case "terminals": MainTabs(remote: remote)

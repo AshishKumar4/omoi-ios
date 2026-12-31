@@ -33,9 +33,11 @@ struct HomeStage: View {
 
 	private struct Asked: Identifiable { let id: Int }
 
-	init(remote: Remote, path: Binding<[Stop]>, showUsage: @escaping () -> Void) {
+	/// - Parameter naming: a session it opens naming anew.
+	init(remote: Remote, path: Binding<[Stop]>, naming: HubSession? = nil, showUsage: @escaping () -> Void) {
 		(self.remote, _path, self.showUsage) = (remote, path, showUsage)
 		_closing = State(initialValue: TerminalControl(remote: remote))
+		(_naming, _typedName) = (State(initialValue: naming), State(initialValue: naming?.label.name ?? ""))
 	}
 
 	/// What stands in the list. All of it is one list, so the row of a session that ends its work moves and stays the

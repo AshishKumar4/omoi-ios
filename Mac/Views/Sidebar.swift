@@ -15,7 +15,6 @@ struct Sidebar: View {
 	/// The row the keys move over while the sidebar has them.
 	@State private var cursor: Item?
 	/// The row named anew in place, as it was when asked, and the name typed.
-	@State private var naming: Item?
 	@State private var namingEntry: Lineup.Entry?
 	@State private var typedName = ""
 	@Environment(\.undoManager) private var undoManager
@@ -65,6 +64,7 @@ struct Sidebar: View {
 				if !hasKeyboard { workspace.preview = nil }
 			}
 			.onChange(of: workspace.sidebarAsked) { hasKeyboard = true }
+			.onChange(of: workspace.naming, initial: true) { beginNaming(in: lineup) }
 			.onAppear { workspace.closesRow = { item in if let entry = Lineup(workspace.computers(in: desk)).entry(for: item) { close(entry) } } }
 			if !isSlim, let computer = desk.computer(workspace.focusedComputer(in: desk)) ?? desk.computers.first {
 				// All of the accounts, a click away.
@@ -110,7 +110,7 @@ struct Sidebar: View {
 				ForEach(entries) { entry in
 					EntryRow(
 						entry: entry, place: place(of: entry), hasCursor: hasKeyboard && cursor.map(entry.matches) == true, isSlim: isSlim, showsComputer: entry.computer !== desk.computers.first,
-						naming: naming.map(entry.matches) == true ? EntryRow.Naming(name: $typedName, done: { give(namingEntry ?? entry, $0) }) : nil
+						naming: workspace.naming.map(entry.matches) == true ? EntryRow.Naming(name: $typedName, done: { give(namingEntry ?? entry, $0) }) : nil
 					) {
 						close(entry)
 					}
@@ -181,15 +181,19 @@ struct Sidebar: View {
 	/// Names a row anew in place: Return names it, an empty name gives it back its own, Esc leaves it.
 	private func rename(_ entry: Lineup.Entry) -> KeyPress.Result {
 		guard !isSlim else { return .ignored }
-		typedName = entry.name
-		naming = entry.item
-		namingEntry = entry
+		workspace.naming = entry.item
 		return .handled
+	}
+
+	/// The row as it was when naming it began, and its name in the field.
+	private func beginNaming(in lineup: Lineup) {
+		namingEntry = workspace.naming.flatMap(lineup.entry(for:))
+		if let namingEntry { typedName = namingEntry.name }
 	}
 
 	/// A session by its window and, where it can, itself; a terminal by its window.
 	private func give(_ entry: Lineup.Entry, _ named: String?) {
-		naming = nil
+		workspace.naming = nil
 		namingEntry = nil
 		guard let named, named != entry.name else { return }
 		let remote = entry.computer.remote
