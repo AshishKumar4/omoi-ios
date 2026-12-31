@@ -37,10 +37,23 @@ import OmpKit
 
 	var all: [Entry] { needsYou + working + ready + terminals }
 
+	/// The core's rows of these computers, by the computers, with the listings they were made of: the lineup is read by
+	/// every view that shows or acts on the list, many times for each change of it, and the list changes with every
+	/// status of a working session.
+	private static var made: [[ObjectIdentifier]: (listings: [Listing], rows: [Listed])] = [:]
+
 	/// The rows and their order are the shared core's, of all computers at once: section by section, computer by
 	/// computer, the questions across them by how long they waited; a window with a session in it is that session.
 	init(_ computers: [Computer]) {
-		for row in try! list(computers: computers.map(\.remote.listing)) {
+		let (key, listings) = (computers.map(ObjectIdentifier.init), computers.map(\.remote.listing))
+		let rows: [Listed]
+		if let made = Self.made[key], made.listings == listings {
+			rows = made.rows
+		} else {
+			rows = try! list(computers: listings)
+			Self.made[key] = (listings, rows)
+		}
+		for row in rows {
 			let computer = computers[Int(row.computer)]
 			let kind: Entry.Kind? =
 				if row.section == .terminals { computer.remote.terminal(of: row).map { .terminal($0) } } else { computer.remote.session(of: row).map { .session($0) } }

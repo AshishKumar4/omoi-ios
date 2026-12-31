@@ -29,8 +29,12 @@ public final class Remote {
 	public private(set) var seen: [String: Double] {
 		didSet { relist() }
 	}
-	public internal(set) var sessions: [HubSession] = [] {
-		didSet { relist() }
+	/// Replaced whole only through `show(_:)`, which keeps `list` with them.
+	public private(set) var sessions: [HubSession] = [] {
+		didSet {
+			listing.sessions = try! JSONEncoder().encode(sessions)
+			relist()
+		}
 	}
 	/// What this computer lists, in the one order of every client, as the shared core makes it.
 	public private(set) var listed: [Listed] = []
@@ -52,6 +56,7 @@ public final class Remote {
 	var terminalList: [String: Terminal] = [:] {
 		didSet {
 			terminals = Array(terminalList.values)
+			listing.terminals = try! JSONEncoder().encode(terminals)
 			relist()
 		}
 	}
@@ -131,7 +136,7 @@ public final class Remote {
 	/// user sent is kept the moment it is sent.
 	public func save() async {
 		for session in Array(open.values) { await session.conversation.caughtUp() }
-		copy.save(sessions)
+		copy.save(sessions: listing.sessions)
 		await copy.flush()
 	}
 	/// The owner is back: what the lock kept closed can be read, and the connection may have died meanwhile.
@@ -203,11 +208,10 @@ public final class Remote {
 	/// The window of a row of the list: the terminal it is, or the one a session runs in.
 	public func terminal(of row: Listed) -> Terminal? { row.window.flatMap { terminalList[$0] } }
 
-	/// The list made again from what changed. Swift encodes the hub's own records here, which the core reads as it reads
-	/// the hub: they always read.
+	/// The list made again from what changed. Swift encodes the hub's own records where they change (`sessions`,
+	/// `terminalList`), which the core reads as it reads the hub: they always read.
 	private func relist() {
-		let encoder = JSONEncoder()
-		listing = Listing(sessions: try! encoder.encode(sessions), terminals: try! encoder.encode(terminals), home: home, seen: seen)
+		(listing.home, listing.seen) = (home, seen)
 		listed = try! OmoiCore.list(computers: [listing])
 	}
 
@@ -447,7 +451,8 @@ public final class Remote {
 		copy.remove()
 	}
 
-	private func show(_ sessions: [HubSession]) {
+	/// The sessions anew, and `list`, their index by process, with them: the rows of the list are looked up there.
+	func show(_ sessions: [HubSession]) {
 		list = Dictionary(sessions.map { ($0.pid, $0) }, uniquingKeysWith: { _, last in last })
 		self.sessions = sessions
 	}
@@ -606,8 +611,9 @@ public final class Remote {
 		case .signIn(let frame): signIns[frame.signIn, default: []].append(frame.step)
 		case .sessions(let change):
 			if let theme = change.theme { self.theme = theme }
-			change.apply(to: &list)
-			sessions = list.values.sorted { ($0.since, $0.pid) > ($1.since, $1.pid) }
+			var next = list
+			change.apply(to: &next)
+			show(next.values.sorted { ($0.since, $0.pid) > ($1.since, $1.pid) })
 			// A number used again by another conversation is that one's: the session asked for by it is its own.
 			for (pid, next) in successors where list[pid].map({ $0.sessionId != next.conversation }) == true { successors[pid] = nil }
 			let isFirst = !isCurrent
@@ -634,7 +640,7 @@ public final class Remote {
 			// Once the open ones are where their conversations run now: one resumed in another process is not begun again there.
 			if isFirst { warm() }
 			deliverWaiting()
-			copy.save(sessions)
+			copy.save(sessions: listing.sessions)
 		// What comes after a snapshot is for the session being brought up to date as well.
 		case .message(let pid, let message): (open[pid] ?? warmed[pid])?.conversation.read(message)
 		case .answered(let answered): answered()
