@@ -140,6 +140,8 @@ struct PartPane: View {
 		ZStack {
 			// Always there, also while something else shows: it keeps the conversations that showed last.
 			Conversations(shown: conversation, part: part.id, workspace: workspace, isFocused: isFocused, keyboardAsked: isFocused ? workspace.keyboardAsked : 0)
+				// They tell this part what they draw: parts that change places take none of another's.
+				.id(part.id)
 			if conversation == nil { others }
 		}
 	}

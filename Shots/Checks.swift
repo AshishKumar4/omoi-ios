@@ -553,6 +553,25 @@ import UniformTypeIdentifiers
 		if desk.closing.pending.map(\.what) != [.session(pid: 200, sessionId: "A")] { failed.append("File > End Session closed \(desk.closing.pending.map(\.what))") }
 		desk.closing.cancelAll()
 		settle(window)
+
+		// Two parts change places, each with a conversation the other showed before: each tells what it draws itself.
+		link.push(#"{"t":"sessions","sessions":[\#(row(100, "B")),\#(row(200, "A")),\#(row(300, "C"))]}"#)
+		workspace.split(.across)
+		settle(window)
+		let (left, right) = (workspace.parts[0].id, workspace.parts[1].id)
+		for (part, pid, id) in [(left, 100, "B"), (left, 300, "C"), (right, 200, "A"), (right, 100, "B"), (left, 200, "A")] {
+			workspace.enter(part)
+			workspace.open(.session(computer: computer.id, conversation: id, pid: pid))
+			settle(window)
+		}
+		workspace.enter(right)
+		workspace.arrange(.two)
+		settle(window)
+		if workspace.parts.map(\.id) != [right, left] { failed.append("the parts did not change places") }
+		for (part, what) in [(right, Closing.What.session(pid: 100, sessionId: "B")), (left, .session(pid: 200, sessionId: "A"))] {
+			let drawn = workspace.drawn[part]?.session?.what
+			if drawn != what { failed.append("the \(part == right ? "right" : "left") part, moved, is said to draw \(String(describing: drawn)), not \(what)") }
+		}
 		guard failed.isEmpty else { return fail("drawn", failed.joined(separator: "; ")) }
 		print("check drawn: ok")
 		return true
