@@ -114,6 +114,8 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	private let container = NSTextContainer(size: .zero)
 	/// The width it was laid out for.
 	private var laid: CGFloat = -1
+	/// Dark or light, as its lines were drawn.
+	private var drawnIn: NSAppearance.Name?
 
 	override init(frame: NSRect) {
 		super.init(frame: frame)
@@ -185,8 +187,20 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 
 	// MARK: Drawing
 
+	/// A line keeps the colors it was first drawn in: in another light it is laid out anew.
+	override func viewDidChangeEffectiveAppearance() {
+		super.viewDidChangeEffectiveAppearance()
+		guard let drawnIn, drawnIn != light else { return }
+		content.attributedString = text
+		(self.drawnIn, laid) = (nil, -1)
+		needsDisplay = true
+	}
+
+	private var light: NSAppearance.Name? { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) }
+
 	override func draw(_ dirty: NSRect) {
 		guard let context = NSGraphicsContext.current?.cgContext else { return }
+		drawnIn = light
 		layNow()
 		for (range, color) in selecting?.paint(of: key) ?? [] {
 			color.setFill()
