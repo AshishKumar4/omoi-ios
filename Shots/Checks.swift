@@ -1387,6 +1387,8 @@ import UniformTypeIdentifiers
 		let entries = { (prefix: String) in
 			"[" + ["user", "assistant"].map { role in #"{"type":"message","id":"\#(prefix)\#(role)","timestamp":"2026-12-29T10:00:00Z","message":{"role":"\#(role)","stopReason":"stop","content":[{"type":"text","text":"\#(said.replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n"))"}]}}"# }.joined(separator: ",") + "]"
 		}
+		/// The light of each view from a text up to the window, for when they do not agree.
+		var lights: [String] = []
 		func pictures(from first: NSAppearance.Name) -> [NSBitmapImageRep]? {
 			let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link(conversations: true) })
 			let status = #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#
@@ -1398,6 +1400,8 @@ import UniformTypeIdentifiers
 			let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 			window.isReleasedWhenClosed = false
 			window.contentView = host
+			// On screen, as the user's: AppKit tells the views of a window that never showed of no other light.
+			window.orderFrontRegardless()
 			defer { window.close() }
 			func picture() -> NSBitmapImageRep? {
 				host.descendants(TranscriptView.self).first { !$0.isHiddenOrHasHiddenAncestor }.flatMap(cachedPicture)
@@ -1412,11 +1416,15 @@ import UniformTypeIdentifiers
 			window.appearance = NSAppearance(named: .aqua)
 			settle(window)
 			guard let shown = picture() else { return nil }
+			lights = sequence(first: host.descendants(PieceView.self).first { !$0.isHiddenOrHasHiddenAncestor } as NSView?, next: { $0?.superview }).compactMap { $0 }
+				.map { "\(type(of: $0)) \($0.effectiveAppearance.name.rawValue)\($0.appearance == nil ? "" : ", its own")" }
 			workspace.open(.session(computer: computer.id, conversation: nil, pid: 11))
 			settle(window)
 			return picture().map { [shown, $0] }
 		}
-		guard let turned = pictures(from: .darkAqua), let fresh = pictures(from: .aqua) else { return fail("light", "no conversation shows") }
+		guard let turned = pictures(from: .darkAqua) else { return fail("light", "no conversation shows") }
+		let after = lights
+		guard let fresh = pictures(from: .aqua) else { return fail("light", "no conversation shows") }
 		for (what, turned, fresh) in [("the one that showed", turned[0], fresh[0]), ("the one out of sight", turned[1], fresh[1])] {
 			guard turned.pixelsWide == fresh.pixelsWide, turned.pixelsHigh == fresh.pixelsHigh else { return fail("light", "\(what) has another size") }
 			var (other, inked) = (0, 0)
@@ -1432,7 +1440,7 @@ import UniformTypeIdentifiers
 				for (picture, name) in [(turned, "light-turned"), (fresh, "light-fresh")] {
 					try? picture.representation(using: .png, properties: [:])?.write(to: (Run.folder ?? .temporaryDirectory).appending(path: "\(name).png"))
 				}
-				return fail("light", "\(what) is not as one opened in the light in \(other) points, of \(inked) drawn")
+				return fail("light", "\(what) is not as one opened in the light in \(other) points, of \(inked) drawn: \(after.joined(separator: " < "))")
 			}
 		}
 		print("check light: ok")
