@@ -9,8 +9,6 @@ struct ConversationPane: View {
 	let computer: Computer
 	let session: Session
 	let workspace: Workspace
-	/// This part has the keyboard.
-	let isFocused: Bool
 	@State private var isAtEnd = true
 	@State private var jump = 0
 	@State private var isDropping = false
@@ -102,13 +100,13 @@ struct ConversationPane: View {
 					default: workspace.asking = .controls(computer: computer.id, pid: session.pid)
 					}
 				}
-				if let row, let question = row.question { QuestionCard(computer: computer, pid: row.pid, question: question, isFocused: isFocused) }
+				if let row, let question = row.question { QuestionCard(computer: computer, pid: row.pid, question: question) }
 				let selecting = Selecting.of(conversation, source: "your reply")
 				RemarksBar(remarks: selecting.remarks, send: canWrite ? session.sendsHere : nil).environment(\.selecting, selecting)
 				if row?.controllable == false {
 					Label("Read only. Restart omp in this window to write to it from here.", systemImage: "eye").font(.system(size: 12.5)).foregroundStyle(Color.quiet)
 				} else {
-					Composer(session: session, computer: computer.id, host: Composer.Host(isHere: computer.place == .here, name: computer.name), name: label.name, names: names, isFocused: isFocused && row?.question == nil) {
+					Composer(session: session, computer: computer.id, host: Composer.Host(isHere: computer.place == .here, name: computer.name), name: label.name, names: names, yieldsKeyboard: row?.question != nil) {
 						workspace.asking = .controls(computer: computer.id, pid: session.pid)
 					}
 				}

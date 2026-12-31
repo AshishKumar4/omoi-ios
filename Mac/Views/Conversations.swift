@@ -46,7 +46,10 @@ struct ConversationKey: Equatable {
 	/// Tells the menus what the part draws, this view among those it has.
 	fileprivate let draws: (Closing.What?) -> Void
 	fileprivate(set) var isShown = false
-	private(set) var isFocused = false
+	/// Its part has the keyboard.
+	private var isFocused = false
+	/// It shows, in the part with the keyboard.
+	var hasFocus: Bool { isShown && isFocused }
 	private(set) var keyboardAsked = 0
 	private(set) var activeState = ControlActiveState.inactive
 	/// Until it is opened, a moment after it shows, the same one as it was left, not an empty part.
@@ -191,14 +194,15 @@ private struct OpenConversation: View {
 	var body: some View {
 		Group {
 			if let session = conversation.session {
-				ConversationPane(computer: conversation.key.computer, session: session, workspace: workspace, isFocused: conversation.isShown && conversation.isFocused)
+				ConversationPane(computer: conversation.key.computer, session: session, workspace: workspace)
 					// Let go meanwhile and opened again, it is another object: nothing of the old one stays.
 					.id(ObjectIdentifier(session))
 					.background { ReadsReplies(remote: conversation.key.computer.remote, pid: session.pid) { !conversation.isShown || workspace.preview != nil } }
 			} else { Color.page }
 		}
-		.environment(\.isShown, conversation.isShown)
-		.environment(\.keyboardAsked, conversation.isShown && conversation.isFocused ? conversation.keyboardAsked : 0)
+		// The object, not its facts: one that changes in the environment has every view below look at it.
+		.environment(\.kept, conversation)
+		.environment(\.keyboardAsked, conversation.keyboardAsked)
 		.environment(\.controlActiveState, conversation.activeState)
 		.onChange(of: drawn, initial: true) { _, now in conversation.draws(now) }
 	}
@@ -210,6 +214,6 @@ private extension Look {
 }
 
 extension EnvironmentValues {
-	/// False in a conversation that waits out of sight for the next visit.
-	@Entry var isShown = true
+	/// The conversation a view is in, which knows whether it shows and has the keyboard.
+	@Entry var kept: KeptConversation?
 }

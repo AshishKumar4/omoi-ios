@@ -5,6 +5,7 @@ import SwiftUI
 struct DeskWindow: View {
 	let desk: Desk
 	@State private var workspace: Workspace
+	@State private var bar = Bar()
 	/// What this window showed, for when the app starts again.
 	@SceneStorage("workspace") private var saved: Data?
 	@State private var hasRestored = false
@@ -39,7 +40,10 @@ struct DeskWindow: View {
 		.animation(still ? nil : .smooth(duration: 0.2), value: sidebar)
 		.background(Color.card)
 		.frame(minWidth: 640, minHeight: 420)
-		.onGeometryChange(for: CGSize.self) { $0.size } action: { content = $0 }
+		.onGeometryChange(for: CGSize.self) { $0.size } action: {
+			content = $0
+			bar.fit($0.width)
+		}
 		.overlay {
 			if workspace.isFinding {
 				// A click beside the palette closes it, as Esc does.
@@ -55,11 +59,10 @@ struct DeskWindow: View {
 			Asked(asking: asking, desk: desk, workspace: workspace).frame(width: size.width, height: size.height)
 		}
 		.overlay(alignment: .bottom) { ClosingBar(closing: desk.closing) }
-		.toolbar { DeskToolbar(desk: desk, workspace: workspace) }
+		.toolbar { DeskToolbar(desk: desk, workspace: workspace, bar: bar) }
 		.background { NavigationInput(workspace: workspace) }
 		.focusedSceneValue(\.workspace, workspace)
-		// The toolbar has its own line with the project beside it.
-		.background { WindowTitle(desk: desk, workspace: workspace) }
+		.background { BarTeller(desk: desk, workspace: workspace, bar: bar) }
 		.onAppear(perform: restore)
 		.onChange(of: desk.asked, initial: true) { _, asked in
 			guard let asked else { return }

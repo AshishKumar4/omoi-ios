@@ -24,7 +24,8 @@ struct Composer: View {
 	let name: String
 	/// Names that dictation spells as they are written here.
 	let names: () -> [String]
-	let isFocused: Bool
+	/// A question above it has the keyboard.
+	let yieldsKeyboard: Bool
 	let controls: () -> Void
 	private let drafts = Drafts.shared
 	@State private var commands: [Wire.AvailableSlashCommand] = []
@@ -42,7 +43,7 @@ struct Composer: View {
 	@FocusState private var hasKeyboard: Bool
 	@Environment(\.takesKeyboard) private var takesKeyboard
 	@Environment(\.keyboardAsked) private var keyboardAsked
-	@Environment(\.isShown) private var isShown
+	@Environment(\.kept) private var kept
 
 	/// The draft shown here: that of the conversation, or of the process while it has none yet.
 	private var key: String { Drafts.key(computer: computer, session: session) }
@@ -53,6 +54,8 @@ struct Composer: View {
 	/// The draft shown here, as the place where something that takes time begins.
 	private var here: Origin { Origin(computer: computer, session: session) }
 
+	private var isShown: Bool { kept?.isShown == true }
+	private var isFocused: Bool { !yieldsKeyboard && kept?.hasFocus == true }
 	private var isWorking: Bool { session.status.working == true && session.isCurrent }
 	private var isEmpty: Bool { pictures.isEmpty && text.allSatisfy(\.isWhitespace) }
 

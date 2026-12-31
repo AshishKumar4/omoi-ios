@@ -7,7 +7,6 @@ struct QuestionCard: View {
 	let computer: Computer
 	let pid: Int
 	let question: Question
-	let isFocused: Bool
 	@State private var choices: [String: Set<String>] = [:]
 	@State private var texts: [String: String] = [:]
 	@State private var sending = false
@@ -17,11 +16,13 @@ struct QuestionCard: View {
 	/// The height all of it needs: a number picks an answer only while every answer is in sight.
 	@State private var height: CGFloat = 0
 	@FocusState private var hasKeyboard: Bool
+	@Environment(\.kept) private var kept
 	@Environment(\.takesKeyboard) private var takesKeyboard
 	@Environment(\.keyboardAsked) private var keyboardAsked
 
 	/// The most the question takes of the part; the rest of it scrolls.
 	private static let most: CGFloat = 380
+	private var isFocused: Bool { kept?.hasFocus == true }
 	private var isAllShown: Bool { height <= Self.most }
 
 	/// Nothing is sent that the user did not give for this very question, not even what it presets.

@@ -2,35 +2,131 @@ import AppKit
 import OmpKit
 import SwiftUI
 
+/// What the toolbar and the window's title show of the part with the keyboard. Each item reads its own facts here, and
+/// each fact changes only when it is another: an item made anew, also as it was, has macOS lay out and build up the whole
+/// bar again, which was a fifth of a switch between two sessions.
+@MainActor @Observable final class Bar {
+	struct Facts: Equatable {
+		var title = ""
+		var detail = ""
+		/// Agents, context and cost, and all of it in words.
+		var line: String?
+		var help = ""
+		var hasSession = false
+		var isWorking = false
+		/// It shows a session that runs in a terminal.
+		var hasTerminal = false
+		var showsTerminal = false
+		var canGoBack = false
+		var canGoForward = false
+	}
+
+	private(set) var title = ""
+	private(set) var detail = ""
+	private(set) var line: String?
+	private(set) var help = ""
+	private(set) var hasSession = false
+	private(set) var isWorking = false
+	private(set) var hasTerminal = false
+	private(set) var showsTerminal = false
+	private(set) var canGoBack = false
+	private(set) var canGoForward = false
+	/// The room for the title: a share of the window's, in steps.
+	private(set) var titleWidth: CGFloat = 380
+
+	/// The window has another width.
+	func fit(_ width: CGFloat) {
+		let share = min(520, max(120, (width * 0.3 / 20).rounded(.down) * 20))
+		if titleWidth != share { titleWidth = share }
+	}
+
+	fileprivate func tell(_ facts: Facts) {
+		func set<Fact: Equatable>(_ mine: ReferenceWritableKeyPath<Bar, Fact>, _ fact: Fact) { if self[keyPath: mine] != fact { self[keyPath: mine] = fact } }
+		set(\.title, facts.title)
+		set(\.detail, facts.detail)
+		set(\.line, facts.line)
+		set(\.help, facts.help)
+		set(\.hasSession, facts.hasSession)
+		set(\.isWorking, facts.isWorking)
+		set(\.hasTerminal, facts.hasTerminal)
+		set(\.showsTerminal, facts.showsTerminal)
+		set(\.canGoBack, facts.canGoBack)
+		set(\.canGoForward, facts.canGoForward)
+	}
+}
+
+/// Follows the part with the keyboard for the bar, and gives the window its title, for the Window menu and Mission
+/// Control: a view of its own, so that nothing else is made anew.
+struct BarTeller: View {
+	let desk: Desk
+	let workspace: Workspace
+	let bar: Bar
+
+	var body: some View {
+		let facts = facts
+		WindowTitle(title: facts.title).onChange(of: facts, initial: true) { bar.tell(facts) }
+	}
+
+	private var facts: Bar.Facts {
+		let focus = Focus(desk: desk, workspace: workspace)
+		let row = focus.session
+		return Bar.Facts(
+			title: focus.title, detail: focus.detail, line: row.flatMap(SessionFacts.line(of:)), help: row.map(SessionFacts.help(of:)) ?? "",
+			hasSession: row != nil, isWorking: row?.status == .working,
+			hasTerminal: row.map { focus.item?.agent == nil && focus.computer?.terminal(of: $0) != nil } ?? false,
+			showsTerminal: workspace.showing?.showsTerminal == true, canGoBack: workspace.canGoBack, canGoForward: workspace.canGoForward)
+	}
+
+}
+
+/// The window's title, given to it directly: as SwiftUI's, each new one goes through the whole bar.
+private struct WindowTitle: NSViewRepresentable {
+	let title: String
+
+	func makeNSView(context _: Context) -> Title { Title() }
+	func updateNSView(_ view: Title, context _: Context) { view.shown = title }
+
+	final class Title: NSView {
+		fileprivate var shown = "" {
+			didSet { if window?.title != shown { window?.title = shown } }
+		}
+
+		override func viewDidMoveToWindow() {
+			super.viewDidMoveToWindow()
+			window?.title = shown
+		}
+	}
+}
+
 /// The window's toolbar, the system's own: the sidebar, Back and Forward, and for what the part with the keyboard shows,
 /// its conversation or terminal, a split, find, its facts and controls, and Stop while it works. Each says its key.
 ///
 /// It reads nothing that changes, and always has the same items: macOS takes the whole bar apart and builds it anew
-/// when its content is made anew, which took a third and more of a switch between two sessions. Each item reads what it
-/// shows itself, and shows nothing where there is nothing.
+/// when its content is made anew. Each item reads what it shows itself, and shows nothing where there is nothing.
 struct DeskToolbar: ToolbarContent {
 	let desk: Desk
 	let workspace: Workspace
+	let bar: Bar
 
 	var body: some ToolbarContent {
 		ToolbarItem(placement: .navigation) { SidebarButton(workspace: workspace) }
-		ToolbarItem(placement: .navigation) { WayButtons(workspace: workspace) }
+		ToolbarItem(placement: .navigation) { WayButtons(workspace: workspace, bar: bar) }
 		// Text, not a control: no capsule around it.
-		ToolbarItem(placement: .navigation) { TitleLine(desk: desk, workspace: workspace) }
+		ToolbarItem(placement: .navigation) { TitleLine(bar: bar) }
 			.sharedBackgroundVisibility(.hidden)
 		// The actions stand at the right edge.
 		ToolbarSpacer(.flexible)
-		ToolbarItem(placement: .primaryAction) { SessionFacts(desk: desk, workspace: workspace) }
+		ToolbarItem(placement: .primaryAction) { SessionFacts(bar: bar) }
 			.sharedBackgroundVisibility(.hidden)
-		ToolbarItem(placement: .primaryAction) { StopButton(desk: desk, workspace: workspace) }
+		ToolbarItem(placement: .primaryAction) { StopButton(desk: desk, workspace: workspace, bar: bar) }
 			.sharedBackgroundVisibility(.hidden)
-		ToolbarItem(placement: .primaryAction) { ShownPicker(desk: desk, workspace: workspace) }
+		ToolbarItem(placement: .primaryAction) { ShownPicker(workspace: workspace, bar: bar) }
 			.sharedBackgroundVisibility(.hidden)
 		ToolbarItemGroup(placement: .primaryAction) {
 			SplitMenu(workspace: workspace)
 			Button { workspace.isFinding = true } label: { Label("Go to", systemImage: "magnifyingglass") }
 				.help("Find and go to anything (⌘K)")
-			InspectorButton(desk: desk, workspace: workspace)
+			InspectorButton(workspace: workspace, bar: bar)
 		}
 	}
 }
@@ -46,14 +142,15 @@ private struct SidebarButton: View {
 
 private struct WayButtons: View {
 	let workspace: Workspace
+	let bar: Bar
 
 	var body: some View {
 		ControlGroup {
 			Button { workspace.back() } label: { Label("Back", systemImage: "chevron.left") }
-				.disabled(!workspace.canGoBack)
+				.disabled(!bar.canGoBack)
 				.help("Back (⌘[)")
 			Button { workspace.forward() } label: { Label("Forward", systemImage: "chevron.right") }
-				.disabled(!workspace.canGoForward)
+				.disabled(!bar.canGoForward)
 				.help("Forward (⌘])")
 		}
 		.controlGroupStyle(.navigation)
@@ -63,11 +160,11 @@ private struct WayButtons: View {
 private struct StopButton: View {
 	let desk: Desk
 	let workspace: Workspace
+	let bar: Bar
 
 	var body: some View {
-		let focus = Focus(desk: desk, workspace: workspace)
-		if focus.session?.status == .working {
-			Button { focus.stop() } label: { Label("Stop", systemImage: "stop.circle") }
+		if bar.isWorking {
+			Button { Focus(desk: desk, workspace: workspace).stop() } label: { Label("Stop", systemImage: "stop.circle") }
 				.labelStyle(.iconOnly)
 				.buttonStyle(.glass)
 				.buttonBorderShape(.circle)
@@ -78,13 +175,12 @@ private struct StopButton: View {
 
 /// The conversation of a session or the terminal it runs in, where it has one.
 private struct ShownPicker: View {
-	let desk: Desk
 	let workspace: Workspace
+	let bar: Bar
 
 	var body: some View {
-		let focus = Focus(desk: desk, workspace: workspace)
-		if let row = focus.session, focus.item?.agent == nil, focus.computer?.terminal(of: row) != nil {
-			Picker("Show", selection: Binding(get: { workspace.showing?.showsTerminal == true }, set: { if $0 != (workspace.showing?.showsTerminal == true) { workspace.toggleTerminal() } })) {
+		if bar.hasTerminal {
+			Picker("Show", selection: Binding(get: { bar.showsTerminal }, set: { if $0 != (workspace.showing?.showsTerminal == true) { workspace.toggleTerminal() } })) {
 				Label("Conversation", systemImage: "text.bubble").tag(false)
 				Label("Terminal", systemImage: "apple.terminal").tag(true)
 			}
@@ -116,22 +212,14 @@ private struct SplitMenu: View {
 }
 
 private struct InspectorButton: View {
-	let desk: Desk
 	let workspace: Workspace
+	let bar: Bar
 
 	var body: some View {
 		Button { workspace.inspects.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
 			.help(workspace.inspects ? "Hide the inspector (⌥⌘I)" : "Show the session's facts (⌥⌘I)")
-			.disabled(Focus(desk: desk, workspace: workspace).session == nil)
+			.disabled(!bar.hasSession)
 	}
-}
-
-/// The window's title, for the Window menu and Mission Control. A view of its own: another title is no other window.
-struct WindowTitle: View {
-	let desk: Desk
-	let workspace: Workspace
-
-	var body: some View { Color.clear.navigationTitle(Focus(desk: desk, workspace: workspace).title) }
 }
 
 /// What the part with the keyboard shows, for the toolbar, the title and the menus.
@@ -185,17 +273,16 @@ struct WindowTitle: View {
 /// The title of the toolbar: what the part with the keyboard shows, and its project quietly beside it, on one line that
 /// ends with "…" when the bar is narrow, and is never cut.
 private struct TitleLine: View {
-	let desk: Desk
-	let workspace: Workspace
+	let bar: Bar
 
 	var body: some View {
-		let focus = Focus(desk: desk, workspace: workspace)
-		let (title, detail) = (focus.title, focus.detail)
+		let (title, detail) = (bar.title, bar.detail)
 		return (Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
 			+ Text(detail.isEmpty ? "" : "   \(detail)").font(.system(size: 12)).foregroundStyle(.secondary))
 			.lineLimit(1)
 			.truncationMode(.tail)
-			.frame(minWidth: 60, maxWidth: 520, alignment: .leading)
+			// Its place is as wide for every title: another width lays the whole bar out again.
+			.frame(minWidth: 60, idealWidth: bar.titleWidth, maxWidth: bar.titleWidth, alignment: .leading)
 			.help(detail.isEmpty ? title : "\(title) · \(detail)")
 			.accessibilityAddTraits(.isHeader)
 	}
@@ -204,24 +291,22 @@ private struct TitleLine: View {
 /// A session's facts that fit a toolbar, as one line of text: its agents, the context it uses, what it cost. The
 /// inspector beside it shows them all.
 private struct SessionFacts: View {
-	let desk: Desk
-	let workspace: Workspace
+	let bar: Bar
 
 	var body: some View {
-		if let row = Focus(desk: desk, workspace: workspace).session, row.runningAgents > 0 || row.contextPercent != nil || (row.cost ?? 0) > 0 {
-			Text(line(of: row)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize().help(help(of: row))
-		}
+		if let line = bar.line { Text(line).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize().help(bar.help) }
 	}
 
-	private func line(of row: HubSession) -> String {
+	/// None where there is nothing to say.
+	static func line(of row: HubSession) -> String? {
 		var parts: [String] = []
 		if row.runningAgents > 0 { parts.append(row.runningAgents == 1 ? "1 agent" : "\(row.runningAgents) agents") }
 		if let context = row.contextPercent { parts.append("\(context)%") }
 		if let cost = row.cost, cost > 0 { parts.append(cost.formatted(.currency(code: "USD").precision(.fractionLength(2)))) }
-		return parts.joined(separator: " · ")
+		return parts.isEmpty ? nil : parts.joined(separator: " · ")
 	}
 
-	private func help(of row: HubSession) -> String {
+	static func help(of row: HubSession) -> String {
 		var parts: [String] = []
 		if row.runningAgents > 0 { parts.append("\(row.runningAgents) agents working") }
 		if let context = row.contextPercent { parts.append("\(context)% of the context used") }

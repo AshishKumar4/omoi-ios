@@ -25,8 +25,6 @@ struct Transcript: NSViewRepresentable {
 	func makeNSView(context _: Context) -> TranscriptView { TranscriptView() }
 
 	func updateNSView(_ list: TranscriptView, context: Context) {
-		list.isAway = !context.environment.isShown
-		guard context.environment.isShown else { return }
 		let isAtEnd = $isAtEnd
 		list.show(session, kept: kept, in: context.environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
 		list.jump(jump)
@@ -115,15 +113,32 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var jumped = 0
 	private var isObserving = false
 	/// Out of sight it takes nothing in and moves nothing; back again, it shows all that came since at once.
-	var isAway = false {
+	fileprivate(set) var isAway = false {
 		didSet {
-			guard isAway, !oldValue else { return }
+			guard isAway != oldValue else { return }
+			guard isAway else {
+				if !isObserving, session != nil {
+					observe()
+					refresh()
+				}
+				return
+			}
 			keep()
 			stopGlide()
 			rests?.invalidate()
 			stays?.invalidate()
 			(isHeld, lifted, rests, stays) = (false, 0, nil, nil)
 		}
+	}
+
+	override func viewDidHide() {
+		super.viewDidHide()
+		isAway = true
+	}
+
+	override func viewDidUnhide() {
+		super.viewDidUnhide()
+		isAway = false
 	}
 	/// From the session given to the rows in sight measured and laid out.
 	private var opening: OSSignpostIntervalState?
@@ -235,7 +250,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		// Nothing shows before its width is known: rows measured at another one would move once it is. A column that was
 		// never laid out says 100.
 		guard contentView.bounds.width > 1 else { return waitsForWidth = true }
-		if !isUpToDate { refresh() }
+		if !isUpToDate, !isAway { refresh() }
 	}
 
 	/// Each jump goes to the end.
