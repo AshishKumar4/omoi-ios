@@ -15,6 +15,7 @@ import SwiftUI
 		rowsByKind()
 		growing()
 		growing(isSampled: true)
+		writing()
 		sending()
 		resting()
 	}
@@ -285,6 +286,7 @@ import SwiftUI
 	private static func growing(isSampled: Bool = false) {
 		let (window, remote, _) = conversation(pairs: 80)
 		defer { window.close() }
+		let session = remote.session(11)
 		let sample = isSampled ? sampling("grow", seconds: 4) : nil
 		var said = ""
 		var steps: [Double] = []
@@ -292,6 +294,8 @@ import SwiftUI
 			said += word % 12 == 11 ? "word\(word).\n\n" : "word\(word) "
 			let start = CACurrentMediaTime()
 			remote.demo(11, reply: Session.Reply(demo: [(.text, said)]))
+			// Until the session has the word, wherever it reads it.
+			while session.reply?.blocks.last?.text != said, CACurrentMediaTime() - start < 1 { RunLoop.main.run(mode: .default, before: .now) }
 			RunLoop.main.run(mode: .default, before: .now)
 			window.displayIfNeeded()
 			CATransaction.flush()
@@ -303,6 +307,31 @@ import SwiftUI
 		} else {
 			report("grow", steps, over: "120 words of a reply")
 		}
+	}
+
+	/// An agent at work, its turn growing: each entry it writes (a thought with its call, then the call's result) comes at
+	/// the end of a turn of 200, as the computer sends it, timed from there to what Core Animation is handed. A new entry
+	/// costs most where its turn is long.
+	private static func writing() {
+		let lines = Stretch.messages(260)
+		let ask = #"{"type":"message","id":"ask","timestamp":"2026-12-29T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Find why the retries double, and fix it."}]}}"#
+		let status = #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"working":true}"#
+		let (window, remote, _) = conversation(entries: "[\(([ask] + lines[..<200]).joined(separator: ","))]", status: status)
+		defer { window.close() }
+		let session = remote.session(11)
+		var (steps, missed): ([Double], Int) = ([], 0)
+		for entry in lines[200...] {
+			let (start, version) = (CACurrentMediaTime(), session.version)
+			remote.demo(11, written: "[\(entry)]")
+			// Until the session took it in, wherever it reads it.
+			while session.version == version, CACurrentMediaTime() - start < 1 { RunLoop.main.run(mode: .default, before: .now) }
+			if session.version == version { missed += 1 }
+			window.displayIfNeeded()
+			CATransaction.flush()
+			steps.append((CACurrentMediaTime() - start) * 1000)
+			RunLoop.main.run(until: .now + 0.012)
+		}
+		report("written", steps, over: "60 entries at the end of a turn of 200\(missed > 0 ? ", FAILED: \(missed) never showed" : "")")
 	}
 
 	/// Up and down apart, over a stretch of turns that fold, each with its steps, a table and code. Up, rows above get
@@ -454,7 +483,6 @@ import SwiftUI
 
 	/// A conversation of `pairs` questions and answers, each answer with a paragraph, a table and code, open in a window.
 	private static func conversation(pairs: Int, settles: Bool = true) -> (NSWindow, Remote, NSScrollView?) {
-		let remote = Remote(name: "studio", copy: "measure-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
 		var entries: [[String: Any]] = []
 		for number in 1...pairs {
 			for (role, text) in [("user", "Step \(number): what is left of the plan, and where?"), ("assistant", String(format: Self.answer, number))] {
@@ -462,7 +490,13 @@ import SwiftUI
 			}
 		}
 		let json = String(decoding: (try? JSONSerialization.data(withJSONObject: entries)) ?? Data("[]".utf8), as: UTF8.self)
-		remote.demo(11, entries: json, status: #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
+		return conversation(entries: json, status: #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, settles: settles)
+	}
+
+	/// The session of `entries` (JSON as the computer writes them) open in a window.
+	private static func conversation(entries json: String, status: String, settles: Bool = true) -> (NSWindow, Remote, NSScrollView?) {
+		let remote = Remote(name: "studio", copy: "measure-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+		remote.demo(11, entries: json, status: status, reply: nil, tools: [:])
 		let computer = Computer(.here, remote: remote)
 		Task { await remote.start() }
 		let workspace = Workspace()
