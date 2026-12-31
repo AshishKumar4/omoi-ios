@@ -5,7 +5,7 @@ import SwiftUI
 /// What the toolbar and the window's title show of the part with the keyboard. Each item reads its own facts here, and
 /// each fact changes only when it is another: an item made anew, also as it was, has macOS lay out and build up the whole
 /// bar again, which was a fifth of a switch between two sessions.
-@MainActor @Observable final class Bar {
+@MainActor @Observable final class WindowFacts {
 	struct Facts: Equatable {
 		var title = ""
 		var detail = ""
@@ -41,7 +41,7 @@ import SwiftUI
 	}
 
 	fileprivate func tell(_ facts: Facts) {
-		func set<Fact: Equatable>(_ mine: ReferenceWritableKeyPath<Bar, Fact>, _ fact: Fact) { if self[keyPath: mine] != fact { self[keyPath: mine] = fact } }
+		func set<Fact: Equatable>(_ mine: ReferenceWritableKeyPath<WindowFacts, Fact>, _ fact: Fact) { if self[keyPath: mine] != fact { self[keyPath: mine] = fact } }
 		set(\.title, facts.title)
 		set(\.detail, facts.detail)
 		set(\.line, facts.line)
@@ -60,17 +60,17 @@ import SwiftUI
 struct BarTeller: View {
 	let desk: Desk
 	let workspace: Workspace
-	let bar: Bar
+	let bar: WindowFacts
 
 	var body: some View {
 		let facts = facts
 		WindowTitle(title: facts.title).onChange(of: facts, initial: true) { bar.tell(facts) }
 	}
 
-	private var facts: Bar.Facts {
+	private var facts: WindowFacts.Facts {
 		let focus = Focus(desk: desk, workspace: workspace)
 		let row = focus.session
-		return Bar.Facts(
+		return WindowFacts.Facts(
 			title: focus.title, detail: focus.detail, line: row.flatMap(SessionFacts.line(of:)), help: row.map(SessionFacts.help(of:)) ?? "",
 			hasSession: row != nil, isWorking: row?.status == .working,
 			hasTerminal: row.map { focus.item?.agent == nil && focus.computer?.terminal(of: $0) != nil } ?? false,
@@ -106,7 +106,7 @@ private struct WindowTitle: NSViewRepresentable {
 struct DeskToolbar: ToolbarContent {
 	let desk: Desk
 	let workspace: Workspace
-	let bar: Bar
+	let bar: WindowFacts
 
 	var body: some ToolbarContent {
 		ToolbarItem(placement: .navigation) { SidebarButton(workspace: workspace) }
@@ -142,7 +142,7 @@ private struct SidebarButton: View {
 
 private struct WayButtons: View {
 	let workspace: Workspace
-	let bar: Bar
+	let bar: WindowFacts
 
 	var body: some View {
 		ControlGroup {
@@ -160,7 +160,7 @@ private struct WayButtons: View {
 private struct StopButton: View {
 	let desk: Desk
 	let workspace: Workspace
-	let bar: Bar
+	let bar: WindowFacts
 
 	var body: some View {
 		if bar.isWorking {
@@ -176,7 +176,7 @@ private struct StopButton: View {
 /// The conversation of a session or the terminal it runs in, where it has one.
 private struct ShownPicker: View {
 	let workspace: Workspace
-	let bar: Bar
+	let bar: WindowFacts
 
 	var body: some View {
 		if bar.hasTerminal {
@@ -213,7 +213,7 @@ private struct SplitMenu: View {
 
 private struct InspectorButton: View {
 	let workspace: Workspace
-	let bar: Bar
+	let bar: WindowFacts
 
 	var body: some View {
 		Button { workspace.inspects.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
@@ -273,7 +273,7 @@ private struct InspectorButton: View {
 /// The title of the toolbar: what the part with the keyboard shows, and its project quietly beside it, on one line that
 /// ends with "…" when the bar is narrow, and is never cut.
 private struct TitleLine: View {
-	let bar: Bar
+	let bar: WindowFacts
 
 	var body: some View {
 		let (title, detail) = (bar.title, bar.detail)
@@ -291,7 +291,7 @@ private struct TitleLine: View {
 /// A session's facts that fit a toolbar, as one line of text: its agents, the context it uses, what it cost. The
 /// inspector beside it shows them all.
 private struct SessionFacts: View {
-	let bar: Bar
+	let bar: WindowFacts
 
 	var body: some View {
 		if let line = bar.line { Text(line).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize().help(bar.help) }

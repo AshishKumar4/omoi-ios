@@ -5,7 +5,7 @@ import SwiftUI
 struct DeskWindow: View {
 	let desk: Desk
 	@State private var workspace: Workspace
-	@State private var bar = Bar()
+	@State private var bar = WindowFacts()
 	/// What this window showed, for when the app starts again.
 	@SceneStorage("workspace") private var saved: Data?
 	@State private var hasRestored = false
