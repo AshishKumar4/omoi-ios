@@ -148,9 +148,12 @@ import OmpKit
 		let remote = computer.remote
 		switch what {
 		case .session(let pid, let sessionId):
-			return remote.sessions.first { $0.pid == pid && $0.sessionId == sessionId }.map { Lineup.Entry(computer: computer, kind: .session($0)) }
+			guard let session = remote.sessions.first(where: { $0.pid == pid && $0.sessionId == sessionId }), let row = remote.row(of: session) else { return nil }
+			return Lineup.Entry(computer: computer, kind: .session(session), row: row)
 		case .terminal(let id, let panes):
-			return remote.terminals.first { $0.id == id && Set($0.panes.map(\.named)) == Set(panes) }.map { Lineup.Entry(computer: computer, kind: .terminal($0)) }
+			// Every window has a row: its own, or that of the session in it.
+			guard let terminal = remote.terminals.first(where: { $0.id == id && Set($0.panes.map(\.named)) == Set(panes) }), let row = remote.listed.first(where: { $0.window == id }) else { return nil }
+			return Lineup.Entry(computer: computer, kind: .terminal(terminal), row: row)
 		}
 	}
 
