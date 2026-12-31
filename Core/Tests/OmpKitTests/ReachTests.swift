@@ -40,7 +40,7 @@ private final class Tries: Sendable {
 private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","project":"/a","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#
 
 @MainActor private func computer(_ tries: Tries, racing: [Duration] = [.milliseconds(150), .milliseconds(400)], watching: Connection.Watch = []) -> Remote {
-	Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: Connection(watching: watching, racing: racing) { try await tries.next($0) })
+	Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: Connection(watching: watching, racing: racing) { misses, _ in try await tries.next(misses) })
 }
 
 /// A try with no greeting gets a second beside it, over a way mended first (misses 1); the first greeted is proved and

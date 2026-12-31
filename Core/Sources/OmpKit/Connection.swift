@@ -88,8 +88,8 @@ public actor Connection {
 
 	public nonisolated let events: AsyncStream<Event>
 	private let emit: AsyncStream<Event>.Continuation
-	/// Makes a try, given the tries in a row that got no greeting before it.
-	private let opening: @Sendable (_ misses: Int) async throws -> any Link
+	/// Makes a try, given the tries in a row that got no greeting before it, and how long its greeting may take.
+	private let opening: @Sendable (_ misses: Int, _ patience: Duration) async throws -> any Link
 	/// After each of these without a greeting, one more try starts beside the ones before.
 	private let racing: [Duration]
 	private let watches: Watch
@@ -143,10 +143,10 @@ public actor Connection {
 
 	/// One try at a time: a process, or a link of a test.
 	public init(watching watches: Watch, opening: @escaping Opening) {
-		self.init(watching: watches, racing: []) { _ in try await opening() }
+		self.init(watching: watches, racing: []) { _, _ in try await opening() }
 	}
 
-	init(watching watches: Watch, racing: [Duration], opening: @escaping @Sendable (_ misses: Int) async throws -> any Link) {
+	init(watching watches: Watch, racing: [Duration], opening: @escaping @Sendable (_ misses: Int, _ patience: Duration) async throws -> any Link) {
 		self.watches = watches
 		self.racing = racing
 		self.opening = opening
@@ -157,8 +157,8 @@ public actor Connection {
 	/// at all come by then, over the relay) gets a second beside it, and one whose has not after 3.5 s a third: measured
 	/// returns waited 1 s, 5 s and 10 s and more on a path that a new try finds working.
 	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { _ in .ephemeral }) {
-		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500)]) { misses in
-			try await PairedLink.reach(pc, key: key, configuration: try await network(misses))
+		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500)]) { misses, patience in
+			try await PairedLink.reach(pc, key: key, configuration: try await network(misses), patience: patience)
 		}
 	}
 
@@ -350,7 +350,9 @@ public actor Connection {
 	/// - Parameter counting: its tries count as misses when none is greeted. Those of a spare do not: one let go because
 	///   the live link answered tells nothing of the way.
 	private func reach(counting: Bool) async throws -> any Link {
-		let (opening, before, start) = (opening, misses, ContinuousClock.now)
+		let (opening, before, start, paced) = (opening, misses, ContinuousClock.now, greetedIn)
+		// Its greeting gets twice the line's usual time more than any line's 12 s: a silence of seconds comes on top.
+		let patience = Duration.seconds(12) + (paced ?? .zero) * 2
 		enum Try: Sendable {
 			case greeted(any Link, number: Int)
 			/// Nothing yet after a time of `racing`.
@@ -360,11 +362,10 @@ public actor Connection {
 		return try await withThrowingTaskGroup(of: Try.self) { group in
 			func begin(_ number: Int) {
 				LinkLog.note("link try n=\(number) misses=\(before + number)")
-				group.addTask { .greeted(try await opening(before + number), number: number) }
+				group.addTask { .greeted(try await opening(before + number, patience), number: number) }
 			}
 			begin(0)
 			// A line that greets slowly gets its time before a try beside it: on a slow one a second try only costs.
-			let paced = greetedIn
 			for (n, after) in racing.enumerated() {
 				let wait = max(after, (paced ?? .zero) * (1.5 + Double(n)))
 				group.addTask {

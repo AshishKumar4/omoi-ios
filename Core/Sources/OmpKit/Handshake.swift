@@ -24,19 +24,18 @@ struct Greeting: Decodable {
 	var device: String?
 	var message: String?
 
-	private static let patience = 12
-
-	/// The PC speaks first, and at once: one that says nothing cannot be reached.
-	static func first(from socket: Socket) async throws -> Greeting {
+	/// The PC speaks first, and at once: one that says nothing in `patience` is not reached this time. That says
+	/// nothing yet of the PC: on a slow line, or one silent for some seconds, it is the line.
+	static func first(from socket: Socket, patience: Duration = .seconds(12)) async throws -> Greeting {
 		let start = ContinuousClock.now
 		let limit = Task {
-			try await Task.sleep(for: .seconds(patience))
+			try await Task.sleep(for: patience)
 			socket.close()
 		}
 		defer { limit.cancel() }
 		do { return try await next("hello", from: socket) } catch let error as LinkError { throw error } catch {
-			let isLate = start.duration(to: .now) >= .seconds(patience)
-			throw LinkError.unreachable(isLate ? "no answer in \(patience) seconds" : error.localizedDescription)
+			if start.duration(to: .now) >= patience { throw LinkError.late }
+			throw LinkError.unreachable(error.localizedDescription)
 		}
 	}
 
