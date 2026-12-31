@@ -318,7 +318,7 @@ jobs:
       - name: Pictures of the iPhone app
         # In the simulator, each state of the demo, dark and light.
         if: (success() || failure()) && steps.phone.outcome == 'success' && inputs.version == ''
-        timeout-minutes: 10
+        timeout-minutes: 20
         continue-on-error: true
         run: |
           mkdir -p out/pictures
@@ -330,10 +330,10 @@ jobs:
           # picture. The first starts of a new simulator take many seconds, the others one or two.
           picture() {
             local before=0 now
-            for _ in $(seq 25); do
+            for _ in $(seq 12); do
               sleep 1
               now=$(size "$1")
-              if [ "$now" -gt 100000 ] && [ $((now > before ? now - before : before - now)) -lt $((now / 100)) ]; then return; fi
+              if [ "$now" -gt 100000 ] && [ $((now > before ? now - before : before - now)) -lt $((now / 30)) ]; then return; fi
               before=$now
             done
             echo "$1 never stood still"
