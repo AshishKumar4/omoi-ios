@@ -179,6 +179,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// How far the reader took it up from the end while they hold it: by however little, nothing that comes takes it back
 	/// there meanwhile. Let go still near the end, it goes there again.
 	private var lifted: CGFloat = 0
+	/// The reader's place while the conversation is too short for it.
+	private var wished: Anchor?
+	/// Looks whether a reader the end came to stays there.
+	private var stays: Timer?
 	/// Where the sight was last, by the reader or by the list.
 	private var seen: CGFloat = 0
 	/// Ends the hold a moment after a wheel, a key or the last of a gesture.
@@ -280,6 +284,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			let list = Kept.lists[kept]
 			(self.session, self.kept, items, heights) = (session, kept, [], list?.heights ?? [:])
 			(remembered, restored, isFollowing, lifted) = (list?.rows ?? [:], list?.place, list.map { $0.place == nil } ?? true, 0)
+			stays?.invalidate()
+			(wished, stays) = (nil, nil)
 			loadingOlder?.cancel()
 			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
 		}
@@ -385,7 +391,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// drawn over the others. The row at the top of the sight stays where it is, unless the reader reads the end.
 	private func apply(_ next: [Item]) {
 		// A list made anew goes back to where the reader was.
-		let anchor = isFollowing ? holds : restored ?? top()
+		let anchor = isFollowing ? holds : restored ?? holds
 		restored = nil
 		let before = items
 		items = next
@@ -798,17 +804,26 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if case .older = items[first] { first += 1 }
 		guard first < items.count else { return nil }
 		let begins = (first..<max(first, min(NSMaxRange(rows), items.count))).filter { table.rect(ofRow: $0).minY >= sight.minY }
-		let row = begins.first(where: isMeasured) ?? begins.first ?? first
+		var row = begins.first(where: isMeasured) ?? begins.first ?? first
+		// Reading in the reply being written, which fills the sight: once it is written it is rows of its own, where it
+		// stood. The row above it stays, and holds the place.
+		if case .tail = items[row], row > 0, table.rect(ofRow: row).minY < sight.minY, case .row = items[row - 1] { row -= 1 }
 		return (items[row].id, table.rect(ofRow: row).minY - sight.minY)
 	}
 
 	/// What holds the place while the list changes: nothing where the end is followed, which goes to the end instead.
-	private var holds: Anchor? { isFollowing && lifted == 0 ? nil : top() }
+	private var holds: Anchor? { isFollowing && lifted == 0 ? nil : wished ?? top() }
 
 	private func settle(_ anchor: Anchor?) {
 		guard let anchor else { return isFollowing ? toEnd(animated: false) : () }
-		guard let row = items.firstIndex(where: { $0.id == anchor.id }) else { return }
-		move(to: table.rect(ofRow: row).minY - anchor.offset)
+		guard let row = items.firstIndex(where: { $0.id == anchor.id }) else { return wished = nil }
+		let place = table.rect(ofRow: row).minY - anchor.offset
+		// What was below the reader can go for a moment, as a reply does before its entry comes or as it begins anew: there
+		// is no room for their place then, and they get it back with the room.
+		// By the rows, not the table's own height, which it learns later.
+		let last = max(-contentInsets.top, table.rect(ofRow: items.count - 1).maxY + contentInsets.bottom - contentView.bounds.height)
+		wished = !isFollowing && place > last + 1 ? anchor : nil
+		move(to: min(place, last))
 	}
 
 	/// Where the sight is at the end.
@@ -898,9 +913,24 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	/// Who is at the end reads what comes, however they came there: a conversation that got shorter, or more room for it,
-	/// brings the end to a reader who had left it. A hand on the list says itself where it goes.
-	private func followAtEnd() {
-		if !isFollowing, !isHeld, glide == nil, !items.isEmpty, isNearEnd { follow(true) }
+	/// brings the end to a reader who had left it. Only once it stays there: what went can come back in the next frame,
+	/// and the reader reads on in it. A hand on the list says itself where it goes.
+	private func followAtEnd(now: Bool = false) {
+		guard !isFollowing, !isHeld, glide == nil, !items.isEmpty, isNearEnd else {
+			// Not all the while: the next time counts from its own beginning.
+			stays?.invalidate()
+			return stays = nil
+		}
+		if now { return follow(true) }
+		guard stays == nil else { return }
+		let timer = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
+			MainActor.assumeIsolated {
+				self?.stays = nil
+				self?.followAtEnd(now: true)
+			}
+		}
+		RunLoop.main.add(timer, forMode: .common)
+		stays = timer
 	}
 
 	/// The reader takes the list in hand. A wheel and a key do not tell when they are done: a moment without another does.
@@ -924,7 +954,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let wasLifted = lifted > 0
 		(isHeld, lifted, rests) = (false, 0, nil)
 		if isFollowing, wasLifted { toEnd(animated: true) }
-		followAtEnd()
+		followAtEnd(now: true)
 	}
 
 	/// The reader moved it, by wheel, trackpad, keys or scroller: away from the end they read on where they are, at the
@@ -934,6 +964,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard glide == nil else { return }
 		let now = contentView.bounds.minY
 		defer { seen = now }
+		if abs(now - seen) > 0.5 { wished = nil }
 		if isFollowing {
 			// What comes makes the way to the end longer too: only how far they went themselves counts.
 			lifted = now >= end - 1 ? 0 : max(0, lifted + seen - now)
@@ -944,7 +975,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	private func follow(_ follows: Bool) {
-		(isFollowing, lifted) = (follows, 0)
+		(isFollowing, lifted, wished) = (follows, 0, nil)
 		tell()
 	}
 
@@ -1045,7 +1076,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		keep()
 		stopGlide()
 		rests?.invalidate()
-		(isHeld, lifted, rests, isAway) = (false, 0, nil, true)
+		stays?.invalidate()
+		(isHeld, lifted, rests, stays, isAway) = (false, 0, nil, nil, true)
 		if let kept, !items.isEmpty { Kept.put(self, of: kept) } else { removeFromSuperview() }
 	}
 
