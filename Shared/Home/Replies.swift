@@ -84,6 +84,8 @@ struct ReplyBanner: View {
 					forget(item)
 					open(item.remote, item.session)
 				} leave: { forget(item) }
+					// Told once its card shows: one that waited behind it is still news for the next screen.
+					.onAppear { item.remote.tell(item.row) }
 					.transition(.move(edge: .top).combined(with: .opacity))
 			}
 		}
@@ -94,13 +96,9 @@ struct ReplyBanner: View {
 		.onChange(of: shown.count) { tell() }
 	}
 
-	/// A card goes, and the next takes its place.
-	private func forget(_ item: Told) {
-		told.removeAll { $0.id == item.id }
-		tell()
-	}
+	private func forget(_ item: Told) { told.removeAll { $0.id == item.id } }
 
-	/// Only what has room is told now: the rest stays news, also for the next screen when this one goes.
+	/// Only what has room gets a card: the rest stays news.
 	private func tell() {
 		guard isInFront else { return }
 		told.removeAll(where: \.isOver)
@@ -110,8 +108,8 @@ struct ReplyBanner: View {
 				if shows(remote, session) {
 					remote.tell(row)
 				} else if told.count < Self.most {
-					remote.tell(row)
-					told.append(Told(remote: remote, session: session, row: row))
+					let next = Told(remote: remote, session: session, row: row)
+					if !told.contains(where: { $0.id == next.id }) { told.append(next) }
 				}
 			}
 		}
