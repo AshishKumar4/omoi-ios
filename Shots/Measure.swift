@@ -135,11 +135,11 @@ import SwiftUI
 		let code = (1...200).map { "    let value\($0) = compute(\($0)) // step \($0) of the retries" }.joined(separator: "\n")
 		let table = "| Step | What | Where | Time |\n|---|---|---|---|\n" + (1...12).map { "| \($0) | Read the retries of order \($0) | `billing/retry\($0).ts` | \($0) min |" }.joined(separator: "\n")
 		let kinds: [(String, (Int) -> Row)] = [
-			("prompt", { .prompt(id: "p\($0)", Turn.Prompt(text: "Step \($0): what is left of the plan, and where? Keep the old behaviour for the leak test.", images: 0)) }),
-			("paragraphs", { .text(id: "t\($0)", String(repeating: "The leak test counts live workers, so it keeps a pool of its own \($0). ", count: 8) + "\n\n" + String(repeating: "Then every test passes. ", count: 20)) }),
-			("table", { .text(id: "b\($0)", "Here is the plan \($0).\n\n" + table) }),
-			("code of 200 lines", { .text(id: "c\($0)", "The change \($0):\n\n```swift\n" + code + "\n```") }),
-			("thoughts", { .thoughts(id: "h\($0)", ["**Looking at the history** \($0)\nThe pool moved into beforeAll in March, when the leak test was added."], isNewest: false) }),
+			("prompt", { .prompt(id: "p\($0)", prompt: Turn.Prompt(text: "Step \($0): what is left of the plan, and where? Keep the old behaviour for the leak test.", images: 0)) }),
+			("paragraphs", { .text(id: "t\($0)", text: String(repeating: "The leak test counts live workers, so it keeps a pool of its own \($0). ", count: 8) + "\n\n" + String(repeating: "Then every test passes. ", count: 20)) }),
+			("table", { .text(id: "b\($0)", text: "Here is the plan \($0).\n\n" + table) }),
+			("code of 200 lines", { .text(id: "c\($0)", text: "The change \($0):\n\n```swift\n" + code + "\n```") }),
+			("thoughts", { .thoughts(id: "h\($0)", texts: ["**Looking at the history** \($0)\nThe pool moved into beforeAll in March, when the leak test was added."], isNewest: false) }),
 		]
 		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 2000), styleMask: [.borderless], backing: .buffered, defer: false)
 		window.isReleasedWhenClosed = false

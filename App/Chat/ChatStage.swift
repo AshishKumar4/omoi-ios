@@ -212,7 +212,7 @@ private struct Conversation: View {
 	var body: some View {
 		let context = RowContext(whole: { try await session.whole($0) }, openAgent: openAgent)
 		Timeline(
-			rows: Row.rows(of: session.turns, isWorking: isWorking), context: context, top: Stage.top + 14, bottom: clear + 6, hasMore: session.hasMore,
+			rows: session.rows, context: context, top: Stage.top + 14, bottom: clear + 6, hasMore: session.hasMore,
 			loadOlder: { try? await session.loadOlder() }, isAtEnd: $isAtEnd, jump: jump
 		) { LiveTail(session: session, isAtEnd: isAtEnd) }
 		.fadesUnderEars()

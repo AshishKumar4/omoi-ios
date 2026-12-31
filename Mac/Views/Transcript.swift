@@ -331,7 +331,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private func rows(of session: Session) -> [Row] {
 		let isWorking = session.status.working == true
 		if let made, made.of == ObjectIdentifier(session), made.version == session.version, made.isWorking == isWorking { return made.rows }
-		let rows = Row.rows(of: session.turns, isWorking: isWorking)
+		let rows = session.rows
 		made = (ObjectIdentifier(session), session.version, isWorking, rows)
 		return rows
 	}

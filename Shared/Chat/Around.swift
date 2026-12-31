@@ -36,7 +36,7 @@ struct LiveTail: View {
 
 	static func isWaiting(in session: Session) -> Bool {
 		guard session.status.working == true, session.reply?.blocks.isEmpty != false else { return false }
-		return session.turns.last?.steps.last.map { $0.result != nil } ?? true
+		return session.turns.last?.awaitsResult != true
 	}
 
 	var body: some View {
@@ -71,7 +71,7 @@ struct Dock: View {
 		#endif
 		let tasks = (status.todos ?? []).flatMap(\.tasks)
 		let done = tasks.count { $0.status == .completed || $0.status == .abandoned }
-		let changes = session.turns.last?.steps.flatMap { $0.facts.changes ?? [] } ?? []
+		let changes = session.turns.last?.changes ?? []
 		VStack(spacing: 7) {
 			if let retry = status.retry { RetryBanner(retry: retry) }
 			// Every message in line once, in order, by its number where it has one: a row and its field stay with their message.
@@ -147,7 +147,7 @@ struct ChangesSheet: View {
 	let session: Session
 
 	var body: some View {
-		let changes = Array(session.turns.flatMap(\.steps).flatMap { $0.facts.changes ?? [] }.reversed())
+		let changes = Array(session.turns.flatMap(\.changes).reversed())
 		let files = Set(changes.compactMap(\.path)).count
 		SheetPage(title: "Changes", note: "\(files) file\(files == 1 ? "" : "s")") {
 			LazyVStack(alignment: .leading, spacing: 22) { ForEach(Array(changes.enumerated()), id: \.offset) { _, change in FileChange(change: change, limit: nil) } }

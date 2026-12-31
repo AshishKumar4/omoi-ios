@@ -51,7 +51,7 @@ private struct FactList: View {
 		let agents = status.agents ?? []
 		let tasks = (status.todos ?? []).flatMap(\.tasks)
 		let done = tasks.count { $0.status == .completed || $0.status == .abandoned }
-		let files = Set(session.turns.flatMap(\.steps).flatMap { $0.facts.changes ?? [] }.compactMap(\.path))
+		let files = Set(session.turns.flatMap(\.changes).compactMap(\.path))
 		ScrollView {
 			VStack(alignment: .leading, spacing: 18) {
 				section("Model") {

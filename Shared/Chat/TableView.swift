@@ -4,7 +4,8 @@ import SwiftUI
 /// columns turns into a list with an entry for each row; one of many short values scrolls beside its first column.
 struct TableView: View {
 	let rows: [[String]]
-	let trailing: Set<Int>
+	/// The columns set to the right.
+	let trailing: [UInt32]
 	let size: CGFloat
 	/// Its place among the blocks of its text.
 	var block = 0
@@ -155,7 +156,7 @@ struct TableView: View {
 			var y: CGFloat = 0
 			for (index, line) in rows.enumerated() {
 				let set = columns.map { column in
-					let text = letters(column < line.count ? line[column] : "", isHead: index == 0, isRight: trailing.contains(column))
+					let text = letters(column < line.count ? line[column] : "", isHead: index == 0, isRight: trailing.contains(UInt32(column)))
 					return (column, text, Measurer.room(of: text, width: widths[column]))
 				}
 				let base = set.map(\.2.baseline).max() ?? 0
@@ -218,7 +219,7 @@ struct TableView: View {
 		private func line(_ row: [String], index: Int, columns: [Int], widths: [CGFloat], isOneLine: Bool = false) -> some View {
 			HStack(alignment: .firstTextBaseline, spacing: 0) {
 				ForEach(columns, id: \.self) { column in
-					let isRight = trailing.contains(column)
+					let isRight = trailing.contains(UInt32(column))
 					cell(column < row.count ? row[column] : "", isHead: index == 0, isOneLine: isOneLine, isRight: isRight)
 						.frame(width: widths[column], alignment: isRight ? .trailing : .leading)
 						.padding(.horizontal, Self.side)

@@ -83,7 +83,7 @@ struct MarkdownView: View, Equatable {
 	#endif
 
 	/// As in OMP's terminal: a hue for each depth.
-	static func heading(_ level: Int) -> Color { .of(level < 2 ? .magenta : level == 2 ? .yellow : .blue2) }
+	static func heading(_ level: UInt32) -> Color { .of(level < 2 ? .magenta : level == 2 ? .yellow : .blue2) }
 
 	/// Emphasis, code and links in the colors OMP's terminal gives them.
 	static func inline(_ text: String, codeSize: CGFloat = 14) -> AttributedString {
@@ -411,7 +411,7 @@ struct PendingView: View {
 				WaitingField(edit: edit) { edit.save(message.id, from: message.text, in: session) }
 			} else {
 				// A change on its way shows as it will be.
-				PromptBubble(prompt: Turn.Prompt(text: message.editing?.text ?? message.text, images: message.images.count), isPlain: true).opacity(0.6)
+				PromptBubble(prompt: Turn.Prompt(text: message.editing?.text ?? message.text, images: UInt32(message.images.count)), isPlain: true).opacity(0.6)
 					.contentShape(.rect)
 					.onTapGesture(count: 2) { if canChange { change() } }
 					.contextMenu {

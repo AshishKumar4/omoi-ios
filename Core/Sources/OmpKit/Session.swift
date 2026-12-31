@@ -16,10 +16,6 @@ public final class Session {
 	var folder: String? {
 		didSet { if folder != oldValue { conversation.setFolder(folder) } }
 	}
-	/// The turns built so far, by id, with the revision of the core's turn they were built from.
-	@ObservationIgnored private var built: [String: (revision: Int, turn: Turn)] = [:]
-	/// The turns as last read, and the revision of the core's turns they are of.
-	@ObservationIgnored private var shown: (revision: Int, turns: [Turn])?
 
 	/// The process it runs in, which changes when it is resumed.
 	public var pid: Int { Int(conversation.pid) }
@@ -48,24 +44,12 @@ public final class Session {
 	public var canEditWaiting: Bool { conversation.state.canEditWaiting }
 	public var canRemoveWaiting: Bool { conversation.state.canRemoveWaiting }
 
-	/// What the conversation shows, where the core says each turn stands: a turn is built again only when it changed. The
-	/// running reply is not in it, so a new word redraws only that.
-	public var turns: [Turn] {
-		let places = conversation.turns
-		if let shown, shown.revision == conversation.turnsRevision { return shown.turns }
-		let entries = conversation.entries
-		var next: [String: (revision: Int, turn: Turn)] = [:]
-		let turns = places.map { place in
-			let kept = built[place.bounds.id].flatMap { $0.revision == place.revision ? $0.turn : nil }
-			let turn = kept ?? Turn.turn(at: place.bounds, of: entries)
-			next[place.bounds.id] = (place.revision, turn)
-			return turn
-		}
-		(built, shown) = (next, (conversation.turnsRevision, turns))
-		return turns
-	}
-	/// Another one with each change of the turns, to know them the same without comparing them.
-	public var version: Int { conversation.turnsRevision }
+	/// The turns, as the shared core reads them.
+	public var turns: [Turn] { conversation.turns }
+	/// The rows of the list, ready to draw, as the shared core makes them: while the session works, all it says shows.
+	public var rows: [Row] { conversation.rows }
+	/// Another one with each change of the rows, to know them the same without comparing them.
+	public var version: Int { conversation.rowsRevision }
 
 	/// The numbers of the messages the conversation shows, those that wait in it and those it has: a line of what waits
 	/// need not show them again. Which it has is the core's to say.

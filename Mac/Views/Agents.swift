@@ -83,8 +83,7 @@ private struct AgentTranscript: View {
 	private var isRunning: Bool { agent?.isRunning ?? false }
 
 	var body: some View {
-		let turns = Turn.turns(of: entries)
-		let rows = Row.rows(of: turns, isWorking: isRunning)
+		let rows = Row.rows(of: entries, isWorking: isRunning)
 		let context = RowContext(whole: { [session] in try await session.whole($0) })
 		VStack(spacing: 0) {
 			ScrollView {

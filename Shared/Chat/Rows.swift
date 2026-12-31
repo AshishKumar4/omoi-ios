@@ -21,7 +21,7 @@ struct RowView: View {
 		case .prompt(_, let prompt): PromptBubble(prompt: prompt)
 		case .thoughts(_, let texts, let isNewest): ThoughtRow(text: texts.joined(separator: "\n\n"), isNewest: isNewest)
 		case .text(_, let text): SaidRow(text: text)
-		case .work(_, let items): if items.count == 1 { ItemRow(item: items[0], context: context) } else { WorkRow(items: items, context: context) }
+		case .work(_, let items, let summary): if items.count == 1 { ItemRow(item: items[0], context: context) } else { WorkRow(items: items, summary: summary, context: context) }
 		}
 	}
 }
@@ -148,6 +148,7 @@ private struct QuietLine<Content: View>: View {
 /// A phase: everything done and thought between two pieces of text, on one line; opens to a line for each.
 private struct WorkRow: View {
 	let items: [Turn.Work]
+	let summary: String
 	let context: RowContext
 	@State private var isOpen = Look.shared.detail == .everything
 	@Environment(\.reveal) private var reveal
@@ -162,7 +163,7 @@ private struct WorkRow: View {
 				QuietLine(isOpen: isOpen) {
 					let kind = (running ?? steps.last)?.kind
 					Image(systemName: kind?.icon ?? "bubble.left.fill").font(.system(size: 11.5, weight: .bold)).foregroundStyle(kind?.color ?? .of(.magenta)).frame(width: 17)
-					if let running { Shimmer { Text(running.title).foregroundStyle(Color.ink) } } else { Text(items.summary).foregroundStyle(Color.quiet) }
+					if let running { Shimmer { Text(running.title).foregroundStyle(Color.ink) } } else { Text(summary).foregroundStyle(Color.quiet) }
 					if !changes.isEmpty { Delta(added: changes.reduce(0) { $0 + Int($1.added) }, removed: changes.reduce(0) { $0 + Int($1.removed) }) }
 					if failed > 0 { Text("\(failed) failed").foregroundStyle(Color.bad) }
 					if let start = running?.startedAt { Clock(since: start).font(.mono(12)).foregroundStyle(Color.faint) } else if running == nil, let seconds = steps.seconds { Text(Clock.span(seconds)).font(.mono(12)).foregroundStyle(Color.faint) }
@@ -315,7 +316,7 @@ private struct AskedRow: View {
 
 	var body: some View {
 		let answers = step.facts.answers ?? []
-		let asked = step.arguments["questions"]?.array?.compactMap { $0["question"]?.string } ?? []
+		let asked = step.questions
 		VStack(alignment: .leading, spacing: 9) {
 			ForEach(Array((answers.isEmpty ? asked.map { QuestionAnswer(question: $0, answer: nil) } : answers).enumerated()), id: \.offset) { _, answer in
 				VStack(alignment: .leading, spacing: 4) {
@@ -392,10 +393,7 @@ private struct StepDetail: View {
 			do {
 				async let called = load(source)
 				async let ended = load(result)
-				var full = shown
-				if let call = try await called.blocks.first(where: { $0.id == shown.call }) { full = Step(call: call, id: shown.id, in: source, at: shown.startedAt) }
-				full.end(with: try await ended)
-				whole = full
+				whole = try await shown.whole(called: called, ended: ended) ?? shown
 			} catch { if !Task.isCancelled { problem = error.localizedDescription } }
 		}
 	}
@@ -438,45 +436,6 @@ struct Output: View {
 		let lines = text.lastLines(14)
 		if !lines.isEmpty { OutputLines(lines: lines).padding(.horizontal, 10).padding(.vertical, 8).background(Color.card, in: .rect(cornerRadius: 9, style: .continuous)).opensToRead(text, isPlain: true, from: "the output") }
 	}
-}
-
-extension Step {
-	/// The part that counts of a command that does not say what it is for.
-	var command: String? {
-		guard kind == .run, intent == nil, let parts = body?.withoutFolder.split(separator: /\n|\s*;\s+|\s+&&\s+/), let first = parts.first else { return nil }
-		// These only prepare the one that does the work.
-		let preparing = ["set ", "export ", "echo ", "cd ", "source ", "#"]
-		return (parts.first { part in !preparing.contains(where: part.hasPrefix) } ?? first).trimmingCharacters(in: .whitespaces)
-	}
-	/// What a line says: what the step is for in the model's words, or what it does.
-	var title: String {
-		if let intent { return intent }
-		return switch kind {
-		case .run: command ?? "Command"
-		case .code: "Ran \(languageName)"
-		case .edit: "Edited \(files.isEmpty ? "a file" : files.prefix(3).joined(separator: ", "))"
-		case .read: "Read \(file)"
-		case .search: subject.isEmpty ? tool : "Searched \(subject)"
-		case .web: subject.isEmpty ? "Looked something up" : subject
-		case .agent: "Started \((facts.agents ?? []).compactMap(\.id).joined(separator: ", "))"
-		case .wait: "Waiting"
-		case .memory: tool.lowercased() == "skill" ? "Loaded \(subject)" : tool == "recall" || tool == "reflect" ? "Remembered" : "Noted"
-		case .ask: "Asked you"
-		case .todo: "Todos: \(arguments["task"]?.string ?? arguments["op"]?.string ?? "updated")"
-		case .message: "To \(facts.to ?? subject): \((body ?? "").firstLine)"
-		case .other: subject.isEmpty ? tool : "\(tool) \(subject)"
-		}
-	}
-
-	var languageName: String {
-		switch facts.language ?? arguments["language"]?.string {
-		case "py", "python": "Python"
-		case "js", "javascript", "ts": "JavaScript"
-		case let name?: name
-		case nil: "code"
-		}
-	}
-	var language: Language { kind == .run ? .shell : Language(facts.language ?? arguments["language"]?.string ?? "ts") }
 }
 
 /// A file and what changed in it.

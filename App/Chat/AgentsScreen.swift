@@ -108,7 +108,7 @@ private struct AgentCard: View {
 private struct AgentTranscript: View {
 	let session: Session
 	let id: String
-	@State private var turns: [Turn] = []
+	@State private var rows: [Row] = []
 	@State private var entries: [Entry] = []
 	@State private var read = 0
 	@State private var message = ""
@@ -123,7 +123,7 @@ private struct AgentTranscript: View {
 	var body: some View {
 		GeometryReader { space in
 			Timeline(
-				rows: Row.rows(of: turns, isWorking: isRunning),
+				rows: rows,
 				context: RowContext(whole: { try await session.whole($0) }),
 				top: 90, bottom: space.safeAreaInsets.bottom + (isRunning ? 64 : 12), hasMore: false, isAtEnd: $isAtEnd, jump: jump
 			) { if isRunning { Shimmer { Text(agent?.doing ?? "Working").font(.text(14)).lineLimit(2) }.padding(.vertical, 6) } }
@@ -140,9 +140,10 @@ private struct AgentTranscript: View {
 			}
 		}
 		.background { ZStack(alignment: .top) { Color.page; EllipticalGradient(colors: [.own(id).opacity(0.22), .clear], center: .top, endRadiusFraction: 0.9).frame(height: 360) }.ignoresSafeArea() }
-		.overlay { if turns.isEmpty { if let problem { Text(problem).foregroundStyle(Color.quiet) } else { ProgressView() } } }
+		.overlay { if rows.isEmpty { if let problem { Text(problem).foregroundStyle(Color.quiet) } else { ProgressView() } } }
 		.overlay(alignment: .top) { head }
 		.overlay(alignment: .bottom) { if isRunning { steer } }
+		.onChange(of: isRunning) { rows = Row.rows(of: entries, isWorking: isRunning) }
 		.ownHead()
 		.task {
 			repeat {
@@ -151,7 +152,7 @@ private struct AgentTranscript: View {
 					if page.reset { entries = [] }
 					if page.reset || !page.entries.isEmpty {
 						entries += page.entries
-						turns = Turn.turns(of: entries)
+						rows = Row.rows(of: entries, isWorking: isRunning)
 					}
 					read = page.next
 					problem = entries.isEmpty ? "Nothing yet" : nil
