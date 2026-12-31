@@ -9,11 +9,13 @@ I run several coding agents on my PC at once, and I wanted to follow them and an
 
 You can:
 
+- see first which session asks you something, and which one answered you
 - read a conversation as it is written, with thinking, commands, edits and subagents
 - send, steer, queue and stop, attach photos, or dictate
 - answer an agent's questions
 - start, resume and end sessions
-- see what is left of your model accounts, and statistics of what you used
+- type in the terminals of the PC, and start one in any folder
+- see what is left of your model accounts, add one or switch to another, and see statistics of what you used
 - change settings
 
 The app talks only to your PC, over your own Tailscale network. [How it connects and what protects it](design/DESIGN.md#how-it-connects) is in the design document.
@@ -30,7 +32,7 @@ To build it, run `scripts/desk.sh build` on the PC. Then open `~/omp-build/omoi-
 
 I built it for my own phone, an iPhone 18 Pro Max, and that is the only model I have run it on. The layout is measured for its Dynamic Island, so expect other iPhones to look wrong at the top.
 
-It has no notifications yet. Reconnecting after a break usually takes about 3 seconds, which I want to bring down to one.
+When a session answers me, the open app shows it once, and the Mac also tells me while I look at something else. A closed app on the iPhone tells nothing: Apple lets only apps of its paid developer program do that.
 
 ## What you need
 
