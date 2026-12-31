@@ -49,7 +49,7 @@ class LoopView: PlatformView {
 		#if os(iOS)
 			window != nil
 		#else
-			guard let window, window.occlusionState.contains(.visible) else { return false }
+			guard let window, window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else { return false }
 			return window.isKeyWindow || resigned.map { Date.now.timeIntervalSince($0) < Self.lingering } ?? false
 		#endif
 	}
@@ -91,6 +91,16 @@ class LoopView: PlatformView {
 		}
 
 		override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+		override func viewDidHide() {
+			super.viewDidHide()
+			refresh()
+		}
+
+		override func viewDidUnhide() {
+			super.viewDidUnhide()
+			refresh()
+		}
 
 		/// How long it goes on in a window the owner turned away from.
 		private static let lingering: TimeInterval = 30

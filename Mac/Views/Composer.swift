@@ -42,6 +42,7 @@ struct Composer: View {
 	@FocusState private var hasKeyboard: Bool
 	@Environment(\.takesKeyboard) private var takesKeyboard
 	@Environment(\.keyboardAsked) private var keyboardAsked
+	@Environment(\.isShown) private var isShown
 
 	/// The draft shown here: that of the conversation, or of the process while it has none yet.
 	private var key: String { Drafts.key(computer: computer, session: session) }
@@ -155,16 +156,10 @@ struct Composer: View {
 		.onChange(of: hasKeyboard) { if hasKeyboard, dictation.isOn { endDictation() } }
 		.onDisappear(perform: endDictation)
 		.onAppear {
-			drafts.settle(computer: computer, session: session)
-			// What was written here before the app ended, while the session was starting: a draft again. Its note stays on
-			// disk until it is sent or let go.
-			if let recovered = session.takeDraft() {
-				drafts[key].text = [text, recovered.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
-				drafts[key].pictures += recovered.images.compactMap(Drafts.Picture.init)
-				drafts[key].recovered = session
-			}
+			takeDraft()
 			hasKeyboard = isFocused
 		}
+		.onChange(of: isShown) { if isShown { takeDraft() } else { endDictation() } }
 		// The session learned its first conversation: what was written while it started is that conversation's draft.
 		.onChange(of: session.sessionId) { drafts.settle(computer: computer, session: session) }
 		.onChange(of: isEmpty) {
@@ -178,6 +173,16 @@ struct Composer: View {
 		.task(id: session.isCurrent) {
 			if session.isCurrent, commands.isEmpty { commands = (try? await session.run(Wire.Command.GetAvailableCommands()).commands) ?? [] }
 		}
+	}
+
+	/// What was written here before the app ended, while the session was starting, is a draft again. Its note stays on disk
+	/// until it is sent or let go.
+	private func takeDraft() {
+		drafts.settle(computer: computer, session: session)
+		guard let recovered = session.takeDraft() else { return }
+		drafts[key].text = [text, recovered.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+		drafts[key].pictures += recovered.images.compactMap(Drafts.Picture.init)
+		drafts[key].recovered = session
 	}
 
 	/// What is said comes after what was typed, and is sent like it.

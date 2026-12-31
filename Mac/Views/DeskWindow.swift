@@ -60,7 +60,6 @@ struct DeskWindow: View {
 		.focusedSceneValue(\.workspace, workspace)
 		// The toolbar has its own line with the project beside it.
 		.background { WindowTitle(desk: desk, workspace: workspace) }
-		.background { Shelf().frame(width: 0, height: 0).accessibilityHidden(true) }
 		.onAppear(perform: restore)
 		.onChange(of: desk.asked, initial: true) { _, asked in
 			guard let asked else { return }

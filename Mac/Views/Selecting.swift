@@ -332,10 +332,10 @@ extension EnvironmentValues {
 	/// scrolls.
 	private func end(of ranges: [PieceKey: NSRange]) -> CGPoint? {
 		guard let key = order.last(where: { (ranges[$0]?.length ?? 0) > 0 && piece($0) != nil }), let range = ranges[key], let piece = piece(key),
-			let line = piece.rects(of: range).last, let root = piece.window?.contentView
+			let line = piece.rects(of: range).last, let root = sequence(first: piece as NSView, next: \.superview).first(where: { $0 is ConversationHost })
 		else { return nil }
 		follow(piece.outermostScrollView?.contentView)
-		let rect = root.convert(piece.convert(line, to: nil), from: nil)
+		let rect = root.convert(line, from: piece)
 		return CGPoint(x: rect.maxX, y: root.isFlipped ? rect.maxY : root.bounds.height - rect.minY)
 	}
 
@@ -519,7 +519,7 @@ struct SelectionBubble: View {
 		GeometryReader { space in
 			Color.clear.overlay(alignment: .topLeading) {
 				if let selecting, let bubble = selecting.bubble {
-					let origin = space.frame(in: .global).origin
+					let origin = space.frame(in: .named(ConversationHost.space)).origin
 					let place = CGPoint(x: bubble.place.x - origin.x, y: bubble.place.y - origin.y)
 					// Out of sight once its text is scrolled away; back with it.
 					if (0...space.size.height).contains(place.y) {

@@ -22,82 +22,17 @@ struct Transcript: NSViewRepresentable {
 	/// The margin beside the column: less where the part is narrow, so that the text keeps its room.
 	static func side(for width: CGFloat) -> CGFloat { min(28, max(12, (width * 0.06).rounded())) }
 
-	func makeNSView(context: Context) -> Slot { Slot(Kept.view(of: kept, showing: session) ?? TranscriptView()) }
+	func makeNSView(context _: Context) -> TranscriptView { TranscriptView() }
 
-	func updateNSView(_ slot: Slot, context: Context) {
+	func updateNSView(_ list: TranscriptView, context: Context) {
+		list.isAway = !context.environment.isShown
+		guard context.environment.isShown else { return }
 		let isAtEnd = $isAtEnd
-		slot.list.show(session, kept: kept, in: context.environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
-		slot.list.jump(jump)
+		list.show(session, kept: kept, in: context.environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
+		list.jump(jump)
 	}
 
-	static func dismantleNSView(_ slot: Slot, coordinator _: ()) {
-		slot.shelve()
-		slot.list.putAway()
-	}
-
-	/// The place of a list in its part. The list itself never leaves the window while it is kept: it goes from here to the
-	/// window's shelf and back. Taken out of a window and put in again, all its rows in sight are drawn anew, which took
-	/// more than half of what going back to a conversation took.
-	final class Slot: NSView {
-		let list: TranscriptView
-
-		init(_ list: TranscriptView) {
-			self.list = list
-			super.init(frame: .zero)
-			// A new one is here from the start; a kept one waits on its shelf until this is in the window too.
-			if list.window == nil { addSubview(list) }
-		}
-
-		required init?(coder _: NSCoder) { nil }
-
-		override func viewWillMove(toWindow next: NSWindow?) {
-			super.viewWillMove(toWindow: next)
-			if next == nil { shelve() }
-		}
-
-		override func viewDidMoveToWindow() {
-			super.viewDidMoveToWindow()
-			guard window != nil, list.superview !== self else { return }
-			addSubview(list)
-			fit()
-		}
-
-		override func setFrameSize(_ size: NSSize) {
-			super.setFrameSize(size)
-			fit()
-		}
-
-		private func fit() {
-			// It has no room for a moment as it is put in place: the list stays laid out as it was.
-			if bounds.width > 1, list.superview === self, list.frame != bounds { list.frame = bounds }
-		}
-
-		fileprivate func shelve() {
-			if list.superview === self, let window, let shelf = Shelf.of(window) { shelf.addSubview(list) }
-		}
-	}
-}
-
-/// Where the lists of conversations left a moment ago stay, in the window and not to be seen.
-struct Shelf: NSViewRepresentable {
-	final class Boards: NSView {
-		override func viewDidMoveToWindow() {
-			super.viewDidMoveToWindow()
-			if let window { Shelf.all.setObject(self, forKey: window) }
-		}
-	}
-
-	private static let all = NSMapTable<NSWindow, Boards>.weakToWeakObjects()
-
-	static func of(_ window: NSWindow) -> NSView? { all.object(forKey: window).flatMap { $0.window === window ? $0 : nil } }
-
-	func makeNSView(context _: Context) -> Boards {
-		let boards = Boards()
-		(boards.isHidden, boards.autoresizesSubviews) = (true, false)
-		return boards
-	}
-
-	func updateNSView(_: Boards, context _: Context) {}
+	static func dismantleNSView(_ list: TranscriptView, coordinator _: ()) { list.isAway = true }
 }
 
 /// What the list of each conversation was when it last showed: its rows and their numbers, their heights, and where the
@@ -111,28 +46,6 @@ struct Shelf: NSViewRepresentable {
 	}
 
 	static var lists: [String: List] = [:]
-	/// The lists that showed last, whole, with the look they are drawn in: going back to one puts it in place as it is, with
-	/// nothing to make, measure or draw but what came since.
-	private static var views: [(kept: String, look: String, view: TranscriptView)] = []
-	private static var look: String { "\(Look.shared.size) \(Look.shared.themes) \(Look.shared.detail)" }
-
-	static func put(_ view: TranscriptView, of kept: String) {
-		for gone in views where gone.kept == kept && gone.view !== view { gone.view.removeFromSuperview() }
-		views.removeAll { $0.kept == kept || $0.view === view }
-		for gone in views.dropLast(5) { gone.view.removeFromSuperview() }
-		views = views.suffix(5) + [(kept, look, view)]
-	}
-
-	static func view(of kept: String, showing session: Session) -> TranscriptView? {
-		guard let at = views.firstIndex(where: { $0.kept == kept }) else { return nil }
-		let found = views.remove(at: at)
-		guard found.look == look, found.view.shows === session else {
-			found.view.removeFromSuperview()
-			return nil
-		}
-		found.view.comesBack()
-		return found.view
-	}
 	/// The last number given to a row, of any list: a number stays with one row only.
 	static var versions = 0
 }
@@ -201,8 +114,17 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var glide: (from: CGFloat, start: ContinuousClock.Instant, timer: Timer)?
 	private var jumped = 0
 	private var isObserving = false
-	/// Kept, and in no part.
-	private var isAway = false
+	/// Out of sight it takes nothing in and moves nothing; back again, it shows all that came since at once.
+	var isAway = false {
+		didSet {
+			guard isAway, !oldValue else { return }
+			keep()
+			stopGlide()
+			rests?.invalidate()
+			stays?.invalidate()
+			(isHeld, lifted, rests, stays) = (false, 0, nil, nil)
+		}
+	}
 	/// From the session given to the rows in sight measured and laid out.
 	private var opening: OSSignpostIntervalState?
 	private var loadingOlder: Task<Void, Never>?
@@ -340,7 +262,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 				MainActor.assumeIsolated {
 					guard let self else { return }
 					self.isObserving = false
-					// It takes all in at once when it shows again.
 					guard !self.isAway else { return }
 					self.refresh()
 					self.observe()
@@ -1116,19 +1037,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		for case .row(let row, let version) in items { rows[row.id] = (row, version) }
 		Kept.lists[kept] = Kept.List(rows: rows, heights: heights, place: holds)
 	}
-
-	/// No part shows it any more. It stays as it is for a while, and takes nothing in.
-	func putAway() {
-		keep()
-		stopGlide()
-		rests?.invalidate()
-		stays?.invalidate()
-		(isHeld, lifted, rests, stays, isAway) = (false, 0, nil, nil, true)
-		if let kept, !items.isEmpty { Kept.put(self, of: kept) } else { removeFromSuperview() }
-	}
-
-	/// The part it is put in counts its jumps from the start.
-	fileprivate func comesBack() { (isAway, jumped) = (false, 0) }
 
 	private func resized() {
 		witness("the table changed its frame")

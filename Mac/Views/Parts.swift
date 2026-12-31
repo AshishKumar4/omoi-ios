@@ -113,38 +113,11 @@ struct PartPane: View {
 			// Whatever takes the keyboard in a part makes it the part with the keyboard: one fact for the menus and the keys.
 			.environment(\.takesKeyboard, PartKeyboard { workspace.enter(part.id) })
 			.environment(\.keyboardAsked, isFocused ? workspace.keyboardAsked : 0)
-			// A click on what the sidebar's keys look at opens it, and goes no further: it was not open when it came.
-			.simultaneousGesture(TapGesture().onEnded { if let preview { workspace.open(preview) } else { workspace.enter(part.id) } })
+			.modifier(PartInput(part: part.id, workspace: workspace))
 			// A sidebar row or a part dropped on an edge opens beside it there; in the middle, here.
 			.modifier(EdgeDrop(part: part.id, desk: desk, workspace: workspace))
-			.contextMenu { partMenu }
 			.accessibilityElement(children: .contain)
 			.accessibilityLabel(name ?? "Empty part")
-	}
-
-	/// What a part offers on the right mouse button, wherever its content has nothing of its own there.
-	@ViewBuilder private var partMenu: some View {
-		Button("Back") { workspace.back(in: part.id) }.disabled(!workspace.canGoBack(in: part.id))
-		Divider()
-		Button("Split Right") {
-			workspace.enter(part.id)
-			workspace.split(.across)
-		}
-		Button("Split Down") {
-			workspace.enter(part.id)
-			workspace.split(.down)
-		}
-		Button(workspace.zoomed == nil ? "Only This Part" : "All Parts") {
-			workspace.enter(part.id)
-			workspace.toggleZoom()
-		}
-		.disabled(workspace.parts.count < 2)
-		Divider()
-		Button("Close Part") {
-			workspace.enter(part.id)
-			_ = workspace.closePart()
-		}
-		.disabled(workspace.parts.count < 2)
 	}
 
 	private var name: String? {
@@ -152,20 +125,36 @@ struct PartPane: View {
 		return item.agent ?? computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title
 	}
 
-	@ViewBuilder private var content: some View {
+	/// The terminal the session it shows runs in, where that shows instead of its conversation.
+	private var sessionTerminal: (terminal: Terminal, pane: Terminal.Pane)? {
+		guard part.showsTerminal, preview == nil, let item, case .session = item, let computer, let session = computer.session(for: item) else { return nil }
+		return computer.terminal(of: session)
+	}
+
+	private var conversation: (computer: Computer, pid: Int)? {
+		guard let item, case .session = item, sessionTerminal == nil, let computer, let session = computer.session(for: item) else { return nil }
+		return (computer, session.pid)
+	}
+
+	private var content: some View {
+		ZStack {
+			// Always there, also while something else shows: it keeps the conversations that showed last.
+			Conversations(shown: conversation, part: part.id, workspace: workspace, isFocused: isFocused, keyboardAsked: isFocused ? workspace.keyboardAsked : 0)
+			if conversation == nil { others }
+		}
+	}
+
+	/// What shows here besides conversations.
+	@ViewBuilder private var others: some View {
 		if let item, let computer {
 			switch item {
 			case .session:
-				if let session = computer.session(for: item) {
-					OpenSession(computer: computer, pid: session.pid, part: part.id, workspace: workspace) { open in
-						if part.showsTerminal, preview == nil, case let (terminal, pane)? = computer.terminal(of: session) {
-							TerminalPane(computer: computer, terminal: terminal, pane: terminal.panes.first { $0.named == part.pane } ?? pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: isRestored, draws: false)
-								// Ids are only unique within one computer: what a view holds belongs to its computer.
-								.id("\(computer.id)/\(terminal.id)/\(isRestored)")
-								.overlay(alignment: .top) { if isRestored { Restored() } }
-						} else {
-							ConversationPane(computer: computer, session: open, workspace: workspace, isFocused: isFocused)
-						}
+				if let session = computer.session(for: item), let (terminal, pane) = sessionTerminal {
+					OpenSession(computer: computer, pid: session.pid, part: part.id, workspace: workspace) {
+						TerminalPane(computer: computer, terminal: terminal, pane: terminal.panes.first { $0.named == part.pane } ?? pane, desk: desk, workspace: workspace, part: part.id, isFocused: isFocused, looks: isRestored, draws: false)
+							// Ids are only unique within one computer: what a view holds belongs to its computer.
+							.id("\(computer.id)/\(terminal.id)/\(isRestored)")
+							.overlay(alignment: .top) { if isRestored { Restored() } }
 					}
 					.id("\(computer.id)/\(session.pid)")
 				} else {
@@ -197,6 +186,45 @@ struct PartPane: View {
 	/// What showed here is gone: back to what showed before, or nothing.
 	private func leave(_ item: Item) {
 		if workspace.canGoBack(in: part.id) { workspace.back(in: part.id) } else { workspace.forget(item) }
+	}
+}
+
+/// What the mouse does in a part, wherever its content has nothing of its own there: a click gives it the keyboard, the
+/// right button offers its menu.
+struct PartInput: ViewModifier {
+	let part: UUID
+	let workspace: Workspace
+
+	func body(content: Content) -> some View {
+		content
+			.simultaneousGesture(
+				TapGesture().onEnded {
+					// A click on what the sidebar's keys look at opens it, and goes no further: it was not open when it came.
+					if workspace.focus == part, let preview = workspace.preview { workspace.open(preview) } else { workspace.enter(part) }
+				})
+			.contextMenu {
+				Button("Back") { workspace.back(in: part) }.disabled(!workspace.canGoBack(in: part))
+				Divider()
+				Button("Split Right") {
+					workspace.enter(part)
+					workspace.split(.across)
+				}
+				Button("Split Down") {
+					workspace.enter(part)
+					workspace.split(.down)
+				}
+				Button(workspace.zoomed == nil ? "Only This Part" : "All Parts") {
+					workspace.enter(part)
+					workspace.toggleZoom()
+				}
+				.disabled(workspace.parts.count < 2)
+				Divider()
+				Button("Close Part") {
+					workspace.enter(part)
+					_ = workspace.closePart()
+				}
+				.disabled(workspace.parts.count < 2)
+			}
 	}
 }
 
@@ -350,14 +378,14 @@ private struct EdgeDrop: ViewModifier {
 	}
 }
 
-/// A session the part shows, held open while it shows, as its conversation or its terminal. Its own `Session` tells the
-/// part what it draws: that process with that conversation, which File > End Session ends.
+/// A session whose terminal the part shows, held open while it shows. Its own `Session` tells the part what it draws:
+/// that process with that conversation, which File > End Session ends.
 private struct OpenSession<Content: View>: View {
 	let computer: Computer
 	let pid: Int
 	let part: UUID
 	let workspace: Workspace
-	@ViewBuilder let content: (Session) -> Content
+	@ViewBuilder let content: Content
 	@State private var session: Session?
 	/// This view, among those the part has had.
 	@State private var me = UUID()
@@ -366,18 +394,14 @@ private struct OpenSession<Content: View>: View {
 	private var drawn: Closing.What? { session.flatMap { session in session.sessionId.map { .session(pid: session.pid, sessionId: $0) } } }
 
 	var body: some View {
-		Group {
-			// Opened as it appears, a frame later; until then the same one as it was left, not an empty part.
-			if let session = session ?? computer.remote.known(pid) {
-				content(session).background { ReadsReplies(remote: computer.remote, pid: session.pid) { workspace.preview != nil } }
-			} else { Color.page }
-		}
-		.onAppear { session = computer.show(pid) }
-		.onDisappear {
-			if let session { computer.hide(session) }
-			workspace.draws(nil, by: me, in: part, at: \.session)
-		}
-		.onChange(of: drawn, initial: true) { _, now in workspace.draws(now, by: me, in: part, at: \.session) }
+		content
+			.background { ReadsReplies(remote: computer.remote, pid: pid) }
+			.onAppear { session = computer.show(pid) }
+			.onDisappear {
+				if let session { computer.hide(session) }
+				workspace.draws(nil, by: me, in: part, at: \.session)
+			}
+			.onChange(of: drawn, initial: true) { _, now in workspace.draws(now, by: me, in: part, at: \.session) }
 	}
 }
 

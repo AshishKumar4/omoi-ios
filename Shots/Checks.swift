@@ -1349,8 +1349,9 @@ import UniformTypeIdentifiers
 			settle(window)
 			if let now = list?.offset(of: row), let place, abs(now - place) > 1 { moved.append("round \(round): the second moved \(Int(now - place)) points after it drew") }
 		}
-		// Left ones stay in the window, hidden, each once.
+		// Left ones stay in the window, hidden, each once, and take nothing in.
 		let lists = host.descendants(TranscriptView.self)
+		if lists.contains(where: { $0.isAway != $0.isHiddenOrHasHiddenAncestor }) { moved.append("a list out of sight goes on, or the one in sight waits") }
 		if lists.count > 2 { moved.append("\(lists.count) lists are in the window for two conversations") }
 		if let shown = list, abs(shown.frame.width - (shown.superview?.bounds.width ?? 0)) > 1 { moved.append("the list is \(Int(shown.frame.width)) wide in \(Int(shown.superview?.bounds.width ?? 0))") }
 		guard moved.isEmpty else { return fail("switch", "\(moved.count) moves; \(moved.prefix(3).joined(separator: "; "))") }
