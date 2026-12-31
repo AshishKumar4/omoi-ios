@@ -835,7 +835,7 @@ import UniformTypeIdentifiers
 		window.setContentSize(NSSize(width: 980, height: 800))
 		settle(window)
 		guard let after = list.offset(of: row), abs(after - offset) <= 1 else {
-			return fail("still", "a narrower window moved the row the reader sees begin (\(row)) from \(Int(offset)) to \(list.offset(of: row).map { String(Int($0)) } ?? "out of sight") points below the top of the sight")
+			return fail("still", "a narrower window moved the row the reader sees begin (\(row)) from \(Int(offset)) to \(list.offset(of: row).map { String(Int($0)) } ?? "out of sight") points below the top of the sight; \(placeNotes(of: list))")
 		}
 		print("check still: ok")
 		return true
@@ -909,6 +909,15 @@ import UniformTypeIdentifiers
 		remote.demo(11, reply: nil)
 		print("check last line: ok")
 		return true
+	}
+
+	/// Where the list put the sight last, in the build that notes it.
+	private static func placeNotes(of list: TranscriptView) -> String {
+		#if DEBUG
+			list.placeNotes.joined(separator: "; ")
+		#else
+			""
+		#endif
 	}
 
 	/// What the list noted of its end's row, in the build that notes it.

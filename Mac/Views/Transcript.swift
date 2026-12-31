@@ -568,8 +568,12 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		/// What was measured and laid out of the end's row last, for the check that finds it cut off.
 		private(set) var tailNotes: [String] = []
 		private func noteTail(_ note: String) { tailNotes = tailNotes.suffix(11) + [note] }
+		/// Where the list put the sight last, and by which row, for the check that finds the reader's row moved.
+		private(set) var placeNotes: [String] = []
+		private func notePlace(_ note: String) { placeNotes = placeNotes.suffix(15) + [note] }
 	#else
 		private func noteTail(_: @autoclosure () -> String) {}
+		private func notePlace(_: @autoclosure () -> String) {}
 	#endif
 
 	/// - Parameter isInSight: it shows next, so it gets its view here.
@@ -859,6 +863,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		let last = max(-contentInsets.top, table.rect(ofRow: items.count - 1).maxY + contentInsets.bottom - contentView.bounds.height)
 		wished = !isFollowing && goal > last + 1 ? anchor : nil
 		move(to: min(goal, last))
+		notePlace("settled \(anchor.id) at \(anchor.offset) by \(place?.id == anchor.id ? "its place" : wished?.id == anchor.id ? "its wish" : "the top"): \(goal) of \(last), at \(contentView.bounds.minY), width \(rowWidth)")
 	}
 
 	/// Where the sight is at the end.
@@ -937,6 +942,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	@objc private func scrolled() {
 		witness("the sight moved")
+		notePlace("moved to \(contentView.bounds.minY)\(table.busy > 0 ? " by the table" : isMoving ? " by the list" : isHeld ? " by the reader" : ""), its place \(place.map { "\($0.id) at \($0.offset)" } ?? "none")")
 		loadOlderInSight()
 		// Moved by the table as it tiles: the rows that came into sight are measured once it is done, in the list's layout.
 		if table.busy > 0 { return needsLayout = true }
@@ -1068,6 +1074,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		// One put back in place has no room for a moment: it stays laid out as it was.
 		if size.width < 1, !items.isEmpty { return }
 		let anchor = holds
+		notePlace("sized \(size.width)x\(size.height), reader's row \(top().map { "\($0.id) at \($0.offset)" } ?? "none"), held by \(anchor.map { "\($0.id) at \($0.offset)" } ?? "the end")")
 		byItself { super.setFrameSize(size) }
 		// The list of a conversation just opened learns its width here, before anything is drawn: its first frame shows it.
 		// The table itself would learn it as it lays itself out, a frame later.
@@ -1113,6 +1120,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		width = rowWidth
 		guard !items.isEmpty else { return }
 		let anchor = holds
+		notePlace("rows \(rowWidth) wide, held by \(anchor.map { "\($0.id) at \($0.offset)" } ?? "the end")")
 		still { table.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices)) }
 		settle(anchor)
 		measureSight(anchor)
