@@ -20,7 +20,9 @@ public final class Session {
 	/// The process it runs in, which changes when it is resumed.
 	public var pid: Int { Int(conversation.pid) }
 	public var sessionId: String? { conversation.sessionId }
+	/// The entries, asked of the core: for whoever reads them whole. What the lists show is `rows`.
 	public var entries: [Entry] { conversation.entries }
+	public var entryCount: Int { conversation.entryCount }
 	/// Older entries precede the first one.
 	public var hasMore: Bool { conversation.hasMore }
 	public var status: FollowStatus { conversation.status }

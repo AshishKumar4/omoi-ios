@@ -287,7 +287,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			stays?.invalidate()
 			(wished, stays) = (nil, nil)
 			loadingOlder?.cancel()
-			opening = signposts.beginInterval("open", "\(session.entries.count) entries kept")
+			opening = signposts.beginInterval("open", "\(session.entryCount) entries kept")
 		}
 		// Another conversation in the same session (a fork, a resume) has selections and comments of its own, also where
 		// its rows are the same: the rows in sight show again with it.
