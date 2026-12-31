@@ -692,9 +692,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// it holds.
 	private struct AtTop: Layout {
 		func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-			let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
-			guard let height = proposal.height, height < 1_000_000 else { return size }
-			return CGSize(width: size.width, height: height)
+			// The room is known: what it holds is measured once, where it is placed.
+			if let width = proposal.width, let height = proposal.height, height < 1_000_000 { return CGSize(width: width, height: height) }
+			return subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
 		}
 
 		func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
