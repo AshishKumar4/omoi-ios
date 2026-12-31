@@ -610,13 +610,10 @@ public actor Connection {
 
 	/// Sends a request; `finish` gets its answer, or why there is none.
 	private func send(
-		of pid: Int?, opens asked: Bool, holds: Bool = false, _ message: (String) -> some Encodable & Sendable,
+		of pid: Int?, opens: Bool, holds: Bool = false, _ message: (String) -> some Encodable & Sendable,
 		finish: @escaping @Sendable (Result<Data, any Error>) -> Void
 	) {
 		guard let link else { return finish(.failure(LinkError.disconnected)) }
-		// A session this link never opened, as one being warmed whose follow has not gone yet, is opened first: the PC
-		// drops what comes for a session not open.
-		let opens = asked || pid.map { channels[$0] == nil } == true
 		if let pid {
 			if opens {
 				channels[pid] = true
@@ -644,7 +641,8 @@ public actor Connection {
 		request.finish(result)
 		// The last command that held a session let go meanwhile: it closes now.
 		if let pid = request.pid, closingAfter.contains(pid), !waiting.values.contains(where: { $0.pid == pid && $0.holds }) {
-			Task { await close(pid) }
+			// Unless it was opened again before this runs.
+			Task { if closingAfter.contains(pid) { await close(pid) } }
 		}
 	}
 

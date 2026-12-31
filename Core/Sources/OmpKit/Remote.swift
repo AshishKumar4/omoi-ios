@@ -354,7 +354,10 @@ public final class Remote {
 	/// it was opened or warmed meanwhile, whose new follow that would end.
 	private func run<Command: WireCommand>(_ command: Command, in pid: Int) async throws {
 		let isFollowed = { self.open[pid] != nil || self.warmed[pid] != nil }
-		let opens = !isFollowed()
+		// One being warmed may not be open on this connection yet, as before its follow went or after a reconnect: the
+		// command opens it itself, ahead of its frame. It is closed after only if nothing follows it by then; the warm's
+		// own close waits for the answer.
+		let opens = open[pid] == nil
 		let result: Result<Void, any Error>
 		do {
 			_ = try await connection.call(command, in: pid, opens: opens)

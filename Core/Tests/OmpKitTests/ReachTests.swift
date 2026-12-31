@@ -181,21 +181,49 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	await remote.forget()
 }
 
-/// A command the user waits for (a name, a stop) is sent to a session this link never opened only after opening it, as
-/// to one being warmed whose follow has not gone yet; and its session, let go meanwhile, is closed only once it is
-/// answered, not failed as if nobody waited.
+/// (Session 8 is not in the list, so the app itself neither warms nor closes it.)
+/// A command the user waits for (a name, a stop) that opens its session goes after the opening; and its session, let
+/// go meanwhile (as a warm that ended does), is closed only once it is answered, not failed as if nobody waited.
 @Test @MainActor func aCommandOpensItsSessionAndKeepsItUntilAnswered() async throws {
 	let link = HandLink(first: [ready, list])
 	let (remote, connection) = reached(Tries([.link(link)]))
 	await remote.start()
 	try await until("online") { remote.isCurrent }
-	let asked = Task { try await connection.call(Wire.Command.Abort(), in: 7) }
+	let asked = Task { try await connection.call(Wire.Command.Abort(), in: 8, opens: true) }
 	try await until("sent") { !link.requests("abort").isEmpty }
-	#expect(link.sentKinds.filter { ["open", "abort"].contains($0) } == ["open", "abort"])
-	await connection.close(7)
-	#expect(link.sent(op: "close").isEmpty)
-	link.give([#"{"s":7,"f":{"type":"response","id":"\#(link.requests("abort")[0])","command":"abort","success":true}}"#])
+	#expect(link.sent(for: 8) == ["open", "abort"])
+	await connection.close(8)
+	#expect(link.sent(for: 8) == ["open", "abort"])
+	link.give([#"{"s":8,"f":{"type":"response","id":"\#(link.requests("abort")[0])","command":"abort","success":true}}"#])
 	_ = try await asked.value
-	try await until("closed once answered") { link.sent(op: "close").count == 1 }
+	try await until("closed once answered") { link.sent(for: 8) == ["open", "abort", "close"] }
+	await remote.forget()
+}
+
+/// After a reconnect, a session opened on the link before is closed on the new one until followed again; the app's
+/// command opens it itself (Remote.run, also while it is being warmed). A close put off for an answered command does
+/// not close a session opened again meanwhile.
+@Test @MainActor func aCommandAfterAReconnectOpensItsSession() async throws {
+	let (first, again) = (HandLink(first: [ready, list]), HandLink(first: [ready, list]))
+	let (remote, connection) = reached(Tries([.link(first), .link(again)]))
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	let opened = Task { try await connection.call(Wire.Command.Abort(), in: 8, opens: true) }
+	try await until("asked") { !first.requests("abort").isEmpty }
+	first.close()
+	_ = try? await opened.value
+	try await until("online again") { again.wasOpened && remote.isCurrent }
+	let asked = Task { try await connection.call(Wire.Command.Abort(), in: 8, opens: true) }
+	try await until("sent again") { !again.requests("abort").isEmpty }
+	#expect(again.sent(for: 8) == ["open", "abort"])
+	await connection.close(8)
+	// Opened again while the close waits for the answer: it stays open.
+	let reopened = Task { try await connection.call(Wire.Command.Abort(), in: 8, opens: true) }
+	try await until("asked once more") { again.requests("abort").count == 2 }
+	again.give([#"{"s":8,"f":{"type":"response","id":"\#(again.requests("abort")[0])","command":"abort","success":true}}"#])
+	_ = try await asked.value
+	try await Task.sleep(for: .milliseconds(100))
+	#expect(!again.sent(for: 8).contains("close"))
+	reopened.cancel()
 	await remote.forget()
 }

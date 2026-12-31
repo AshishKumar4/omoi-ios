@@ -102,10 +102,12 @@ final class HandLink: Link, Sendable {
 	/// What was sent to the sessions as messages.
 	var prompts: [String] { sessionFrames.filter { $0["type"] as? String == "prompt" }.compactMap { $0["message"] as? String } }
 
-	/// Everything sent, in its order: an `op` or a session frame's `type`.
-	var sentKinds: [String] {
-		state.withLock { $0.sent }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.compactMap {
-			($0["op"] as? String) ?? (($0["f"] as? [String: Any])?["type"] as? String)
+	/// What was sent for session `pid`, in its order: an `op` naming it or a frame of it, by its `type`.
+	func sent(for pid: Int) -> [String] {
+		state.withLock { $0.sent }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.compactMap { frame in
+			if frame["pid"] as? Int == pid { return frame["op"] as? String }
+			if frame["s"] as? Int == pid { return (frame["f"] as? [String: Any])?["type"] as? String }
+			return nil
 		}
 	}
 
