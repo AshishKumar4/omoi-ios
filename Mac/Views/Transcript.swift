@@ -258,12 +258,15 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if !isUpToDate, !isAway { refresh() }
 	}
 
-	/// Each jump goes to the end.
+	/// Each jump goes to the end: it glides there from further up. A reader at the end is there: what the jump brings, as
+	/// a message just sent, goes there at once, as all that comes at the end does; a glide showed it a quarter of a second
+	/// late (the send in the numbers, 145–195 ms).
 	func jump(_ count: Int) {
 		guard count != jumped else { return }
 		jumped = count
+		let isThere = isFollowing && lifted == 0 && glide == nil
 		follow(true)
-		toEnd(animated: true)
+		toEnd(animated: !isThere)
 	}
 
 	// MARK: What it shows
