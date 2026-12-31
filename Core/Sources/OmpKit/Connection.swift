@@ -131,6 +131,8 @@ public actor Connection {
 	/// opening and its closing on this link, and drops all else unanswered. One closed since is asked nothing until it
 	/// is opened again.
 	private var channels: [Int: Bool] = [:]
+	/// The sessions followed ahead of need: the PC sends what the user looks at first.
+	private var ahead: Set<Int> = []
 	private var calls = 0
 	private var running: Task<Void, Never>?
 	private var pause: Task<Void, Never>?
@@ -521,8 +523,16 @@ public actor Connection {
 		try await link.send(JSONEncoder().encode(frame))
 	}
 
+	/// The session is followed ahead of need, or looked at now. One open already hears it at once.
+	public func follows(_ pid: Int, ahead isAhead: Bool) async {
+		guard isAhead != ahead.contains(pid) else { return }
+		if isAhead { ahead.insert(pid) } else { ahead.remove(pid) }
+		if channels[pid] == true, !isAhead { try? await send(HubRequest(op: "open", pid: pid)) }
+	}
+
 	public func close(_ pid: Int) async {
 		channels[pid] = false
+		ahead.remove(pid)
 		settle(pid)
 		try? await door("close", pid)
 	}
@@ -557,7 +567,10 @@ public actor Connection {
 		Task {
 			do {
 				// Nobody waits for it any more once the session was closed.
-				if opens, waiting[id] != nil { try await link.send(JSONEncoder().encode(HubRequest(op: "open", pid: pid))) }
+				if opens, waiting[id] != nil {
+					let later = pid.map { ahead.contains($0) } == true ? true : nil
+					try await link.send(JSONEncoder().encode(HubRequest(op: "open", pid: pid, later: later)))
+				}
 				if waiting[id] != nil { try await link.send(JSONEncoder().encode(frame)) }
 			} catch { answer(id, .failure(LinkError.disconnected)) }
 		}

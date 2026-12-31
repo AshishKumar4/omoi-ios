@@ -192,9 +192,10 @@ public final class Remote {
 		if let opened = open[pid] {
 			session = opened
 		} else if let warmed = warmed[pid] {
-			// It is being followed already.
+			// It is being followed already, ahead of need until now.
 			session = warmed
 			open[pid] = session
+			Task { await connection.follows(pid, ahead: false) }
 		} else {
 			session = made(pid, list[pid]?.sessionId)
 			open[pid] = session
@@ -280,6 +281,8 @@ public final class Remote {
 	}
 
 	private func warm(_ kept: Session, in pid: Int) async {
+		// Ahead of need: on a slow line the PC sends what the user looks at first.
+		await connection.follows(pid, ahead: true)
 		// Until its follow ended, and what it brought is applied: the core asks for one only when it is needed and may go.
 		kept.conversation.follow()
 		await kept.conversation.caughtUp()
@@ -296,8 +299,14 @@ public final class Remote {
 		}
 		warmed[pid] = nil
 		// Unless it was opened for real meanwhile, and goes on as any open one; or has something to send first.
-		if let opened = open[pid] { return follow(opened) }
-		if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[pid] = kept } else {
+		if let opened = open[pid] {
+			await connection.follows(pid, ahead: false)
+			return follow(opened)
+		}
+		if !kept.conversation.state.isSettled, kept.conversation.isCurrent {
+			open[pid] = kept
+			await connection.follows(pid, ahead: false)
+		} else {
 			await putAway(kept)
 			// One that could not be followed can still have something to send.
 			deliverWaiting()
