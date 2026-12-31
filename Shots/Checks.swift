@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -833,6 +833,85 @@ import UniformTypeIdentifiers
 		return true
 	}
 
+	/// A phase the reader opens gets the room it needs at once, all of it is seen, and it stays where they pressed it; closed,
+	/// the list is as it was. In the middle, at the end, and in the phase the agent is in, which grows on while it is open.
+	private static func whatOpensMakesRoom() -> Bool {
+		var clock = 0
+		func entry(_ id: String, _ message: String) -> String {
+			clock += 7
+			return #"{"type":"message","id":"\#(id)","timestamp":"2026-12-29T10:\#(String(format: "%02d:%02d", clock / 60, clock % 60))Z","message":{\#(message)}}"#
+		}
+		func step(_ id: String) -> [String] {
+			[
+				entry("c\(id)", #""role":"assistant","content":[{"type":"thinking","thinking":"The suite of part \#(id) is next: it shows whether a retry still charges twice."},{"type":"toolCall","id":"call\#(id)","name":"bash","arguments":{"command":"bun test part\#(id)"}}]"#),
+				entry("r\(id)", #""role":"toolResult","toolCallId":"call\#(id)","toolName":"bash","isError":false,"content":[{"type":"text","text":"12 pass, 0 fail"}]"#),
+			]
+		}
+		let turns = (1...6).flatMap { turn in
+			[entry("u\(turn)", #""role":"user","content":[{"type":"text","text":"Step \#(turn): what is left of the plan?"}]"#)] + (1...4).flatMap { step("\(turn).\($0)") }
+				+ (turn == 6 ? [] : [entry("a\(turn)", #""role":"assistant","content":[{"type":"text","text":"\#(String(repeating: "Part \(turn) is done, and the retries hold. ", count: 9))"}]"#)])
+		}
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+		let status = #"{"title":"Fix the retry bug","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"working":true}"#
+		remote.demo(11, entries: "[\(turns.joined(separator: ","))]", status: status, reply: nil, tools: [:], hasMore: false)
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: nil, pid: 11))
+		let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.isReleasedWhenClosed = false
+		window.contentView = host
+		window.makeKeyAndOrderFront(nil)
+		defer { window.close() }
+		settle(window)
+		guard let list = host.descendants(TranscriptView.self).filter({ !$0.isHiddenOrHasHiddenAncestor }).first, let table = list.documentView as? NSTableView else { return fail("opens", "no conversation shows") }
+		// A question, its phase and the answer for each turn, the last one without an answer, and the end.
+		guard table.numberOfRows == 18 else { return fail("opens", "\(table.numberOfRows) rows for 18") }
+		var failed: [String] = []
+		func high(_ row: Int) -> CGFloat { table.rect(ofRow: row).height - table.intercellSpacing.height }
+		func top(_ row: Int) -> CGFloat { table.rect(ofRow: row).minY - list.contentView.bounds.minY }
+		func look(_ at: String) {
+			settle(window)
+			if let first = list.piled.first { failed.append("\(at): \(first)") }
+		}
+		/// A click on the phase's line, as the window hands it on.
+		func press(_ row: Int) {
+			let place = table.rect(ofRow: row)
+			let column = min(place.width, Transcript.column)
+			let point = table.convert(CGPoint(x: place.midX - column / 2 + Transcript.side(for: place.width) + 50, y: place.minY + table.intercellSpacing.height / 2 + 13), to: nil)
+			for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { mouse(type, at: point, in: window).map { NSApp.postEvent($0, atStart: false) } }
+			while let next = NSApp.nextEvent(matching: .any, until: .now + 0.2, inMode: .default, dequeue: true) { NSApp.sendEvent(next) }
+		}
+		func opens(_ row: Int, _ what: String) {
+			let (closed, stood) = (high(row), top(row))
+			press(row)
+			look("\(what), opened")
+			if high(row) < closed + 60 { failed.append("\(what): \(Int(high(row))) points high once opened, \(Int(closed)) before") }
+			if abs(top(row) - stood) > 2 { failed.append("\(what): it went from \(Int(stood)) to \(Int(top(row))) as it was opened") }
+		}
+		func closes(_ row: Int, _ what: String, to closed: CGFloat) {
+			press(row)
+			look("\(what), closed")
+			if abs(high(row) - closed) > 1 { failed.append("\(what): \(Int(high(row))) points high once closed, \(Int(closed)) at first") }
+		}
+		let closed = high(16)
+		opens(16, "the phase the agent is in")
+		for step in step("6.5") + step("6.6") {
+			let before = high(16)
+			remote.demo(11, written: "[\(step)]")
+			look("the phase goes on while it is open")
+			if high(16) < before { failed.append("the phase went from \(Int(before)) to \(Int(high(16))) points as it went on") }
+		}
+		closes(16, "the phase the agent is in", to: closed)
+		opens(13, "a phase before it")
+		closes(13, "a phase before it", to: closed)
+		picture(window, "opens")
+		guard failed.isEmpty else { return fail("opens", failed.prefix(6).joined(separator: "; ")) }
+		print("check opens: ok")
+		return true
+	}
+
 	/// Who is at the end has no "Live" to press, however they came there and whatever their hand does: it rests on the
 	/// trackpad and its end is never told while replies grow and go and the room for the list changes; or they had left
 	/// the end, and what was below them went, so that the end is in sight again without a move of theirs.
@@ -966,7 +1045,7 @@ import UniformTypeIdentifiers
 					.padding(.horizontal, Transcript.side(for: width))
 					.frame(maxWidth: .infinity))
 			let needs = ceil(sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
-			return (needs, last >= 0 ? table.rect(ofRow: last).height : 0)
+			return (needs, last >= 0 ? table.rect(ofRow: last).height - table.intercellSpacing.height : 0)
 		}
 		/// A frame or more as the owner sees them, then what they would see.
 		func look(_ at: String, frames: Int = 1) {
@@ -980,7 +1059,7 @@ import UniformTypeIdentifiers
 			if left > 12 { fault("end", "the end was \(Int(left)) points below the sight \(at)") }
 			// What the end's row shows, as it was laid out in the row itself: more than the row is cut off. Beside it, what a
 			// sizer of the check's own makes of it, told only, as its surroundings are not the window's.
-			let has = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).height : 0
+			let has = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).height - table.intercellSpacing.height : 0
 			if list.tailLaidOut > has + 1 { fault("tail", "the end's row was \(Int(has)) points high for \(Int(list.tailLaidOut)) laid out in it (a sizer of its own: \(Int(tailFits().needs))) \(at): \(notes(of: list))") }
 		}
 		/// The trackpad touched and let go where the reader is, as a resting hand does.

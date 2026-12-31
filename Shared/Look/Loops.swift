@@ -251,7 +251,11 @@ final class SweepView: LoopView {
 
 	required init?(coder: NSCoder) { nil }
 
-	func show(_ content: AnyView) { host.rootView = content }
+	/// What the light shows; nothing while it rests, which costs nothing and is there at once the next time.
+	func show(_ content: AnyView?) {
+		(hosted.isHidden, isStill) = (content == nil, content == nil)
+		if let content { host.rootView = content }
+	}
 
 	private var hosted: PlatformView {
 		#if os(iOS)

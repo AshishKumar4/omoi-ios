@@ -23,7 +23,7 @@ struct Composer: View {
 	let host: Host
 	let name: String
 	/// Names that dictation spells as they are written here.
-	let names: [String]
+	let names: () -> [String]
 	let isFocused: Bool
 	let controls: () -> Void
 	private let drafts = Drafts.shared
@@ -188,7 +188,7 @@ struct Composer: View {
 			let typed = text.isEmpty || text.last?.isWhitespace == true ? text : text + " "
 			hasKeyboard = false
 			dictating = origin
-			dictation.start(names: names) { origin.draft.text = typed + $0 }
+			dictation.start(names: names()) { origin.draft.text = typed + $0 }
 		}
 		.labelStyle(.iconOnly)
 		.font(.system(size: 13, weight: .medium))

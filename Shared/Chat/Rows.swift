@@ -162,10 +162,10 @@ private struct WorkRow: View {
 				QuietLine(isOpen: isOpen) {
 					let kind = (running ?? steps.last)?.kind
 					Image(systemName: kind?.icon ?? "bubble.left.fill").font(.system(size: 11.5, weight: .bold)).foregroundStyle(kind?.color ?? .of(.magenta)).frame(width: 17)
-					if let running { Shimmer { Text(running.title).foregroundStyle(Color.ink) } } else { Text(items.summary).foregroundStyle(Color.quiet) }
+					Shimmer(isOn: running != nil) { Text(running?.title ?? items.summary).foregroundStyle(running == nil ? Color.quiet : .ink) }
 					if !changes.isEmpty { Delta(added: changes.reduce(0) { $0 + $1.added }, removed: changes.reduce(0) { $0 + $1.removed }) }
 					if failed > 0 { Text("\(failed) failed").foregroundStyle(Color.bad) }
-					if let start = running?.startedAt { Clock(since: start).font(.mono(12)).foregroundStyle(Color.faint) } else if running == nil, let seconds = steps.seconds { Text(Clock.span(seconds)).font(.mono(12)).foregroundStyle(Color.faint) }
+					if let time = running == nil ? steps.seconds.map(Clock.Time.took) : running?.startedAt.map(Clock.Time.since) { Clock(time).font(.mono(12)).foregroundStyle(Color.faint) }
 				}
 			}
 			.buttonStyle(.plain)
@@ -215,7 +215,10 @@ private struct ItemRow: View {
 			Button { reveal { isOpen.toggle() } } label: {
 				QuietLine(isOpen: isOpen) {
 					if let face { Face(name: face, size: 18) } else { Image(systemName: step?.failed == true ? "xmark" : icon).font(.system(size: 11.5, weight: .bold)).foregroundStyle(step?.failed == true ? .bad : color).frame(width: 17) }
-					if step?.isRunning == true { Shimmer { Text(title).foregroundStyle(Color.ink) } } else { Text(title).font(step?.command == nil ? .text(14, .medium) : .mono(12.5)).foregroundStyle(face.map { Color.own($0) } ?? (isOpen ? .ink : .quiet)) }
+					let isRunning = step?.isRunning == true
+					Shimmer(isOn: isRunning) {
+						Text(title).font(isRunning || step?.command == nil ? .text(14, .medium) : .mono(12.5)).foregroundStyle(isRunning || isOpen && face == nil ? Color.ink : face.map { Color.own($0) } ?? .quiet)
+					}
 					if let detail { Text(detail).font(.text(14)).foregroundStyle(Color.faint) }
 					if let changes = step?.facts.changes, !changes.isEmpty { Delta(added: changes.reduce(0) { $0 + $1.added }, removed: changes.reduce(0) { $0 + $1.removed }) }
 					if let step { StepTime(step: step) }
@@ -335,7 +338,8 @@ private struct StepTime: View {
 
 	var body: some View {
 		Group {
-			if step.isRunning, let start = step.startedAt { Clock(since: start) } else if let seconds = step.seconds, seconds >= 0.95 { Text(Clock.span(Int(seconds.rounded()))) }
+			let took = step.seconds.flatMap { $0 >= 0.95 ? Clock.Time.took(Int($0.rounded())) : nil }
+			if let time = step.isRunning ? step.startedAt.map(Clock.Time.since) : took { Clock(time) }
 		}
 		.font(.mono(12)).foregroundStyle(Color.faint)
 	}
@@ -579,7 +583,8 @@ struct LiveReply: View {
 		let kind = Step.Kind(tool: call.tool ?? "")
 		return HStack(spacing: 8) {
 			Image(systemName: kind.icon).font(.system(size: 11.5, weight: .bold)).foregroundStyle(kind.color).frame(width: 17)
-			if isLast { Shimmer { Text(call.intent ?? "Preparing \(call.tool ?? "a step")").foregroundStyle(Color.ink) } } else { Text(blocks.count == 1 ? call.intent ?? call.tool ?? "1 step" : "\(blocks.count) steps").foregroundStyle(Color.quiet) }
+			let done = blocks.count == 1 ? call.intent ?? call.tool ?? "1 step" : "\(blocks.count) steps"
+			Shimmer(isOn: isLast) { Text(isLast ? call.intent ?? "Preparing \(call.tool ?? "a step")" : done).foregroundStyle(isLast ? Color.ink : .quiet) }
 			if isLast, call.lines > 1 { Text("\(call.lines) lines").font(.mono(12)).foregroundStyle(Color.faint).contentTransition(.numericText(value: Double(call.lines))) }
 			Spacer(minLength: 0)
 		}

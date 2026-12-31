@@ -7,7 +7,7 @@ import SwiftUI
 struct Composer: View {
 	let session: Session
 	/// Names that dictation spells as they are written here.
-	let names: [String]
+	let names: () -> [String]
 	@FocusState.Binding var isWriting: Bool
 	let stop: () async -> Void
 	/// A text given back to the field, as a change that came too late for a waiting message.
@@ -154,7 +154,7 @@ struct Composer: View {
 			if dictation.isOn { return endDictation() }
 			isWriting = false
 			let typed = text.isEmpty || text.last?.isWhitespace == true ? text : text + " "
-			dictation.start(names: names) { text = typed + $0 }
+			dictation.start(names: names()) { text = typed + $0 }
 		}
 		.labelStyle(.iconOnly)
 		.font(.system(size: 17, weight: .medium))

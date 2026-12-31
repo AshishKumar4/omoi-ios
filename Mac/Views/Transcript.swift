@@ -17,8 +17,6 @@ struct Transcript: NSViewRepresentable {
 	/// Each change goes to the end.
 	let jump: Int
 	let openAgent: (String) -> Void
-	@Environment(\.accessibilityReduceMotion) private var still
-
 	/// The widest a column of text is still easy to read.
 	static let column: CGFloat = 860
 	/// The margin beside the column: less where the part is narrow, so that the text keeps its room.
@@ -27,10 +25,8 @@ struct Transcript: NSViewRepresentable {
 	func makeNSView(context: Context) -> Slot { Slot(Kept.view(of: kept, showing: session) ?? TranscriptView()) }
 
 	func updateNSView(_ slot: Slot, context: Context) {
-		var environment = context.environment
-		environment.reveal = still ? Reveal(run: { _, change in change() }) : Reveal()
 		let isAtEnd = $isAtEnd
-		slot.list.show(session, kept: kept, in: environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
+		slot.list.show(session, kept: kept, in: context.environment, openAgent: openAgent) { if isAtEnd.wrappedValue != $0 { isAtEnd.wrappedValue = $0 } }
 		slot.list.jump(jump)
 	}
 
@@ -144,10 +140,12 @@ struct Shelf: NSViewRepresentable {
 /// The list itself. Each row is a SwiftUI view in a cell, measured once for each width and each change of what it shows.
 final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
 	private let table = Table()
+	/// Measures the rows that have no view yet. One that has a view is measured by it, so that what shows is what is
+	/// measured: a second copy costs as much again, knows nothing of what the reader opened in the row, and drifted from the
+	/// end's (44 points for 51 in the runs 52812890638 and 52824840004).
 	private let sizer = NSHostingController(rootView: AnyView(EmptyView()))
-	/// The end's row, there once: what shows is what is measured. A second copy to measure drifted from the one in the
-	/// row, whichever way it was made (44 points for 51 in the runs 52812890638 and 52824840004).
-	private let tailCell = TailCell()
+	/// The end's row, there once.
+	private let tailCell = Cell()
 	/// The views of rows, in and out of sight, and which request for one was each one's last.
 	private var cells: [String: (cell: Cell, asked: Int)] = [:]
 	private var asks = 0
@@ -181,6 +179,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var lifted: CGFloat = 0
 	/// The reader's place while the conversation is too short for it.
 	private var wished: Anchor?
+	/// The row the reader opened or closed something in, where it stood then, until it has its new height.
+	private var pressed: Anchor?
+	/// Rows that were laid out at another height than the list has for them.
+	private var unfit: Set<String> = []
 	/// Looks whether a reader the end came to stays there.
 	private var stays: Timer?
 	/// Where the sight was last, by the reader or by the list.
@@ -203,6 +205,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var opening: OSSignpostIntervalState?
 	private var loadingOlder: Task<Void, Never>?
 
+	private static let tailID = "tail"
+
 	/// What a line of the list is.
 	private enum Item {
 		case older
@@ -214,7 +218,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			switch self {
 			case .older: "older"
 			case .row(let row, _): row.id
-			case .tail: "tail"
+			case .tail: TranscriptView.tailID
 			}
 		}
 
@@ -283,6 +287,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			// As it was left, if it showed before: its rows keep their numbers and heights, and the reader their place.
 			let list = Kept.lists[kept]
 			(self.session, self.kept, items, heights) = (session, kept, [], list?.heights ?? [:])
+			// What the reader opened in the rows of another conversation is not open in this one's.
+			cells = cells.filter { !$0.value.cell.isPressed }
+			(pressed, unfit) = (nil, [])
 			(remembered, restored, isFollowing, lifted) = (list?.rows ?? [:], list?.place, list.map { $0.place == nil } ?? true, 0)
 			stays?.invalidate()
 			(wished, stays) = (nil, nil)
@@ -382,7 +389,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 		next.append(.tail(tail(of: session)))
 		apply(next)
-		fitTailSoon()
+		fitSoon(Self.tailID)
 		loadOlderInSight()
 	}
 
@@ -398,8 +405,18 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		if before.map(\.id) == next.map(\.id) {
 			let changed = IndexSet(next.indices.filter { before[$0].version != next[$0].version })
 			guard !changed.isEmpty else { return }
-			for row in changed { showAgain(row) }
-			still { table.noteHeightOfRows(withIndexesChanged: changed) }
+			// Most of what an agent does changes a row that keeps its height: the table hears only of the others.
+			let sight = table.rows(in: contentView.bounds)
+			let resized = changed.filteredIndexSet { row in
+				guard NSLocationInRange(row, sight) || row == items.count - 1 else {
+					showAgain(row)
+					return true
+				}
+				let before = heights[items[row].id]
+				let height = measure(row)
+				return before.map { $0.width != rowWidth || abs($0.height - height) > 0.5 } ?? true
+			}
+			if !resized.isEmpty { still { table.noteHeightOfRows(withIndexesChanged: resized) } }
 		} else {
 			// The text the reader selected in keeps the keys.
 			let holder = (window?.firstResponder as? NSView).flatMap { $0.isDescendant(of: table) ? $0 : nil }
@@ -426,24 +443,26 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	private func showAgain(_ row: Int) {
-		if case .tail = items[row] { return tailCell.show(content(of: items[row])) }
+		if case .tail = items[row] { return fill(tailCell, with: items[row]) }
 		if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? Cell { fill(cell, with: items[row]) }
 	}
 
 	/// Nothing where it shows that already, in the same width and surroundings.
 	private func fill(_ cell: Cell, with item: Item) {
-		cell.show(Cell.Shown(id: item.id, version: item.version, width: rowWidth, surroundings: surroundings)) { content(of: item) }
+		cell.show(Cell.Shown(of: session.map { ObjectIdentifier($0) }, id: item.id, version: item.version, width: rowWidth, surroundings: surroundings)) { content(of: item) }
 	}
 
 	/// The view of a row: its own, as long as it has one. A new one takes that of a row the table has let go of the longest
-	/// ago, once there are enough.
-	private func cell(of id: String) -> Cell {
+	/// ago, once there are enough; never one the reader opened something in, which is kept in the view.
+	private func cell(of item: Item) -> Cell {
+		if case .tail = item { return tailCell }
+		let id = item.id
 		asks += 1
 		if let known = cells[id] {
 			cells[id] = (known.cell, asks)
 			return known.cell
 		}
-		let spare = cells.count < 48 ? nil : cells.filter { table.row(for: $0.value.cell) < 0 }.min { $0.value.asked < $1.value.asked }
+		let spare = cells.count < 48 ? nil : cells.filter { !$0.value.cell.isPressed && table.row(for: $0.value.cell) < 0 }.min { $0.value.asked < $1.value.asked }
 		if let spare { cells[spare.key] = nil }
 		let cell = spare?.value.cell ?? Cell()
 		cells[id] = (cell, asks)
@@ -457,19 +476,23 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		case .row(let row, _): shown = AnyView(RowView(row: row, context: context))
 		case .tail(let version):
 			guard let session else { return AnyView(EmptyView()) }
-			// Something in it can still change its height later, as a picture that has loaded: it tells the row then.
-			shown = AnyView(
-				VStack(alignment: .leading, spacing: 13) { LiveTail(session: session, isAtEnd: isFollowing, version: version) }
-					.fixedSize(horizontal: false, vertical: true)
-					.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] in self?.tailMeasured($0) }
-					.id(ObjectIdentifier(session)))
+			shown = AnyView(LiveTail(session: session, isAtEnd: isFollowing, version: version).id(ObjectIdentifier(session)))
+		}
+		// Something in it can still change its height later, as what the reader opens or a picture that has loaded: it tells
+		// the list then.
+		var surroundings = environment
+		surroundings.reveal = Reveal(row: item.id) { [weak self] row, change in
+			guard let self, let row else { return change() }
+			open(row, change)
 		}
 		return AnyView(
 			shown
 				.frame(maxWidth: Transcript.column, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)
+				.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self, id = item.id] in self?.laidOut(id, $0) }
 				.padding(.horizontal, Transcript.side(for: rowWidth))
 				.frame(maxWidth: .infinity)
-				.environment(\.self, environment))
+				.environment(\.self, surroundings))
 	}
 
 	private var context: RowContext {
@@ -488,11 +511,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
 		asked += 1
 		defer { asked -= 1 }
-		if case .tail = items[row] {
-			showAgain(row)
-			return tailCell
-		}
-		let cell = cell(of: items[row].id)
+		let cell = cell(of: items[row])
 		fill(cell, with: items[row])
 		return cell
 	}
@@ -509,27 +528,50 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		return guess(item, width: rowWidth)
 	}
 
-	/// What the end's row shows was laid out at another height than before.
-	private func tailMeasured(_ height: CGFloat) {
-		tailLaidOut = ceil(height)
-		noteTail("laid out \(tailLaidOut)")
-		fitTailSoon()
+	/// What a row shows was laid out at another height than before.
+	private func laidOut(_ id: String, _ height: CGFloat) {
+		let height = max(1, ceil(height))
+		if id == Self.tailID {
+			tailLaidOut = height
+			noteTail("laid out \(height)")
+		} else if let known = heights[id], known.width != rowWidth || abs(known.height - height) <= 0.5 { return }
+		fitSoon(id)
 	}
 
-	/// The end is measured once more when what it shows is laid out: on the next turn, outside any layout of the table or
-	/// its rows. Measured as it changes, a view can still tell the height of before, and what it is laid out at then is
-	/// told only where that differs from the last time.
-	private func fitTailSoon() { DispatchQueue.main.async { [weak self] in self?.fitTail() } }
+	/// A row is measured once more when what it shows is laid out: on the next turn, outside any layout of the table or its
+	/// rows. Measured as it changes, a view can still tell the height of before, and what it is laid out at then is told
+	/// only where that differs from the last time.
+	private func fitSoon(_ id: String) {
+		guard unfit.insert(id).inserted, unfit.count == 1 else { return }
+		DispatchQueue.main.async { [weak self] in self?.fit() }
+	}
 
-	private func fitTail() {
-		guard let last = items.indices.last, case .tail(let version) = items[last], rowWidth > 1 else { return }
-		let height = max(1, ceil(tailCell.size(for: rowWidth).height))
-		guard abs(table.rect(ofRow: last).height - height) > 0.5 else { return }
-		noteTail("fitted \(height)")
-		let anchor = holds
-		heights[items[last].id] = (version, rowWidth, height)
-		still { table.noteHeightOfRows(withIndexesChanged: [last]) }
+	private func fit() {
+		let rows = IndexSet(items.indices.filter { unfit.contains(items[$0].id) })
+		let opened = pressed.flatMap { unfit.contains($0.id) ? $0 : nil }
+		unfit = []
+		guard rowWidth > 1 else { return }
+		let anchor = opened ?? holds
+		let changed = rows.filteredIndexSet { row in
+			// A row's place has the space between two rows in it.
+			let stands = table.rect(ofRow: row).height - table.intercellSpacing.height
+			return abs(measure(row) - stands) > 0.5
+		}
+		guard !changed.isEmpty else { return }
+		if opened != nil { pressed = nil }
+		still { table.noteHeightOfRows(withIndexesChanged: changed) }
 		settle(anchor)
+		measureSight(anchor)
+		// What the reader opened at the end took it out of sight: they read there now.
+		if opened != nil, isFollowing, !isNearEnd { follow(false) } else { followAtEnd() }
+	}
+
+	/// The reader opens or closes a part of a row: the row stays where they pressed it, and what is below makes room.
+	private func open(_ id: String, _ change: () -> Void) {
+		pressed = offset(of: id).map { (id, $0) }
+		(id == Self.tailID ? tailCell : cells[id]?.cell)?.isPressed = true
+		change()
+		fitSoon(id)
 	}
 
 	#if DEBUG
@@ -540,19 +582,20 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		private func noteTail(_: @autoclosure () -> String) {}
 	#endif
 
-	private func measure(_ row: Int) -> CGFloat {
+	/// - Parameter isInSight: it shows next, so it gets its view here.
+	private func measure(_ row: Int, isInSight: Bool = false) -> CGFloat {
 		let item = items[row]
 		let width = rowWidth
-		let fits: CGSize
-		if case .tail = item {
-			showAgain(row)
-			fits = tailCell.size(for: width)
+		let height: CGFloat
+		if isInSight || item.id == Self.tailID || cells[item.id] != nil {
+			let cell = cell(of: item)
+			fill(cell, with: item)
+			height = cell.height(for: width)
 		} else {
 			sizer.rootView = content(of: item)
-			fits = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+			height = max(1, ceil(sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height))
 		}
-		let height = max(1, ceil(fits.height))
-		if case .tail = item { noteTail("measured \(height)") }
+		if item.id == Self.tailID { noteTail("measured \(height)") }
 		heights[item.id] = (item.version, width, height)
 		return height
 	}
@@ -591,7 +634,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			let guessed = (rows.location..<NSMaxRange(rows)).filter { $0 < items.count && !isMeasured($0) }
 			guard !guessed.isEmpty else { return }
 			let measuring = signposts.beginInterval("measure", "\(guessed.count) rows in sight")
-			for row in guessed { _ = measure(row) }
+			for row in guessed { _ = measure(row, isInSight: true) }
 			signposts.endInterval("measure", measuring)
 			still { table.noteHeightOfRows(withIndexesChanged: IndexSet(guessed)) }
 			settle(anchor)
@@ -635,28 +678,6 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 	func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
-	/// The row of the end: one view, which shows what is said now and tells how high that is.
-	private final class TailCell: NSView {
-		private let host = NSHostingController(rootView: AnyView(EmptyView()))
-
-		init() {
-			super.init(frame: .zero)
-			host.sizingOptions = []
-			host.safeAreaRegions = []
-			addSubview(host.view)
-		}
-
-		required init?(coder _: NSCoder) { nil }
-
-		func show(_ view: AnyView) { host.rootView = AnyView(AtTop { view }) }
-		func size(for width: CGFloat) -> CGSize { host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)) }
-
-		override func layout() {
-			super.layout()
-			host.view.frame = bounds
-		}
-	}
-
 	/// Fills the room it is given, with what it holds at the top; asked for its size in endless room, it tells that of what
 	/// it holds.
 	private struct AtTop: Layout {
@@ -675,6 +696,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// give it to any row.
 	private final class Cell: NSView {
 		struct Shown: Equatable {
+			let of: ObjectIdentifier?
 			let id: String
 			let version: Int
 			let width: CGFloat
@@ -682,7 +704,9 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 
 		private var shown: Shown?
-		private let host = NSHostingView(rootView: AnyView(EmptyView()))
+		/// The reader opened or closed something in it.
+		var isPressed = false
+		private let host = NSHostingController(rootView: AnyView(EmptyView()))
 
 		init() {
 			super.init(frame: .zero)
@@ -690,8 +714,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			// A row needs no safe area; asking for it goes up through the table, which lays itself out then, also while
 			// it asks its delegate (AppKit's "reentrant operation in its NSTableView delegate").
 			host.safeAreaRegions = []
-			host.autoresizingMask = [.width, .height]
-			addSubview(host)
+			host.view.autoresizingMask = [.width, .height]
+			addSubview(host.view)
 		}
 
 		required init?(coder: NSCoder) { nil }
@@ -701,12 +725,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		func show(_ next: Shown, _ view: () -> AnyView) {
 			guard next != shown else { return }
 			shown = next
-			host.rootView = AnyView(view().frame(maxHeight: .infinity, alignment: .top))
+			host.rootView = AnyView(AtTop { view() })
 		}
+
+		func height(for width: CGFloat) -> CGFloat { max(1, ceil(host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)) }
 
 		override func layout() {
 			super.layout()
-			host.frame = bounds
+			host.view.frame = bounds
 		}
 	}
 
@@ -784,7 +810,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			guard seen.insert(row).inserted else { return "row \(row) has two views" }
 			let place = table.rect(ofRow: row)
 			if abs(place.minY - view.frame.minY) > 1 || abs(place.height - view.frame.height) > 1 { return "row \(row) is drawn at \(Int(view.frame.minY)), \(Int(view.frame.height)) high, and stands at \(Int(place.minY)), \(Int(place.height)) high" }
-			if place.intersects(contentView.bounds), !isMeasured(row) { return "row \(row) in sight has a guessed height" }
+			guard place.intersects(contentView.bounds) else { return nil }
+			if !isMeasured(row) { return "row \(row) in sight has a guessed height" }
+			let (needs, has) = (cell(of: items[row]).height(for: rowWidth), place.height - table.intercellSpacing.height)
+			if needs > has + 1 { return "row \(row) shows \(Int(needs)) points in \(Int(has))" }
 			return nil
 		}
 	}
@@ -964,7 +993,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		guard glide == nil else { return }
 		let now = contentView.bounds.minY
 		defer { seen = now }
-		if abs(now - seen) > 0.5 { wished = nil }
+		if abs(now - seen) > 0.5 { (wished, pressed) = (nil, nil) }
 		if isFollowing {
 			// What comes makes the way to the end longer too: only how far they went themselves counts.
 			lifted = now >= end - 1 ? 0 : max(0, lifted + seen - now)

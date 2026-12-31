@@ -4,19 +4,30 @@ import SwiftUI
 /// only when the words changed: the window around it is laid out again only when they take another size, as 59s becoming
 /// 1m. One clock ticks for all of them, on the whole second, and only while they are seen (as a loop is): nothing while
 /// the window is hidden or long in the back.
-struct Ticking: View {
+struct Ticking<Subject: Hashable>: View {
+	/// What the words are of: those of another one get a place of their own.
+	let of: Subject
+	/// Off, the words of now stand there as a text. The view that ticked stays, unseen, for the next time (as a shimmer's).
+	var isOn = true
 	let words: @MainActor (Date) -> String
 	/// The words its place is made for: those of now, until a tick's words take another size.
-	@State private var shape: String?
+	@State private var shape: (of: Subject, words: String)?
+	@State private var ticked = false
 	@Environment(\.self) private var environment
 
 	var body: some View {
+		let placed = shape.flatMap { isOn && $0.of == of ? $0.words : nil } ?? words(.now)
 		// The place is a text of the same words, unseen: it has the size and the baselines a row aligns by. The ticks show
 		// over it.
-		Text(shape ?? words(.now)).monospacedDigit().hidden()
+		Text(placed).monospacedDigit()
+			.opacity(isOn ? 0 : 1)
+			.accessibilityHidden(isOn)
 			.overlay(alignment: .leading) {
-				Loop { TickView() } update: { $0.show(words, in: environment) { shape = $0 } }
+				if isOn || ticked {
+					Loop { TickView() } update: { $0.show(isOn ? words : nil, of: of, in: environment) { shape = (of, $0) } }
+				}
 			}
+			.onChange(of: isOn, initial: true) { if isOn { ticked = true } }
 	}
 }
 
@@ -29,6 +40,7 @@ final class TickView: LoopView {
 		private let host = NSHostingController(rootView: AnyView(EmptyView()))
 	#endif
 	private var words: @MainActor (Date) -> String = { _ in "" }
+	private var subject: AnyHashable?
 	/// Words of another size than those before: their place has to be made anew.
 	private var resized: @MainActor (String) -> Void = { _ in }
 	private var environment = EnvironmentValues()
@@ -46,9 +58,13 @@ final class TickView: LoopView {
 
 	required init?(coder: NSCoder) { nil }
 
-	/// What to show, in the look around it: shown at once, then at each tick.
-	func show(_ words: @escaping @MainActor (Date) -> String, in environment: EnvironmentValues, resized: @escaping @MainActor (String) -> Void) {
-		(self.words, self.environment, self.resized, shown) = (words, environment, resized, nil)
+	/// What to show, in the look around it: shown at once, then at each tick; nothing while it rests.
+	func show(_ words: (@MainActor (Date) -> String)?, of subject: AnyHashable, in environment: EnvironmentValues, resized: @escaping @MainActor (String) -> Void) {
+		(host.view.isHidden, isStill) = (words == nil, words == nil)
+		guard let words else { return }
+		// The place around it is made for the words of this one already.
+		if subject != self.subject { size = .zero }
+		(self.subject, self.words, self.environment, self.resized, shown) = (subject, words, environment, resized, nil)
 		tick(.now)
 	}
 
