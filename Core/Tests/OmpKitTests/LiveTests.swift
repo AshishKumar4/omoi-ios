@@ -171,7 +171,7 @@ private final class Valve: @unchecked Sendable {
 	var through = pc
 	// Not an address of this computer: those are reached without the proxy.
 	through.endpoint.host = "10.99.99.99"
-	let weak = Remote(through, key: key) { valve.configuration }
+	let weak = Remote(through, key: key) { _ in valve.configuration }
 	await weak.start()
 	let held = weak.session(session.pid)
 	try await wait("the session through the valve") { weak.isCurrent && held.isCurrent }
@@ -182,7 +182,8 @@ private final class Valve: @unchecked Sendable {
 	try await wait("the word that it takes long") { weak.isLate }
 	try await wait("a connection that works", seconds: 20) { weak.isCurrent && !weak.isLate && held.isCurrent }
 	try await wait("the message, once", seconds: 20) { held.outbox.isEmpty && held.status.working == false && held.entries.last?.text.contains("through the valve") == true }
-	#expect(held.entries.count { $0.message?.role == "user" && $0.text == "through the valve" } == 1)
+	let sent = held.entries.filter { $0.message?.role == "user" && $0.text == "through the valve" }
+	#expect(sent.count == 1)
 	await weak.stop()
 
 	// What the phone kept opens the session full, before any connection.
