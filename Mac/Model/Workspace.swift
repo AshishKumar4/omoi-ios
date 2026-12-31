@@ -127,7 +127,7 @@ indirect enum Arrangement: Codable, Hashable {
 	/// The sidebar as a window of that width shows it: slim, whatever the user chose, where the full one would leave the
 	/// parts too narrow to read.
 	func sidebar(in width: Double) -> SidebarLook {
-		let beside = 280 * Double(zoomed == nil ? layout.columns : 1) + (inspects ? 240 : 0)
+		let beside = 280 * Double(zoomed == nil ? columns : 1) + (inspects ? 240 : 0)
 		return sidebar == .full && width < sidebarWidth + beside ? .slim : sidebar
 	}
 
@@ -136,8 +136,11 @@ indirect enum Arrangement: Codable, Hashable {
 			// The keyboard and the zoom are always on a part that is there: what the menus act on is what shows as focused.
 			if !parts.contains(where: { $0.id == focus }) { focus = parts[0].id }
 			if let zoomed, !parts.contains(where: { $0.id == zoomed }) { self.zoomed = nil }
+			if columns != layout.columns { columns = layout.columns }
 		}
 	}
+	/// How many parts stand side by side: the window reads this alone, and is not made anew with what the parts show.
+	private var columns = 1
 	var focus: UUID
 	/// Only this part shows, until it is asked for again.
 	var zoomed: UUID?
