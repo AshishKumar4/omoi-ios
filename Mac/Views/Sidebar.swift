@@ -104,14 +104,7 @@ struct Sidebar: View {
 						close(entry)
 					}
 						.swipedAway(workspace.swiped.flatMap { $0.item == entry.item ? $0.amount : nil } ?? 0, what: closeTitle(entry))
-						// Only what shows of it: inside the list's own room, not under its head or foot.
-						.onGeometryChange(for: CGRect?.self) { proxy in
-							let own = CGRect(origin: .zero, size: proxy.size)
-							guard let room = proxy.bounds(of: .scrollView), case let seen = own.intersection(room), !seen.isNull, seen.height > 0 else { return nil }
-							let global = proxy.frame(in: .global)
-							return seen.offsetBy(dx: global.minX, dy: global.minY)
-						} action: { workspace.rows[entry.item] = $0 }
-						.onDisappear { workspace.rows[entry.item] = nil }
+						.modifier(ShownRow(item: entry.item, workspace: workspace))
 						.onTapGesture { workspace.open(entry.item) }
 						.contextMenu { menu(for: entry) }
 						// Dropped on a part's edge, it opens beside it there.
@@ -386,6 +379,29 @@ private struct ComputerRow: View {
 }
 
 /// A row: a tile with the first letter in its color, the name, a sign, its age, and one quiet line below.
+/// Where a row of the list shows, for the hand that swipes: only what shows of it, inside the list's own room, not under
+/// its head or foot. A row that moves to another section shows there before it goes here: it takes back only what it
+/// told itself, else the row of the other section would not show.
+private struct ShownRow: ViewModifier {
+	let item: Item
+	let workspace: Workspace
+	@State private var told: CGRect?
+
+	func body(content: Content) -> some View {
+		content
+			.onGeometryChange(for: CGRect?.self) { proxy in
+				let own = CGRect(origin: .zero, size: proxy.size)
+				guard let room = proxy.bounds(of: .scrollView), case let seen = own.intersection(room), !seen.isNull, seen.height > 0 else { return nil }
+				let global = proxy.frame(in: .global)
+				return seen.offsetBy(dx: global.minX, dy: global.minY)
+			} action: { rect in
+				told = rect
+				workspace.rows[item] = rect
+			}
+			.onDisappear { if workspace.rows[item] == told { workspace.rows[item] = nil } }
+	}
+}
+
 struct EntryRow: View {
 	enum Place { case closed, open, focused }
 
