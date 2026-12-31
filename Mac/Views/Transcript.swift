@@ -60,7 +60,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// The views of rows, in and out of sight, and which request for one was each one's last.
 	private var cells: [String: (cell: Cell, asked: Int)] = [:]
 	private var asks = 0
-	/// Another one with each change of what is around the rows, such as light and dark.
+	/// Another one with each change of what is around the rows.
 	private var surroundings = 0
 	/// The table is asking its delegate now: for the witness of what changes it meanwhile.
 	private var asked = 0
@@ -240,10 +240,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 		// Another conversation in the same session (a fork, a resume) has selections and comments of its own, also where
 		// its rows are the same: the rows in sight show again with it.
-		// Both are read in each update: SwiftUI tells a view only of what its last update read, and a list that had not read
-		// the light kept the dark's colors.
-		let (selecting, light) = (environment.selecting, environment.colorScheme)
-		let isAnotherConversation = selecting !== self.environment.selecting || light != self.environment.colorScheme
+		let isAnotherConversation = environment.selecting !== self.environment.selecting
 		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
 		if isAnotherConversation { showAgain() }
 		// Its button knows nothing yet of a list shown again where the reader left it; told outside of the update.
@@ -479,7 +476,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 				.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self, id = item.id] in self?.laidOut(id, $0) }
 				.padding(.horizontal, Transcript.side(for: rowWidth))
 				.frame(maxWidth: .infinity)
-				.environment(\.self, surroundings))
+				.surrounded(by: surroundings))
 	}
 
 	private var context: RowContext {

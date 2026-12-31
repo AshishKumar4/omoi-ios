@@ -72,7 +72,7 @@ final class TickView: LoopView {
 		let next = words(now)
 		guard next != shown else { return }
 		shown = next
-		host.rootView = AnyView(Text(next).monospacedDigit().environment(\.self, environment))
+		host.rootView = AnyView(Text(next).monospacedDigit().surrounded(by: environment))
 		let fits = host.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
 		guard fits != size else { return }
 		let isFirst = size == .zero
@@ -85,6 +85,19 @@ final class TickView: LoopView {
 	override func animate() { Ticks.shared.add(self) }
 
 	override func halt() { Ticks.shared.remove(self) }
+}
+
+extension View {
+	/// In a hosting view of its own, with what is around the view it stands in. Light or dark is not of that copy: its own
+	/// window tells it, at once, also where nothing else changes.
+	func surrounded(by environment: EnvironmentValues) -> some View { modifier(Surroundings(environment: environment)) }
+}
+
+private struct Surroundings: ViewModifier {
+	let environment: EnvironmentValues
+	@Environment(\.colorScheme) private var light
+
+	func body(content: Content) -> some View { content.environment(\.colorScheme, light).environment(\.self, environment) }
 }
 
 /// The one clock of every ticking text that is seen, on the whole second.

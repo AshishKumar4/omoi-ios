@@ -1,4 +1,5 @@
 import Foundation
+import OmpRpc
 import Synchronization
 import Testing
 
@@ -40,7 +41,7 @@ private final class Tries: Sendable {
 private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","project":"/a","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#
 
 @MainActor private func computer(_ tries: Tries, racing: [Duration] = [.milliseconds(150), .milliseconds(400)], watching: Connection.Watch = []) -> Remote {
-	Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: Connection(watching: watching, racing: racing) { try await tries.next($0) })
+	Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: Connection(watching: watching, racing: racing) { misses, _ in try await tries.next(misses) })
 }
 
 /// A try with no greeting gets a second beside it, over a way mended first (misses 1); the first greeted is proved and
@@ -118,5 +119,111 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	first.close()
 	try await until("followed again, with no list yet") { again.requests("follow").count == 1 }
 	#expect(!remote.isCurrent)
+	await remote.forget()
+}
+
+/// A computer reached over `tries`, with its connection at hand.
+@MainActor private func reached(_ tries: Tries, racing: [Duration] = [.milliseconds(150), .milliseconds(400)]) -> (Remote, Connection) {
+	let connection = Connection(watching: [], racing: racing) { misses, _ in try await tries.next(misses) }
+	return (Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: connection), connection)
+}
+
+/// A late answer closes nothing: on a slow line, or one silent for a few seconds, the connection keeps all it carries.
+@Test @MainActor func aLateAnswerClosesNothing() async throws {
+	let slow = HandLink(first: [ready, list], alive: false)
+	let (remote, connection) = reached(Tries([.link(slow)]))
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	await connection.check(within: 0.1, beside: false)
+	#expect(!slow.isClosed && remote.state == .online)
+	await remote.forget()
+}
+
+/// A silent link stays while the connection beside it is not greeted either: nothing better is there.
+@Test @MainActor func aSilentLinkStaysWhenNoneBesideItIsGreeted() async throws {
+	let silent = HandLink(first: [ready, list], alive: false)
+	let tries = Tries([.link(silent), .fails])
+	let (remote, connection) = reached(tries)
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	await connection.check(within: 0.1, beside: true)
+	#expect(!silent.isClosed && remote.state == .online && tries.misses == [0, 0])
+	await remote.forget()
+}
+
+/// A line that greets slowly gets that time before a try beside the next one: a second try there only costs.
+@Test @MainActor func aSlowLineGetsItsTimeBeforeASecondTry() async throws {
+	let (first, again) = (HandLink(first: [ready, list]), HandLink(first: [ready, list]))
+	// The first connection: greeted after 300 ms, with a second try begun beside it at 150 ms.
+	let tries = Tries([.link(first, after: .milliseconds(300)), .never, .link(again, after: .milliseconds(400))])
+	let (remote, _) = reached(tries)
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	first.close()
+	try await until("online again") { again.wasOpened && remote.isCurrent }
+	try await Task.sleep(for: .milliseconds(300))
+	// The next one waited 1.5 times 300 ms before a second try: the one greeted at 400 ms had none beside it.
+	#expect(tries.misses == [0, 1, 0])
+	await remote.forget()
+}
+
+/// A link beside a silent one that answers only once opened, as a process over ssh, is opened before the silent one
+/// goes, and once only: what the silent one held is let go only for one that works.
+@Test @MainActor func aSpareThatAnswersOnlyOnceOpenedIsOpenedFirst() async throws {
+	let (silent, spare) = (HandLink(first: [ready, list], alive: false, greets: false), HandLink(first: [ready, list], greets: false))
+	let tries = Tries([.link(silent), .link(spare)])
+	let (remote, connection) = reached(tries)
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	await connection.check(within: 0.1, beside: true)
+	try await until("online over the spare") { silent.isClosed && remote.isCurrent }
+	#expect(spare.opens == 1 && silent.opens == 1)
+	await remote.forget()
+}
+
+/// (Session 8 is not in the list, so the app itself neither warms nor closes it.)
+/// A command the user waits for (a name, a stop) that opens its session goes after the opening; and its session, let
+/// go meanwhile (as a warm that ended does), is closed only once it is answered, not failed as if nobody waited.
+@Test @MainActor func aCommandOpensItsSessionAndKeepsItUntilAnswered() async throws {
+	let link = HandLink(first: [ready, list])
+	let (remote, connection) = reached(Tries([.link(link)]))
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	let asked = Task { try await connection.call(Wire.Command.Abort(), in: 8, opens: true) }
+	try await until("sent") { !link.requests("abort").isEmpty }
+	#expect(link.sent(for: 8) == ["open", "abort"])
+	await connection.close(8)
+	#expect(link.sent(for: 8) == ["open", "abort"])
+	link.give([#"{"s":8,"f":{"type":"response","id":"\#(link.requests("abort")[0])","command":"abort","success":true}}"#])
+	_ = try await asked.value
+	try await until("closed once answered") { link.sent(for: 8) == ["open", "abort", "close"] }
+	await remote.forget()
+}
+
+/// After a reconnect, a session opened on the link before is closed on the new one until followed again; the app's
+/// command opens it itself (Remote.run, also while it is being warmed). A close put off for an answered command does
+/// not close a session opened again meanwhile.
+@Test @MainActor func aCommandAfterAReconnectOpensItsSession() async throws {
+	let (first, again) = (HandLink(first: [ready, list]), HandLink(first: [ready, list]))
+	let (remote, connection) = reached(Tries([.link(first), .link(again)]))
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	let opened = Task { try await connection.call(Wire.Command.Abort(), in: 8, opens: true) }
+	try await until("asked") { !first.requests("abort").isEmpty }
+	first.close()
+	_ = try? await opened.value
+	try await until("online again") { again.wasOpened && remote.isCurrent }
+	let asked = Task { try await connection.call(Wire.Command.Abort(), in: 8, opens: true) }
+	try await until("sent again") { !again.requests("abort").isEmpty }
+	#expect(again.sent(for: 8) == ["open", "abort"])
+	await connection.close(8)
+	// Opened again while the close waits for the answer: it stays open.
+	let reopened = Task { try await connection.call(Wire.Command.Abort(), in: 8, opens: true) }
+	try await until("asked once more") { again.requests("abort").count == 2 }
+	again.give([#"{"s":8,"f":{"type":"response","id":"\#(again.requests("abort")[0])","command":"abort","success":true}}"#])
+	_ = try await asked.value
+	try await Task.sleep(for: .milliseconds(100))
+	#expect(!again.sent(for: 8).contains("close"))
+	reopened.cancel()
 	await remote.forget()
 }

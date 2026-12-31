@@ -192,9 +192,10 @@ public final class Remote {
 		if let opened = open[pid] {
 			session = opened
 		} else if let warmed = warmed[pid] {
-			// It is being followed already.
+			// It is being followed already, ahead of need until now.
 			session = warmed
 			open[pid] = session
+			Task { await connection.follows(pid, ahead: false) }
 		} else {
 			session = made(pid, list[pid]?.sessionId)
 			open[pid] = session
@@ -252,8 +253,10 @@ public final class Remote {
 		}
 		// Each new try to connect comes here as well, and is not the beginning of the wait.
 		guard delay == nil else { return }
+		// What this line usually takes to come back is no news: on a slow one, twice that before anything shows.
+		let usual = returns.suffix(5).sorted().dropFirst(returns.suffix(5).count / 2).first ?? 0
 		delay = Task { [weak self] in
-			try? await Task.sleep(for: .seconds(4))
+			try? await Task.sleep(for: .seconds(max(4, 2 * usual)))
 			if !Task.isCancelled { self?.isLate = true }
 		}
 	}
@@ -278,6 +281,8 @@ public final class Remote {
 	}
 
 	private func warm(_ kept: Session, in pid: Int) async {
+		// Ahead of need: on a slow line the PC sends what the user looks at first.
+		await connection.follows(pid, ahead: true)
 		// Until its follow ended, and what it brought is applied: the core asks for one only when it is needed and may go.
 		kept.conversation.follow()
 		await kept.conversation.caughtUp()
@@ -294,8 +299,14 @@ public final class Remote {
 		}
 		warmed[pid] = nil
 		// Unless it was opened for real meanwhile, and goes on as any open one; or has something to send first.
-		if let opened = open[pid] { return follow(opened) }
-		if !kept.conversation.state.isSettled, kept.conversation.isCurrent { open[pid] = kept } else {
+		if let opened = open[pid] {
+			await connection.follows(pid, ahead: false)
+			return follow(opened)
+		}
+		if !kept.conversation.state.isSettled, kept.conversation.isCurrent {
+			open[pid] = kept
+			await connection.follows(pid, ahead: false)
+		} else {
 			await putAway(kept)
 			// One that could not be followed can still have something to send.
 			deliverWaiting()
@@ -343,13 +354,16 @@ public final class Remote {
 	/// it was opened or warmed meanwhile, whose new follow that would end.
 	private func run<Command: WireCommand>(_ command: Command, in pid: Int) async throws {
 		let isFollowed = { self.open[pid] != nil || self.warmed[pid] != nil }
-		let opens = !isFollowed()
+		// Its own `open` goes ahead of it, always: one just opened on screen or being warmed may not be open on this
+		// connection yet, before its follow went or after a reconnect, and the PC drops what comes for a session not
+		// open. An open session takes it as nothing. It is closed after only if nothing followed it before or after.
+		let wasFollowed = isFollowed()
 		let result: Result<Void, any Error>
 		do {
-			_ = try await connection.call(command, in: pid, opens: opens)
+			_ = try await connection.call(command, in: pid, opens: true)
 			result = .success(())
 		} catch { result = .failure(error) }
-		if opens, !isFollowed() { await connection.close(pid) }
+		if !wasFollowed, !isFollowed() { await connection.close(pid) }
 		try result.get()
 	}
 

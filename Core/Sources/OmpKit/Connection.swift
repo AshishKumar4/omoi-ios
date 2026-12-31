@@ -9,9 +9,23 @@ public protocol Link: Sendable {
 	func open() async throws
 	func send(_ json: Data) async throws
 	func receive() async throws -> Data
-	/// Whether the other end still answers in time. One that does not is closed.
+	/// Whether the other end still answers in time. A late answer closes nothing: whether the link goes is the
+	/// connection's call, as a slow line answers late too.
 	func answers(within seconds: Double) async -> Bool
 	func close()
+	/// Its other end answered once it was reached (a PC's greeting), before it is opened. One that answers only once
+	/// opened (a process that says it is ready) is opened beside the live link before that one is let go.
+	var answersWhenReached: Bool { get }
+}
+
+extension Link {
+	public var answersWhenReached: Bool { false }
+}
+
+/// A link reached beside the live one, and whether it was opened already.
+private struct Spare: Sendable {
+	let link: any Link
+	let isOpen: Bool
 }
 
 /// Makes a link that is not open yet. Asked before every connection, since a network can need work first.
@@ -87,8 +101,8 @@ public actor Connection {
 
 	public nonisolated let events: AsyncStream<Event>
 	private let emit: AsyncStream<Event>.Continuation
-	/// Makes a try, given the tries in a row that got no greeting before it.
-	private let opening: @Sendable (_ misses: Int) async throws -> any Link
+	/// Makes a try, given the tries in a row that got no greeting before it, and how long its greeting may take.
+	private let opening: @Sendable (_ misses: Int, _ patience: Duration) async throws -> any Link
 	/// After each of these without a greeting, one more try starts beside the ones before.
 	private let racing: [Duration]
 	private let watches: Watch
@@ -96,11 +110,14 @@ public actor Connection {
 	/// Since when the link is live.
 	private var live = ContinuousClock.now
 	/// The connection being made: its tries, and since when.
-	private var attempt: (reaching: Task<any Link, any Error>, since: ContinuousClock.Instant)?
+	private var attempt: (reaching: Task<Spare, any Error>, since: ContinuousClock.Instant)?
 	/// A connection reached beside a check of the live one: taken at once if that one does not answer.
-	private var spare: Task<any Link, any Error>?
+	private var spare: Task<Spare, any Error>?
 	/// Tries in a row that got no greeting (`NetworkPath`).
 	private var misses = 0
+	/// How long the last try that was greeted took, from its start: the line's own pace, which a second try beside a slow
+	/// one waits for before it starts.
+	private var greetedIn: Duration?
 	/// Connections in a row that did not become live: the wait before the next one doubles with each.
 	private var failures = 0
 	/// The way out of the phone: the interface it uses first, and the routers behind it.
@@ -120,6 +137,8 @@ public actor Connection {
 		/// The session that was asked; nil for the PC itself.
 		var pid: Int?
 		let since = ContinuousClock.now
+		/// A command the user waits for (a name, a stop): its session's channel stays open until it is answered.
+		var holds = false
 		var finish: @Sendable (Result<Data, any Error>) -> Void
 	}
 	private var waiting: [String: Waiting] = [:]
@@ -127,6 +146,10 @@ public actor Connection {
 	/// opening and its closing on this link, and drops all else unanswered. One closed since is asked nothing until it
 	/// is opened again.
 	private var channels: [Int: Bool] = [:]
+	/// The sessions followed ahead of need: the PC sends what the user looks at first.
+	private var ahead: Set<Int> = []
+	/// Sessions let go while a command the user waits for was on its way: closed once it is answered.
+	private var closingAfter: Set<Int> = []
 	private var calls = 0
 	private var running: Task<Void, Never>?
 	private var pause: Task<Void, Never>?
@@ -137,10 +160,10 @@ public actor Connection {
 
 	/// One try at a time: a process, or a link of a test.
 	public init(watching watches: Watch, opening: @escaping Opening) {
-		self.init(watching: watches, racing: []) { _ in try await opening() }
+		self.init(watching: watches, racing: []) { _, _ in try await opening() }
 	}
 
-	init(watching watches: Watch, racing: [Duration], opening: @escaping @Sendable (_ misses: Int) async throws -> any Link) {
+	init(watching watches: Watch, racing: [Duration], opening: @escaping @Sendable (_ misses: Int, _ patience: Duration) async throws -> any Link) {
 		self.watches = watches
 		self.racing = racing
 		self.opening = opening
@@ -151,8 +174,8 @@ public actor Connection {
 	/// at all come by then, over the relay) gets a second beside it, and one whose has not after 3.5 s a third: measured
 	/// returns waited 1 s, 5 s and 10 s and more on a path that a new try finds working.
 	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { _ in .ephemeral }) {
-		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500)]) { misses in
-			try await PairedLink.reach(pc, key: key, configuration: try await network(misses))
+		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500)]) { misses, patience in
+			try await PairedLink.reach(pc, key: key, configuration: try await network(misses), patience: patience)
 		}
 	}
 
@@ -233,16 +256,31 @@ public actor Connection {
 			LinkLog.note("link check silent=\(LinkLog.ms(since: heard) / 1000)s")
 			return link.close()
 		}
-		// Another connection is reached while the live one is asked (make before break): if that does not answer, the
-		// next goes on over this one at once. One not needed is closed before it proves anything.
-		let start = ContinuousClock.now
-		if beside, spare == nil { spare = Task { try await reach(counting: false) } }
+		// Another connection is reached while the live one is asked (make before break). The live one goes only once
+		// that one is greeted and the live one stayed silent all the while: a line that is only slow, or silent for some
+		// seconds as on a plane, keeps its connection and all it carries. One not needed is closed before it proves
+		// anything.
+		let (start, checked) = (ContinuousClock.now, live)
+		if beside, spare == nil { spare = Task { try await reachBeside() } }
 		let reaching = spare
 		let answers = await link.answers(within: seconds)
-		LinkLog.note("link check ping=\(answers ? "ok" : "dead") ms=\(LinkLog.ms(since: start))\(reaching == nil ? "" : answers ? " spare=closed" : " spare=kept")")
+		LinkLog.note("link check ping=\(answers ? "ok" : "late") ms=\(LinkLog.ms(since: start))\(reaching == nil ? "" : answers ? " spare=closed" : " spare=kept")")
 		if answers {
 			heard = .now
 			if let reaching, spare == reaching { letGoOfSpare() }
+			return
+		}
+		guard let reaching, spare == reaching else { return }
+		guard (try? await reaching.value) != nil else {
+			if spare == reaching { spare = nil }
+			return
+		}
+		// Still the link that was asked, silent since it was asked.
+		if self.link != nil, live == checked, heard < start, spare == reaching {
+			LinkLog.note("link check replaced silent=\(LinkLog.ms(since: heard))ms")
+			link.close()
+		} else if spare == reaching {
+			letGoOfSpare()
 		}
 	}
 
@@ -250,7 +288,7 @@ public actor Connection {
 		guard let spare else { return }
 		self.spare = nil
 		spare.cancel()
-		Task { try? await spare.value.close() }
+		Task { try? await spare.value.link.close() }
 	}
 
 	private func run() async {
@@ -289,14 +327,15 @@ public actor Connection {
 	private func connect() async throws {
 		let since = ContinuousClock.now
 		// One reached beside a check of the link before is taken first.
-		let reaching = spare ?? Task { try await reach(counting: true) }
+		let reaching = spare ?? Task { Spare(link: try await reach(counting: true), isOpen: false) }
 		spare = nil
 		attempt = (reaching, since)
 		defer {
 			// After a stop, it may be that of the next start.
 			if attempt?.since == since { attempt = nil }
 		}
-		let link = try await withTaskCancellationHandler { try await reaching.value } onCancel: { reaching.cancel() }
+		let reached = try await withTaskCancellationHandler { try await reaching.value } onCancel: { reaching.cancel() }
+		let link = reached.link
 		misses = 0
 		if Task.isCancelled {
 			link.close()
@@ -304,12 +343,12 @@ public actor Connection {
 		}
 		// The system waits a minute for a network that takes nothing any more.
 		let limit = Task {
-			try await Task.sleep(for: .seconds(10))
+			try await Task.sleep(for: Self.openingLimit)
 			link.close()
 		}
 		defer { limit.cancel() }
 		do {
-			try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() }
+			if !reached.isOpen { try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() } }
 			try Task.checkCancellation()
 		} catch {
 			link.close()
@@ -323,13 +362,38 @@ public actor Connection {
 		set(.online)
 	}
 
+	/// A link beside the live one that shows its other end answers: greeted, or else opened, so that the live one is let go
+	/// only for one that works.
+	/// How long opening a link may take: the system would wait a minute for a network that takes nothing any more.
+	private static let openingLimit = Duration.seconds(10)
+
+	private func reachBeside() async throws -> Spare {
+		let link = try await reach(counting: false)
+		if link.answersWhenReached { return Spare(link: link, isOpen: false) }
+		// As long as any opening may take: one that never says it is ready holds nothing up.
+		let limit = Task {
+			try await Task.sleep(for: Self.openingLimit)
+			link.close()
+		}
+		defer { limit.cancel() }
+		do {
+			try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() }
+		} catch {
+			link.close()
+			throw error
+		}
+		return Spare(link: link, isOpen: true)
+	}
+
 	/// The first try that reaches the computer. One with no greeting after each time of `racing` gets another beside it,
 	/// over a way the app's network mends first (`NetworkPath`); the first greeted is kept, and the others are closed
 	/// before they prove anything, since the PC lets a newer connection of this phone replace the older one.
 	/// - Parameter counting: its tries count as misses when none is greeted. Those of a spare do not: one let go because
 	///   the live link answered tells nothing of the way.
 	private func reach(counting: Bool) async throws -> any Link {
-		let (opening, before, start) = (opening, misses, ContinuousClock.now)
+		let (opening, before, start, paced) = (opening, misses, ContinuousClock.now, greetedIn)
+		// Its greeting gets twice the line's usual time more than any line's 12 s: a silence of seconds comes on top.
+		let patience = Duration.seconds(12) + (paced ?? .zero) * 2
 		enum Try: Sendable {
 			case greeted(any Link, number: Int)
 			/// Nothing yet after a time of `racing`.
@@ -339,12 +403,14 @@ public actor Connection {
 		return try await withThrowingTaskGroup(of: Try.self) { group in
 			func begin(_ number: Int) {
 				LinkLog.note("link try n=\(number) misses=\(before + number)")
-				group.addTask { .greeted(try await opening(before + number), number: number) }
+				group.addTask { .greeted(try await opening(before + number, patience), number: number) }
 			}
 			begin(0)
-			for after in racing {
+			// A line that greets slowly gets its time before a try beside it: on a slow one a second try only costs.
+			for (n, after) in racing.enumerated() {
+				let wait = max(after, (paced ?? .zero) * (1.5 + Double(n)))
 				group.addTask {
-					do { try await Task.sleep(until: start + after) } catch { return .over }
+					do { try await Task.sleep(until: start + wait) } catch { return .over }
 					return .due
 				}
 			}
@@ -360,6 +426,7 @@ public actor Connection {
 						continue
 					}
 					LinkLog.note("link hello try=\(number) ms=\(LinkLog.ms(since: start))")
+					if number == 0 { greetedIn = start.duration(to: .now) }
 					greeted = link
 					group.cancelAll()
 				case .success(.due) where greeted == nil && trying > 0:
@@ -394,6 +461,7 @@ public actor Connection {
 		link?.close()
 		link = nil
 		channels = channels.mapValues { _ in false }
+		closingAfter = []
 		let unanswered = waiting.values
 		waiting = [:]
 		for request in unanswered { request.finish(.failure(LinkError.disconnected)) }
@@ -403,8 +471,10 @@ public actor Connection {
 
 	/// Runs an RPC command in an open session.
 	/// - Parameter opens: opens the session first.
+	/// Runs an RPC command the user waits for in a session: its channel stays open until the answer came.
+	/// - Parameter opens: opens the session first.
 	public func call<Command: WireCommand>(_ command: Command, in pid: Int, opens: Bool = false) async throws -> Command.Response {
-		try Self.answer(of: Command.self, in: try await request(of: pid, opens: opens) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) })
+		try Self.answer(of: Command.self, in: try await request(of: pid, opens: opens, holds: true) { SessionFrame(s: pid, f: Numbered(id: $0, command: command)) })
 	}
 
 	/// Runs an RPC command whose answer is state of the session, such as a follow: `apply` gets it in its place among
@@ -498,8 +568,23 @@ public actor Connection {
 		try await link.send(JSONEncoder().encode(frame))
 	}
 
+	/// The session is followed ahead of need, or looked at now. One open already hears it at once.
+	public func follows(_ pid: Int, ahead isAhead: Bool) async {
+		guard isAhead != ahead.contains(pid) else { return }
+		if isAhead { ahead.insert(pid) } else { ahead.remove(pid) }
+		if channels[pid] == true, !isAhead { try? await send(HubRequest(op: "open", pid: pid)) }
+	}
+
 	public func close(_ pid: Int) async {
+		// A command the user waits for is answered first; what else was asked has nobody to answer it.
+		if waiting.values.contains(where: { $0.pid == pid && $0.holds }) {
+			closingAfter.insert(pid)
+			for (id, request) in waiting where request.pid == pid && !request.holds { answer(id, .failure(LinkError.disconnected)) }
+			return
+		}
+		closingAfter.remove(pid)
 		channels[pid] = false
+		ahead.remove(pid)
 		settle(pid)
 		try? await door("close", pid)
 	}
@@ -514,34 +599,51 @@ public actor Connection {
 		try await send(HubRequest(op: op, pid: pid))
 	}
 
-	private func request(of pid: Int? = nil, opens: Bool = false, _ message: (String) -> some Encodable & Sendable) async throws -> Data {
+	private func request(
+		of pid: Int? = nil, opens: Bool = false, holds: Bool = false, _ message: (String) -> some Encodable & Sendable
+	) async throws -> Data {
 		guard link != nil else { throw LinkError.disconnected }
-		return try await withCheckedThrowingContinuation { continuation in send(of: pid, opens: opens, message) { continuation.resume(with: $0) } }
+		return try await withCheckedThrowingContinuation { continuation in
+			send(of: pid, opens: opens, holds: holds, message) { continuation.resume(with: $0) }
+		}
 	}
 
 	/// Sends a request; `finish` gets its answer, or why there is none.
 	private func send(
-		of pid: Int?, opens: Bool, _ message: (String) -> some Encodable & Sendable, finish: @escaping @Sendable (Result<Data, any Error>) -> Void
+		of pid: Int?, opens: Bool, holds: Bool = false, _ message: (String) -> some Encodable & Sendable,
+		finish: @escaping @Sendable (Result<Data, any Error>) -> Void
 	) {
 		guard let link else { return finish(.failure(LinkError.disconnected)) }
 		if let pid {
-			if opens { channels[pid] = true } else if channels[pid] == false { return finish(.failure(LinkError.closed)) }
+			if opens {
+				channels[pid] = true
+				closingAfter.remove(pid)
+			} else if channels[pid] == false { return finish(.failure(LinkError.closed)) }
 		}
 		calls += 1
 		let id = "c\(calls)"
 		let frame = message(id)
-		waiting[id] = Waiting(pid: pid, finish: finish)
+		waiting[id] = Waiting(pid: pid, holds: holds, finish: finish)
 		Task {
 			do {
 				// Nobody waits for it any more once the session was closed.
-				if opens, waiting[id] != nil { try await link.send(JSONEncoder().encode(HubRequest(op: "open", pid: pid))) }
+				if opens, waiting[id] != nil {
+					let later = pid.map { ahead.contains($0) } == true ? true : nil
+					try await link.send(JSONEncoder().encode(HubRequest(op: "open", pid: pid, later: later)))
+				}
 				if waiting[id] != nil { try await link.send(JSONEncoder().encode(frame)) }
 			} catch { answer(id, .failure(LinkError.disconnected)) }
 		}
 	}
 
 	private func answer(_ id: String, _ result: Result<Data, any Error>) {
-		waiting.removeValue(forKey: id)?.finish(result)
+		guard let request = waiting.removeValue(forKey: id) else { return }
+		request.finish(result)
+		// The last command that held a session let go meanwhile: it closes now.
+		if let pid = request.pid, closingAfter.contains(pid), !waiting.values.contains(where: { $0.pid == pid && $0.holds }) {
+			// Unless it was opened again before this runs.
+			Task { if closingAfter.contains(pid) { await close(pid) } }
+		}
 	}
 
 	// MARK: Frames

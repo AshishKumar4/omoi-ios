@@ -12,6 +12,7 @@ final class HandLink: Link, Sendable {
 		var waiting: CheckedContinuation<Data?, Never>?
 		var isClosed = false
 		var isOpen = false
+		var opens = 0
 		var sent: [Data] = []
 	}
 
@@ -20,17 +21,26 @@ final class HandLink: Link, Sendable {
 	private let respond: @Sendable (Data) -> [String]
 	/// Whether it answers when asked: one that does not is closed, as a socket is.
 	private let isAlive: Bool
+	/// Whether it answers once reached, as a PC's link does; one that does not answers once opened, as a process.
+	private let greets: Bool
 
-	init(first: [String], alive: Bool = true, respond: @escaping @Sendable (Data) -> [String] = { _ in [] }) {
+	init(first: [String], alive: Bool = true, greets: Bool = true, respond: @escaping @Sendable (Data) -> [String] = { _ in [] }) {
 		self.first = first
 		self.isAlive = alive
+		self.greets = greets
 		self.respond = respond
 	}
 
 	func open() async throws {
-		state.withLock { $0.isOpen = true }
+		state.withLock {
+			$0.isOpen = true
+			$0.opens += 1
+		}
 		give(first)
 	}
+
+	/// How often it was opened.
+	var opens: Int { state.withLock { $0.opens } }
 
 	/// It proved itself: what a paired PC's link does in `open`.
 	var wasOpened: Bool { state.withLock { $0.isOpen } }
@@ -66,10 +76,8 @@ final class HandLink: Link, Sendable {
 		return next
 	}
 
-	func answers(within _: Double) async -> Bool {
-		if !isAlive { close() }
-		return isAlive
-	}
+	func answers(within _: Double) async -> Bool { isAlive }
+	var answersWhenReached: Bool { greets }
 
 	func close() {
 		let waiting = state.withLock { state in
@@ -93,6 +101,15 @@ final class HandLink: Link, Sendable {
 
 	/// What was sent to the sessions as messages.
 	var prompts: [String] { sessionFrames.filter { $0["type"] as? String == "prompt" }.compactMap { $0["message"] as? String } }
+
+	/// What was sent for session `pid`, in its order: an `op` naming it or a frame of it, by its `type`.
+	func sent(for pid: Int) -> [String] {
+		state.withLock { $0.sent }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.compactMap { frame in
+			if frame["pid"] as? Int == pid { return frame["op"] as? String }
+			if frame["s"] as? Int == pid { return (frame["f"] as? [String: Any])?["type"] as? String }
+			return nil
+		}
+	}
 
 	var sessionFrames: [[String: Any]] {
 		state.withLock { $0.sent }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.compactMap { $0["f"] as? [String: Any] }
