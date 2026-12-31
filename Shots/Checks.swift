@@ -875,6 +875,47 @@ import UniformTypeIdentifiers
 		settle(window)
 		if left > 12 { failed.append("what was below the reader went, and the end is \(Int(left)) points away") }
 		look("what was below the reader went")
+
+		// Reading in a long reply, two screens above its end: it goes for a moment and is written on, or ends and is a
+		// message of the conversation then, at once or a frame later. The reader reads on where they were.
+		func long(_ words: Int) -> String { (0..<words).map { "Paragraph \($0) of a reply that is read while it is written, and takes some room." }.joined(separator: "\n\n") }
+		for way in ["begun anew", "ended at once", "ended a frame before its message"] {
+			remote.demo(11, reply: [(.text, long(70))])
+			list.scrollToEndOfDocument(nil)
+			settle(window)
+			list.scrollPageUp(nil)
+			list.scrollPageUp(nil)
+			settle(window)
+			let read = list.contentView.bounds.minY
+			if list.followsEnd || left < 300 { failed.append("\(way): two pages up did not leave the end") }
+			let entry = #"{"type":"message","id":"long-\#(way.count)","timestamp":"2026-12-29T11:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":\#(String(decoding: (try? JSONEncoder().encode(long(70))) ?? Data(), as: UTF8.self))}]}}"#
+			switch way {
+			case "begun anew":
+				// Again and again, for longer than the end takes to be followed.
+				for step in 1...14 {
+					remote.demo(11, reply: nil)
+					window.displayIfNeeded()
+					RunLoop.main.run(until: .now + 0.03)
+					remote.demo(11, reply: [(.text, long(70 + step))])
+					window.displayIfNeeded()
+					RunLoop.main.run(until: .now + 0.03)
+				}
+			case "ended at once":
+				remote.demo(11, written: "[\(entry)]")
+				remote.demo(11, reply: nil)
+			default:
+				remote.demo(11, reply: nil)
+				window.displayIfNeeded()
+				RunLoop.main.run(until: .now + 0.03)
+				remote.demo(11, written: "[\(entry)]")
+			}
+			settle(window)
+			let moved = list.contentView.bounds.minY - read
+			if abs(moved) > 2 || list.followsEnd { failed.append("reading in a reply that \(way): moved by \(Int(moved))\(list.followsEnd ? ", and followed the end" : "")") }
+			remote.demo(11, reply: nil)
+			list.scrollToEndOfDocument(nil)
+			settle(window)
+		}
 		guard failed.isEmpty else { return fail("at the end", "\(failed.count) faults; \(failed.prefix(3).joined(separator: "; "))") }
 		print("check at the end: ok")
 		return true
