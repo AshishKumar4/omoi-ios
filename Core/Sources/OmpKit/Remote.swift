@@ -31,8 +31,11 @@ public final class Remote {
 	}
 	/// The time of the answer read here last, by conversation: the computer lists it as unread until it heard so.
 	private var read: [String: Double] = [:]
-	/// The answers up to then need no telling: those from before this app listed the computer, and those it told of.
-	@ObservationIgnored private var toldUpTo = Date.now.timeIntervalSince1970 * 1000
+	/// Those this connection told the computer of.
+	@ObservationIgnored private var heard: [String: Double] = [:]
+	/// By conversation, the answer this app told the owner of; those from before it began need no telling.
+	@ObservationIgnored private var told: [String: Double] = [:]
+	@ObservationIgnored private let began = Date.now.timeIntervalSince1970 * 1000
 	/// Replaced whole only through `show(_:)`, which keeps `list` with them.
 	public private(set) var sessions: [HubSession] = [] {
 		didSet {
@@ -228,13 +231,12 @@ public final class Remote {
 		guard let reply = session.reply else { return }
 		read[id] = reply.at
 		show(sessions)
-		Task { try? await ask(.seen(id, reply.at)) }
 	}
 
 	/// The sessions whose answer the owner was not told of yet, the newest first.
-	public var news: [Listed] { listed.filter { $0.section == .replied && $0.since > toldUpTo } }
-	/// The owner was told of the answers up to that time: each is told once.
-	public func told(upTo time: Double) { toldUpTo = max(toldUpTo, time) }
+	public var news: [Listed] { listed.filter { row in row.section == .replied && row.since > began && session(of: row)?.sessionId.map { told[$0] != row.since } == true } }
+	/// The owner is told of it: each answer is told once, whatever process its conversation runs in.
+	public func tell(_ row: Listed) { if let id = session(of: row)?.sessionId { told[id] = row.since } }
 
 	private func watchDelay() {
 		guard !isCurrent else {
@@ -469,6 +471,11 @@ public final class Remote {
 	func show(_ sessions: [HubSession]) {
 		let sessions = sessions.map { session in
 			guard let id = session.sessionId, let reply = session.reply, reply.at <= read[id] ?? 0 else { return session }
+			// Read here, and the computer has not heard so: once a connection, also what was read without one.
+			if state == .online, heard[id] != reply.at {
+				heard[id] = reply.at
+				Task { try? await ask(.seen(id, reply.at)) }
+			}
 			var session = session
 			session.reply = nil
 			return session
@@ -607,6 +614,7 @@ public final class Remote {
 			state = next
 			if next == .online {
 				connections += 1
+				heard = [:]
 				problem = nil
 				onlineAt = .now
 				// The computer knows no view of the connection before.
@@ -647,10 +655,6 @@ public final class Remote {
 				}
 				startedAt = nil
 				deliverReports()
-				// What was read without a connection.
-				for session in next.values {
-					if let id = session.sessionId, let reply = session.reply, reply.at <= read[id] ?? 0 { Task { try? await ask(.seen(id, reply.at)) } }
-				}
 			}
 			for session in open.values {
 				// A session opened before the list came learns its folder now, and whether it takes messages.

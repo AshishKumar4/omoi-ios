@@ -52,55 +52,67 @@ struct ReadsReplies: View {
 }
 
 /// A session answered the owner: told once, in the window they look at, for some seconds. A click or a tap opens it. The
-/// answer stays first in the list until it is read.
+/// answer stays first in the list until it is read. Several stand below each other, on a phone one after another.
 struct ReplyBanner: View {
 	let remotes: [Remote]
 	/// Whether the session shows here already.
 	let shows: (Remote, HubSession) -> Bool
 	let open: (Remote, HubSession) -> Void
-	@State private var told: Told?
-	@State private var isHovered = false
+	@State private var told: [Told] = []
 	@IsInFront private var isInFront
 
-	private struct Told: Identifiable {
+	#if os(macOS)
+		private static let most = 3
+	#else
+		private static let most = 1
+	#endif
+
+	fileprivate struct Told: Identifiable {
 		let remote: Remote
 		let session: HubSession
 		let row: Listed
-		var id: String { "\(session.pid) \(row.since)" }
+		var id: String { "\(ObjectIdentifier(remote)) \(row.key) \(row.since)" }
 		/// Read, here or elsewhere, or the owner wrote again.
 		@MainActor var isOver: Bool { !remote.listed.contains { $0.key == row.key && $0.section == .replied && $0.since == row.since } }
 	}
 
 	var body: some View {
-		let shown = told.flatMap { $0.isOver ? nil : $0 }
-		ZStack {
-			if let shown {
-				Button {
-					told = nil
-					open(shown.remote, shown.session)
-				} label: { ReplyCard(session: shown.session, row: shown.row) }
-					.buttonStyle(PressDown())
-					.onHover { isHovered = $0 }
-					.gesture(DragGesture(minimumDistance: 14).onEnded { if $0.translation.height < 0 || $0.translation.width > 0 { told = nil } })
+		let shown = told.filter { !$0.isOver }
+		VStack(spacing: 8) {
+			ForEach(shown) { item in
+				ReplyCard(session: item.session, row: item.row) {
+					forget(item)
+					open(item.remote, item.session)
+				} leave: { forget(item) }
+					// Told once its card shows: one that waited behind it is still news for the next screen.
+					.onAppear { item.remote.tell(item.row) }
 					.transition(.move(edge: .top).combined(with: .opacity))
-					.id(shown.id)
 			}
 		}
-		.animation(.spring(duration: 0.45, bounce: 0.2), value: shown?.id)
-		.sensoryFeedback(.success, trigger: shown?.id) { _, now in now != nil }
-		.onChange(of: isInFront ? remotes.compactMap { $0.news.first?.since }.max() : nil, initial: true) { tell() }
-		.task(id: shown.map { "\($0.id) \(isHovered)" }) {
-			guard shown != nil, !isHovered else { return }
-			do { try await Task.sleep(for: .seconds(8)) } catch { return }
-			told = nil
-		}
+		.animation(.spring(duration: 0.45, bounce: 0.2), value: shown.map(\.id))
+		.sensoryFeedback(.success, trigger: shown.last?.id) { _, now in now != nil }
+		.onChange(of: isInFront ? remotes.flatMap { $0.news.map(\.since) } : [], initial: true) { tell() }
+		// One read elsewhere makes room too.
+		.onChange(of: shown.count) { tell() }
 	}
 
+	private func forget(_ item: Told) { told.removeAll { $0.id == item.id } }
+
+	/// Only what has room gets a card: the rest stays news.
 	private func tell() {
 		guard isInFront else { return }
-		let news = remotes.flatMap { remote in remote.news.compactMap { row in remote.session(of: row).map { Told(remote: remote, session: $0, row: row) } } }
-		for remote in remotes { if let newest = remote.news.first { remote.told(upTo: newest.since) } }
-		if let next = news.filter({ !shows($0.remote, $0.session) }).max(by: { $0.row.since < $1.row.since }) { told = next }
+		told.removeAll(where: \.isOver)
+		for remote in remotes {
+			for row in remote.news {
+				guard let session = remote.session(of: row) else { continue }
+				if shows(remote, session) {
+					remote.tell(row)
+				} else if told.count < Self.most {
+					let next = Told(remote: remote, session: session, row: row)
+					if !told.contains(where: { $0.id == next.id }) { told.append(next) }
+				}
+			}
+		}
 	}
 }
 
@@ -108,6 +120,9 @@ struct ReplyBanner: View {
 private struct ReplyCard: View {
 	let session: HubSession
 	let row: Listed
+	let open: () -> Void
+	let leave: () -> Void
+	@State private var isHovered = false
 
 	#if os(macOS)
 		private static let (tile, name, text, room, radius): (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) = (30, 13, 12.5, 11, 14)
@@ -116,6 +131,18 @@ private struct ReplyCard: View {
 	#endif
 
 	var body: some View {
+		Button(action: open) { card }
+			.buttonStyle(PressDown())
+			.onHover { isHovered = $0 }
+			.gesture(DragGesture(minimumDistance: 14).onEnded { if $0.translation.height < 0 || $0.translation.width > 0 { leave() } })
+			.task(id: isHovered) {
+				guard !isHovered else { return }
+				do { try await Task.sleep(for: .seconds(8)) } catch { return }
+				leave()
+			}
+	}
+
+	private var card: some View {
 		HStack(alignment: .top, spacing: Self.room) {
 			SessionSign(label: session.label, size: Self.tile)
 			VStack(alignment: .leading, spacing: 2) {

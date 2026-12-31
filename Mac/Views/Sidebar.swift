@@ -6,6 +6,8 @@ import SwiftUI
 struct Sidebar: View {
 	let desk: Desk
 	let workspace: Workspace
+	/// Tiles only.
+	let isSlim: Bool
 	@State private var hasScrolledPastNeeds = false
 	@State private var position = ScrollPosition(edge: .top)
 	@FocusState private var hasKeyboard: Bool
@@ -13,8 +15,6 @@ struct Sidebar: View {
 	@State private var cursor: Item?
 	@Environment(\.undoManager) private var undoManager
 	@Environment(\.accessibilityReduceMotion) private var still
-
-	private var isSlim: Bool { workspace.sidebar == .slim }
 
 	var body: some View {
 		let lineup = Lineup(workspace.computers(in: desk))
@@ -511,15 +511,15 @@ struct EntryRow: View {
 	}
 
 	private var accessibilityText: String {
-		var parts = [entry.name]
-		parts.append(
+		let state =
 			switch entry.row.sign {
 			case .asks: "asks"
 			case .failed: "stopped"
 			case .works: "working"
 			case .new: hasReplied ? "replied" : "finished, new"
 			case .nothing: isTerminal ? "terminal" : "ready"
-			})
+			}
+		var parts = [entry.name, state]
 		if !line.isEmpty { parts.append(line) }
 		return parts.joined(separator: ", ")
 	}

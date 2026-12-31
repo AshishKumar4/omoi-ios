@@ -325,14 +325,24 @@ jobs:
           phone=$(xcrun simctl list devices available | grep -E "iPhone .*Pro Max" | tail -1 | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot "$phone" && xcrun simctl bootstatus "$phone" >/dev/null
           xcrun simctl install "$phone" derived/Build/Products/Debug-iphonesimulator/OMP.app
-          # The first start of a new simulator is slow.
-          SIMCTL_CHILD_OMP_DEMO=home xcrun simctl launch "$phone" dev.omp-remote.app && sleep 12
+          size() { xcrun simctl io "$phone" screenshot "$1" >/dev/null 2>&1; stat -f %z "$1"; }
+          # Once the app shows and stands still: a black screen is under 100 KB, and an animation changes the size of its
+          # picture. The first starts of a new simulator take many seconds, the others one or two.
+          picture() {
+            local before=0 now
+            for _ in $(seq 25); do
+              sleep 1
+              now=$(size "$1")
+              if [ "$now" -gt 100000 ] && [ $((now > before ? now - before : before - now)) -lt $((now / 100)) ]; then return; fi
+              before=$now
+            done
+            echo "$1 never stood still"
+          }
           for look in dark light; do
             xcrun simctl ui "$phone" appearance $look
-            for state in home chat text think done open agents controls usage settings terminals terminal terminal-wide terminal-panes terminal-top; do
+            for state in home chat replied text think done open agents controls usage settings terminals terminal terminal-wide terminal-panes terminal-top; do
               SIMCTL_CHILD_OMP_DEMO=$state xcrun simctl launch --terminate-running-process "$phone" dev.omp-remote.app >/dev/null
-              sleep 3
-              xcrun simctl io "$phone" screenshot "out/pictures/phone-$state-$look.png" >/dev/null 2>&1
+              picture "out/pictures/phone-$state-$look.png"
             done
           done
           ls out/pictures/phone-* | wc -l

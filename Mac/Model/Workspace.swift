@@ -75,6 +75,15 @@ indirect enum Arrangement: Codable, Hashable {
 		}
 	}
 
+	/// How many parts stand side by side, at most.
+	var columns: Int {
+		switch self {
+		case .part: 1
+		case .split(.across, let first, let second, _): first.columns + second.columns
+		case .split(.down, let first, let second, _): max(first.columns, second.columns)
+		}
+	}
+
 	/// Where each part is, in a window of size 1 by 1.
 	func frames(in rect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> [UUID: CGRect] {
 		switch self {
@@ -114,6 +123,13 @@ indirect enum Arrangement: Codable, Hashable {
 /// What one window shows: its parts, which of them has the keyboard, and how the sidebar looks.
 @MainActor @Observable final class Workspace {
 	enum SidebarLook: String, Codable { case full, slim, hidden }
+
+	/// The sidebar as a window of that width shows it: slim, whatever the user chose, where the full one would leave the
+	/// parts too narrow to read.
+	func sidebar(in width: Double) -> SidebarLook {
+		let beside = 280 * Double(zoomed == nil ? layout.columns : 1) + (inspects ? 240 : 0)
+		return sidebar == .full && width < sidebarWidth + beside ? .slim : sidebar
+	}
 
 	private(set) var layout: Arrangement {
 		didSet {

@@ -22,11 +22,12 @@ struct DeskWindow: View {
 	}
 
 	private var withComputers: some View {
-		HStack(spacing: 0) {
-			if workspace.sidebar != .hidden {
-				Sidebar(desk: desk, workspace: workspace)
-					.frame(width: workspace.sidebar == .slim ? 58 : workspace.sidebarWidth)
-					.overlay(alignment: .trailing) { if workspace.sidebar == .full { SidebarEdge(workspace: workspace) } }
+		let sidebar = workspace.sidebar(in: content.width)
+		return HStack(spacing: 0) {
+			if sidebar != .hidden {
+				Sidebar(desk: desk, workspace: workspace, isSlim: sidebar == .slim)
+					.frame(width: sidebar == .slim ? 58 : workspace.sidebarWidth)
+					.overlay(alignment: .trailing) { if sidebar == .full { SidebarEdge(workspace: workspace) } }
 					.transition(still ? .identity : .move(edge: .leading))
 			}
 			Parts(desk: desk, workspace: workspace)
@@ -35,7 +36,7 @@ struct DeskWindow: View {
 					SessionInspector(desk: desk, workspace: workspace)
 				}
 		}
-		.animation(still ? nil : .smooth(duration: 0.2), value: workspace.sidebar)
+		.animation(still ? nil : .smooth(duration: 0.2), value: sidebar)
 		.background(Color.card)
 		.frame(minWidth: 640, minHeight: 420)
 		.onGeometryChange(for: CGSize.self) { $0.size } action: { content = $0 }
@@ -93,6 +94,8 @@ private struct Replies: View {
 	var body: some View {
 		ReplyBanner(remotes: desk.computers.map(\.remote)) { remote, session in
 			workspace.parts.contains { part in
+				// One part alone hides the others.
+				guard workspace.zoomed == nil || workspace.zoomed == part.id else { return false }
 				guard let item = workspace.showing(part).item, item.agent == nil, let computer = desk.computer(item.computer) else { return false }
 				return computer.remote === remote && computer.session(for: item)?.pid == session.pid
 			}
