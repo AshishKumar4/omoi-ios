@@ -511,15 +511,15 @@ struct EntryRow: View {
 	}
 
 	private var accessibilityText: String {
-		var parts = [entry.name]
-		parts.append(
+		let state =
 			switch entry.row.sign {
 			case .asks: "asks"
 			case .failed: "stopped"
 			case .works: "working"
 			case .new: hasReplied ? "replied" : "finished, new"
 			case .nothing: isTerminal ? "terminal" : "ready"
-			})
+			}
+		var parts = [entry.name, state]
 		if !line.isEmpty { parts.append(line) }
 		return parts.joined(separator: ", ")
 	}
