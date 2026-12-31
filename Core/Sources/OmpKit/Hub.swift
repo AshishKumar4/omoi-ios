@@ -15,11 +15,11 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	public var pid: Int
 	public var sessionId: String?
 	/// What the owner calls it: the name of its tmux window.
-	public var name: String?
+	public let name: String?
 	/// The terminal it runs on, such as `/dev/pts/7`; in tmux, that of one of its window's panes.
 	public var tty: String?
-	public var title: String?
-	public var project: String
+	public let title: String?
+	public let project: String
 	public var cwd: String?
 	public var status: Status
 	/// The question the session waits on.
@@ -50,10 +50,49 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	/// The conversation that supervises it.
 	public var supervisedBy: String?
 
+	/// What the lists, tiles and titles call it, as the shared core reads its title: read once, as the session comes, not
+	/// at each reading of a view that names it.
+	public let label: Title
+
 	public var id: Int { pid }
-	public var label: Title { Title(title, name: name, folder: folder) }
 	/// The folder it works in.
-	public var folder: String { project.split(separator: "/").last.map(String.init) ?? project }
+	public var folder: String { Self.folder(of: project) }
+
+	private static func folder(of project: String) -> String { project.split(separator: "/").last.map(String.init) ?? project }
+
+	private enum CodingKeys: String, CodingKey {
+		case pid, sessionId, name, tty, title, project, cwd, status, dialog, line, doing, output, model, contextPercent, cost, todos, todo, agents, since,
+			runningAgents, problem, asks, controllable, supervisedBy
+	}
+
+	public init(from decoder: any Decoder) throws {
+		let field = try decoder.container(keyedBy: CodingKeys.self)
+		pid = try field.decode(Int.self, forKey: .pid)
+		sessionId = try field.decodeIfPresent(String.self, forKey: .sessionId)
+		name = try field.decodeIfPresent(String.self, forKey: .name)
+		tty = try field.decodeIfPresent(String.self, forKey: .tty)
+		title = try field.decodeIfPresent(String.self, forKey: .title)
+		project = try field.decode(String.self, forKey: .project)
+		cwd = try field.decodeIfPresent(String.self, forKey: .cwd)
+		status = try field.decode(Status.self, forKey: .status)
+		dialog = try field.decodeIfPresent(Wire.ExtensionUiRequest.self, forKey: .dialog)
+		line = try field.decodeIfPresent(String.self, forKey: .line)
+		doing = try field.decodeIfPresent(String.self, forKey: .doing)
+		output = try field.decodeIfPresent(String.self, forKey: .output)
+		model = try field.decodeIfPresent(String.self, forKey: .model)
+		contextPercent = try field.decodeIfPresent(Int.self, forKey: .contextPercent)
+		cost = try field.decodeIfPresent(Double.self, forKey: .cost)
+		todos = try field.decodeIfPresent([Int].self, forKey: .todos)
+		todo = try field.decodeIfPresent(String.self, forKey: .todo)
+		agents = try field.decodeIfPresent([Agent].self, forKey: .agents)
+		since = try field.decode(Double.self, forKey: .since)
+		runningAgents = try field.decode(Int.self, forKey: .runningAgents)
+		problem = try field.decodeIfPresent(String.self, forKey: .problem)
+		asks = try field.decodeIfPresent(String.self, forKey: .asks)
+		controllable = try field.decode(Bool.self, forKey: .controllable)
+		supervisedBy = try field.decodeIfPresent(String.self, forKey: .supervisedBy)
+		label = Title(title, name: name, folder: Self.folder(of: project))
+	}
 }
 
 /// The title of a session in its parts: `🏎️ media: Speed up image pipeline`.
