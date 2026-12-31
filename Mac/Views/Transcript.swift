@@ -238,7 +238,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		}
 		// Another conversation in the same session (a fork, a resume) has selections and comments of its own, also where
 		// its rows are the same: the rows in sight show again with it.
-		let isAnotherConversation = environment.selecting !== self.environment.selecting || environment.colorScheme != self.environment.colorScheme
+		// Both are read in each update: SwiftUI tells a view only of what its last update read, and a list that had not read
+		// the light kept the dark's colors.
+		let (selecting, light) = (environment.selecting, environment.colorScheme)
+		let isAnotherConversation = selecting !== self.environment.selecting || light != self.environment.colorScheme
 		(self.environment, self.openAgent, self.tellsEnd) = (environment, openAgent, tellsEnd)
 		if isAnotherConversation { showAgain() }
 		// Its button knows nothing yet of a list shown again where the reader left it; told outside of the update.
