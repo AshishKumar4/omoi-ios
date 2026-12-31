@@ -214,7 +214,7 @@ private struct Conversation: View {
 	private var isWorking: Bool { session.status.working == true }
 
 	var body: some View {
-		let context = RowContext(whole: { try await session.whole($0) }, openAgent: openAgent)
+		let context = RowContext(whole: { try await session.whole($0) }, unfold: { try await session.unfold($0) }, openAgent: openAgent)
 		Timeline(
 			rows: session.rows, context: context, top: Stage.top + 14, bottom: clear + 6, hasMore: session.hasMore,
 			loadOlder: { try? await session.loadOlder() }, isAtEnd: $isAtEnd, jump: jump

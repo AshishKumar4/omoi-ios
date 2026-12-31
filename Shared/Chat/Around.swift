@@ -164,7 +164,7 @@ struct ChangesSheet: View {
 
 	var body: some View {
 		// Whole, with what changed in each: the turns count them only.
-		let changes = Array(session.rows.flatMap(\.steps).flatMap { $0.facts.changes ?? [] }.reversed())
+		let changes = Array(session.rows.flatMap(\.changes).reversed())
 		let files = Set(changes.compactMap(\.path)).count
 		SheetPage(title: "Changes", note: "\(files) file\(files == 1 ? "" : "s")") {
 			LazyVStack(alignment: .leading, spacing: 22) { ForEach(Array(changes.enumerated()), id: \.offset) { _, change in FileChange(change: change, limit: nil) } }

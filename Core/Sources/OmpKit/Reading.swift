@@ -23,6 +23,7 @@ extension TurnWork: Identifiable {
 		case .thought(let id, _, _), .said(let id, _): id
 		case .step(let step): step.id
 		case .event(let event): event.id
+		case .kept(let from, _): from
 		}
 	}
 }
@@ -58,6 +59,18 @@ extension ReadRow: Identifiable {
 	public var steps: [Step] {
 		guard case .work(_, let items, _) = self else { return [] }
 		return items.compactMap { if case .step(let step) = $0 { step } else { nil } }
+	}
+
+	/// What a phase changed in files, in order; of the steps the PC keeps back, how much alone.
+	public var changes: [FileEdit] {
+		guard case .work(_, let items, _) = self else { return [] }
+		return items.flatMap { item -> [FileEdit] in
+			switch item {
+			case .step(let step): step.facts.changes ?? []
+			case .kept(_, let tally): tally.changes.map { FileEdit(path: $0.path, diff: "", added: $0.added, removed: $0.removed) }
+			case .thought, .said, .event: []
+			}
+		}
 	}
 }
 

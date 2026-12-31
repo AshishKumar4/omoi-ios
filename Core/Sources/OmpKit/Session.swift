@@ -125,6 +125,10 @@ public final class Session {
 	/// Loads the page above the first entry; throws why it did not come.
 	public func loadOlder() async throws { _ = try await conversation.loadOlder().value() }
 
+	/// Loads the steps the PC keeps back from entry `from` on into their row, the last of them where there are many;
+	/// throws why they did not come.
+	public func unfold(_ from: String) async throws { _ = try await conversation.unfold(from).value() }
+
 	/// The draft of before a restart, for the composer, once. Its note stays on disk until `settleDraft()`: until it is
 	/// sent or let go, a quit does not lose it.
 	public func takeDraft() -> (text: String, images: [Data])? {

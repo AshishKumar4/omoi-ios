@@ -447,6 +447,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 				guard let session else { throw CancellationError() }
 				return try await session.whole($0)
 			},
+			unfold: { [session] in
+				guard let session else { throw CancellationError() }
+				try await session.unfold($0)
+			},
 			openAgent: openAgent)
 	}
 

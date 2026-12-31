@@ -6,6 +6,8 @@ import SwiftUI
 struct RowContext {
 	/// Asks the PC for an entry with all that a page leaves out.
 	var whole: (@Sendable (String) async throws -> Entry)?
+	/// Loads the steps the PC keeps back from an entry on into their row.
+	var unfold: (@MainActor (String) async throws -> Void)?
 	var openAgent: (String) -> Void = { _ in }
 }
 
@@ -21,7 +23,7 @@ struct RowView: View {
 		case .prompt(_, let prompt): PromptBubble(prompt: prompt)
 		case .thoughts(_, let texts, let isNewest): ThoughtRow(text: texts.joined(separator: "\n\n"), isNewest: isNewest)
 		case .text(_, let text): SaidRow(text: text)
-		case .work(_, let items, let summary): if items.count == 1 { ItemRow(item: items[0], context: context) } else { WorkRow(items: items, summary: summary, context: context) }
+		case .work(_, let items, let tally): if items.count == 1, items[0].kept == nil { ItemRow(item: items[0], context: context) } else { WorkRow(items: items, tally: tally, context: context) }
 		}
 	}
 }
@@ -148,31 +150,30 @@ private struct QuietLine<Content: View>: View {
 /// A phase: everything done and thought between two pieces of text, on one line; opens to a line for each.
 private struct WorkRow: View {
 	let items: [Turn.Work]
-	let summary: String
+	let tally: WorkTally
 	let context: RowContext
 	@State private var isOpen = Look.shared.detail == .everything
 	@Environment(\.reveal) private var reveal
 
 	var body: some View {
-		let steps = items.compactMap { if case .step(let step) = $0 { step } else { nil } }
-		let running = steps.last(where: \.isRunning)
-		let changes = steps.flatMap { $0.facts.changes ?? [] }
-		let failed = steps.count(where: \.failed)
+		let running = items.lazy.compactMap { if case .step(let step) = $0, step.isRunning { step } else { nil } }.last
 		VStack(alignment: .leading, spacing: 2) {
 			Button { reveal { isOpen.toggle() } } label: {
 				QuietLine(isOpen: isOpen) {
-					let kind = (running ?? steps.last)?.kind
+					let kind = running?.kind ?? tally.last
 					Image(systemName: kind?.icon ?? "bubble.left.fill").font(.system(size: 11.5, weight: .bold)).foregroundStyle(kind?.color ?? .of(.magenta)).frame(width: 17)
-					Shimmer(isOn: running != nil) { Text(running?.title ?? summary).foregroundStyle(running == nil ? Color.quiet : .ink) }
-					if !changes.isEmpty { Delta(added: changes.reduce(0) { $0 + Int($1.added) }, removed: changes.reduce(0) { $0 + Int($1.removed) }) }
-					if failed > 0 { Text("\(failed) failed").foregroundStyle(Color.bad) }
-					if let time = running == nil ? steps.seconds.map(Clock.Time.took) : running?.startedAt.map(Clock.Time.since) { Clock(time).font(.mono(12)).foregroundStyle(Color.faint) }
+					Shimmer(isOn: running != nil) { Text(running?.title ?? tally.words).foregroundStyle(running == nil ? Color.quiet : .ink) }
+					if !tally.changes.isEmpty { Delta(added: tally.changes.reduce(0) { $0 + Int($1.added) }, removed: tally.changes.reduce(0) { $0 + Int($1.removed) }) }
+					if tally.failed > 0 { Text("\(tally.failed) failed").foregroundStyle(Color.bad) }
+					if let time = running == nil ? tally.seconds.map({ Clock.Time.took(Int($0.rounded())) }) : running?.startedAt.map(Clock.Time.since) { Clock(time).font(.mono(12)).foregroundStyle(Color.faint) }
 				}
 			}
 			.buttonStyle(.plain)
 			.accessibilityIdentifier("work")
 			if isOpen {
 				VStack(alignment: .leading, spacing: 2) { ForEach(items) { ItemRow(item: $0, context: context) } }
+					// Opened, it shows its newest steps at once.
+					.task { if let from = items.last(where: { $0.kept != nil })?.id { try? await context.unfold?(from) } }
 					.padding(.leading, 11)
 					.overlay(alignment: .leading) { Rectangle().fill(Color.hair).frame(width: 1.5).padding(.vertical, 6) }
 					.padding(.leading, 7)
@@ -182,12 +183,35 @@ private struct WorkRow: View {
 	}
 }
 
-extension [Step] {
-	/// From the start of the first to the end of the last, once that is worth telling.
-	fileprivate var seconds: Int? {
-		let ends = compactMap { step in step.startedAt.flatMap { start in step.seconds.map { start.addingTimeInterval($0) } } }
-		guard let start = compactMap(\.startedAt).min(), let end = ends.max(), end.timeIntervalSince(start) >= 0.95 else { return nil }
-		return Int(end.timeIntervalSince(start).rounded())
+extension Turn.Work {
+	/// What the steps the PC keeps back add up to.
+	fileprivate var kept: WorkTally? { if case .kept(_, let tally) = self { tally } else { nil } }
+}
+
+/// Steps the PC keeps back: a tap brings the last of them.
+private struct KeptRow: View {
+	let from: String
+	let tally: WorkTally
+	let context: RowContext
+	@State private var isLoading = false
+	@State private var problem: String?
+
+	var body: some View {
+		Button {
+			guard !isLoading, let unfold = context.unfold else { return }
+			(isLoading, problem) = (true, nil)
+			Task {
+				do { try await unfold(from) } catch { problem = error.localizedDescription }
+				isLoading = false
+			}
+		} label: {
+			QuietLine(isOpen: false) {
+				Image(systemName: "ellipsis").font(.system(size: 11.5, weight: .bold)).foregroundStyle(Color.faint).frame(width: 17)
+				Shimmer(isOn: isLoading) { Text(problem ?? "Earlier: \(tally.words)").foregroundStyle(problem == nil ? Color.quiet : .bad) }
+			}
+		}
+		.buttonStyle(.plain)
+		.accessibilityIdentifier("kept")
 	}
 }
 
@@ -208,6 +232,7 @@ private struct ItemRow: View {
 		case .event(let event): self.event(event)
 		case .thought(_, let text, _): ThoughtRow(text: text)
 		case .said(_, let text): SaidRow(text: text)
+		case .kept(let from, let tally): KeptRow(from: from, tally: tally, context: context)
 		}
 	}
 
