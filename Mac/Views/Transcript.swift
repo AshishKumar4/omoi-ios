@@ -391,7 +391,7 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	/// drawn over the others. The row at the top of the sight stays where it is, unless the reader reads the end.
 	private func apply(_ next: [Item]) {
 		// A list made anew goes back to where the reader was.
-		let anchor = isFollowing ? holds : restored ?? top()
+		let anchor = isFollowing ? holds : restored ?? holds
 		restored = nil
 		let before = items
 		items = next
