@@ -53,6 +53,12 @@ extension ReadRow: Identifiable {
 		case .prompt(let id, _), .thoughts(let id, _, _), .text(let id, _), .work(let id, _, _): id
 		}
 	}
+
+	/// The steps of a phase; others have none.
+	public var steps: [Step] {
+		guard case .work(_, let items, _) = self else { return [] }
+		return items.compactMap { if case .step(let step) = $0 { step } else { nil } }
+	}
 }
 
 extension TextBlock {
