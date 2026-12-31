@@ -176,8 +176,9 @@
 			await remote.forget()
 		}
 
-		/// Over ssh a network can go away without a word: the hub is asked, and one that answers nothing in time is closed.
-		@Test func anSSHLinkThatAnswersNothingIsClosed() async throws {
+		/// Over ssh a network can go away without a word: the hub is asked, and one that answers nothing in time says so. The
+		/// connection decides what goes (ReachTests: only for a spare that works); closing ends what waits.
+		@Test func anSSHLinkThatAnswersNothingSaysSo() async throws {
 			let ready = #"echo '{"t":"ready","v":1}'"#
 			let answering = PipeLink(.init(executable: URL(filePath: "/bin/sh"), arguments: ["-c", #"\#(ready); while read line; do echo '{"t":"result","id":"alive","error":"Unknown request: alive"}'; done"#], environment: nil, place: "a", isSSH: true))
 			try await answering.open()
@@ -186,6 +187,7 @@
 			let silent = PipeLink(.init(executable: URL(filePath: "/bin/sh"), arguments: ["-c", "\(ready); cat >/dev/null"], environment: nil, place: "b", isSSH: true))
 			try await silent.open()
 			#expect(await !silent.answers(within: 0.5))
+			silent.close()
 			await #expect(throws: (any Error).self) { while true { _ = try await silent.receive() } }
 
 			// A hub that reads nothing more: a big paste fills the pipe and holds its write up for good. The question does not
@@ -196,6 +198,7 @@
 			let asked = ContinuousClock.now
 			#expect(await !stuck.answers(within: 0.5))
 			#expect(asked.duration(to: .now) < .seconds(3))
+			stuck.close()
 			await #expect(throws: (any Error).self) { try await paste.value }
 		}
 

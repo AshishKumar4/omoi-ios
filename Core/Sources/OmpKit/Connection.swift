@@ -339,7 +339,7 @@ public actor Connection {
 		}
 		// The system waits a minute for a network that takes nothing any more.
 		let limit = Task {
-			try await Task.sleep(for: .seconds(10))
+			try await Task.sleep(for: Self.openingLimit)
 			link.close()
 		}
 		defer { limit.cancel() }
@@ -360,9 +360,18 @@ public actor Connection {
 
 	/// A link beside the live one that shows its other end answers: greeted, or else opened, so that the live one is let go
 	/// only for one that works.
+	/// How long opening a link may take: the system would wait a minute for a network that takes nothing any more.
+	private static let openingLimit = Duration.seconds(10)
+
 	private func reachBeside() async throws -> Spare {
 		let link = try await reach(counting: false)
 		if link.answersWhenReached { return Spare(link: link, isOpen: false) }
+		// As long as any opening may take: one that never says it is ready holds nothing up.
+		let limit = Task {
+			try await Task.sleep(for: Self.openingLimit)
+			link.close()
+		}
+		defer { limit.cancel() }
 		do {
 			try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() }
 		} catch {
