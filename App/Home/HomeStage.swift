@@ -466,6 +466,8 @@ private struct AskCard: View {
 			}
 			.buttonStyle(.plain)
 			Text(session.question?.title ?? "").font(.system(size: 20, weight: .semibold)).lineSpacing(1.5).lineLimit(5)
+			// The field's own question, below the title, where it has one.
+			if let asks = session.question?.quick?.asks { Text(asks).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.quiet).lineLimit(3) }
 			if let options, let question = session.question {
 				VStack(spacing: 8) {
 					ForEach(options) { option in
@@ -484,7 +486,7 @@ private struct AskCard: View {
 							.background(Color.attention.opacity(0.13), in: .rect(cornerRadius: 17, style: .continuous))
 						}
 						.buttonStyle(PressDown())
-						.disabled(sent != nil)
+						.disabled(sent != nil || option.disabled)
 					}
 				}
 				Button("Write my own answer", action: more).font(.meta).foregroundStyle(Color.quiet).buttonStyle(.plain)

@@ -92,11 +92,11 @@ struct QuestionCard: View {
 			// Numbers only while every answer is in sight: one that is not can not be meant.
 			let numbers = isAllShown && numbered?.part.id == part.id
 			ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-				ChoiceLine(number: numbers ? index + 1 : nil, label: option.label, detail: option.detail, many: many || question.isChecklist, isOn: choices[part.id]?.contains(option.id) == true) { choose(option.id, in: part.id, many: many) }
+				ChoiceLine(number: numbers ? index + 1 : nil, label: option.label, detail: option.detail, many: many, mark: option.mark, isOn: choices[part.id]?.contains(option.id) == true) { if !option.disabled { choose(option.id, in: part.id, many: many) } }
 					.disabled(option.disabled)
 			}
 			if other {
-				ChoiceLine(number: nil, label: "Write my own answer", detail: nil, many: many, isOn: choices[part.id]?.contains(Question.other) == true) { choose(Question.other, in: part.id, many: many) }
+				ChoiceLine(number: nil, label: "Write my own answer", detail: nil, many: many, mark: nil, isOn: choices[part.id]?.contains(Question.other) == true) { choose(Question.other, in: part.id, many: many) }
 				if choices[part.id]?.contains(Question.other) == true { field(part.id, "Your answer", multiline: true) }
 			}
 		case .text(let placeholder, let multiline): field(part.id, placeholder, multiline: multiline)
@@ -124,7 +124,7 @@ struct QuestionCard: View {
 
 	/// A number picks that option.
 	private func pick(_ characters: String) -> KeyPress.Result {
-		guard isAllShown, case let (part, options)? = numbered, let number = Int(characters), (1...options.count).contains(number) else { return .ignored }
+		guard isAllShown, case let (part, options)? = numbered, let number = Int(characters), (1...options.count).contains(number), !options[number - 1].disabled else { return .ignored }
 		guard case .choice(_, let many, _) = part.control else { return .ignored }
 		choose(options[number - 1].id, in: part.id, many: many)
 		return .handled
@@ -147,6 +147,8 @@ private struct ChoiceLine: View {
 	let label: String
 	let detail: String?
 	let many: Bool
+	/// Of a checklist: ticked or not, as the session has it; what is picked now is the one to toggle.
+	let mark: Bool?
 	let isOn: Bool
 	let action: () -> Void
 
@@ -155,7 +157,7 @@ private struct ChoiceLine: View {
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
 				Group {
 					if let number { Text("\(number)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(isOn ? Color.inverse : .accent) } else {
-						Image(systemName: many ? (isOn ? "checkmark.square.fill" : "square") : (isOn ? "largecircle.fill.circle" : "circle")).font(.system(size: 12)).foregroundStyle(isOn ? Color.inverse : .faint)
+						Image(systemName: mark.map { $0 ? "checkmark.square.fill" : "square" } ?? (many ? (isOn ? "checkmark.square.fill" : "square") : (isOn ? "largecircle.fill.circle" : "circle"))).font(.system(size: 12)).foregroundStyle(isOn ? Color.inverse : mark == true ? .accent : .faint)
 					}
 				}
 				.frame(width: 20, height: 20)

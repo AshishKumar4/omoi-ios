@@ -10,10 +10,17 @@ struct QuestionSheet: View {
 	@State private var choices: [String: Set<String>] = [:]
 	@State private var texts: [String: String] = [:]
 	@State private var shown: String?
+	/// The question the user chose or wrote for: an answer goes only to the question it was given on.
+	@State private var answered: String?
 	@State private var sending = false
 	@State private var problem: String?
 
 	private var question: Question? { remote.sessions.first { $0.pid == pid }?.question }
+	/// The answer to the question the choices were made on, built now; none for one that took its place since.
+	private var response: JSONValue? {
+		guard let question, shown == question.id, answered == question.id else { return nil }
+		return question.response(choices: choices, texts: texts)
+	}
 
 	var body: some View {
 		ScrollView {
@@ -23,8 +30,9 @@ struct QuestionSheet: View {
 					ForEach(Array(question.context.enumerated()), id: \.offset) { Text($1).foregroundStyle(Color.quiet) }
 					ForEach(question.parts) { part in 
 						PartView(
-							part: part, isChecklist: question.isChecklist, chosen: Binding(get: { choices[part.id] ?? [] }, set: { choices[part.id] = $0 }),
-							text: Binding(get: { texts[part.id] ?? "" }, set: { texts[part.id] = $0 }))
+							part: part,
+							chosen: Binding(get: { choices[part.id] ?? [] }, set: { (choices[part.id], answered) = ($0, question.id) }),
+							text: Binding(get: { texts[part.id] ?? "" }, set: { (texts[part.id], answered) = ($0, question.id) }))
 					 }
 				}
 				.padding(22)
@@ -33,16 +41,17 @@ struct QuestionSheet: View {
 					shown = question.id
 					choices = question.preset
 					texts = question.prefill
-					problem = nil
+					(problem, answered) = (nil, nil)
 				}
 			}
 		}
 		.safeAreaInset(edge: .bottom) {
 			VStack(spacing: 8) {
 				if let problem { Text(problem).font(.callout).foregroundStyle(Color.bad) }
-				Button("Send answer") { Task { await send() } }
+				// Built at the tap, for the question it was given on; the PC refuses it for another one.
+				Button("Send answer") { if let response { Task { await send(response) } } }
 					.buttonStyle(ProminentButton())
-					.disabled(sending || !remote.isCurrent || question?.response(choices: choices, texts: texts) == nil)
+					.disabled(sending || !remote.isCurrent || response == nil)
 			}
 			.padding(.horizontal, 22)
 			.padding(.bottom, 8)
@@ -55,8 +64,7 @@ struct QuestionSheet: View {
 		.onChange(of: question == nil) { _, answered in if answered { dismiss() } }
 	}
 
-	private func send() async {
-		guard let response = question?.response(choices: choices, texts: texts) else { return }
+	private func send(_ response: JSONValue) async {
 		sending = true
 		defer { sending = false }
 		do { _ = try await remote.ask(.answer(pid, response)) } catch { problem = error.localizedDescription }
@@ -65,8 +73,6 @@ struct QuestionSheet: View {
 
 private struct PartView: View {
 	let part: Question.Part
-	/// Checkboxes: the session asks again after each choice.
-	let isChecklist: Bool
 	@Binding var chosen: Set<String>
 	@Binding var text: String
 
@@ -76,11 +82,11 @@ private struct PartView: View {
 			switch part.control {
 			case .choice(let options, let many, let other):
 				ForEach(options) { option in
-					ChoiceRow(label: option.label, detail: option.detail, many: many || isChecklist, isOn: chosen.contains(option.id)) { pick(option.id, many) }
+					ChoiceRow(label: option.label, detail: option.detail, many: many, mark: option.mark, isOn: chosen.contains(option.id)) { if !option.disabled { pick(option.id, many) } }
 						.disabled(option.disabled)
 				}
 				if other {
-					ChoiceRow(label: "Write my own answer", detail: nil, many: many, isOn: chosen.contains(Question.other)) { pick(Question.other, many) }
+					ChoiceRow(label: "Write my own answer", detail: nil, many: many, mark: nil, isOn: chosen.contains(Question.other)) { pick(Question.other, many) }
 					if chosen.contains(Question.other) { field("Your answer", multiline: true) }
 				}
 			case .text(let placeholder, let multiline): field(placeholder, multiline: multiline)
@@ -119,15 +125,17 @@ private struct ChoiceRow: View {
 	let label: String
 	let detail: String?
 	let many: Bool
+	/// Of a checklist: ticked or not, as the session has it; what is picked now is the one to toggle.
+	let mark: Bool?
 	let isOn: Bool
 	let action: () -> Void
 
 	var body: some View {
 		Button(action: action) {
 			HStack(spacing: 14) {
-				Image(systemName: many ? (isOn ? "checkmark.square.fill" : "square") : (isOn ? "largecircle.fill.circle" : "circle"))
+				Image(systemName: mark.map { $0 ? "checkmark.square.fill" : "square" } ?? (many ? (isOn ? "checkmark.square.fill" : "square") : (isOn ? "largecircle.fill.circle" : "circle")))
 					.font(.title3)
-					.foregroundStyle(isOn ? Color.accent : .faint)
+					.foregroundStyle(mark == true || mark == nil && isOn ? Color.accent : .faint)
 				VStack(alignment: .leading, spacing: 3) {
 					Text(label).font(.body.weight(.semibold))
 					if let detail { Text(detail).font(.subheadline).foregroundStyle(Color.quiet) }
