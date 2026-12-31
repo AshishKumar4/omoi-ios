@@ -49,6 +49,8 @@
 			open[pid] = session
 			Self.statuses[ObjectIdentifier(self), default: [:]][pid] = status
 			demo(pid, #"{"type":"snapshot","snapshot":{"entries":\#(entries),"reset":true,"hasMore":\#(hasMore),"status":\#(status)}}"#)
+			// As a client that comes (back) to it gets it: the reply begins anew, whole.
+			Self.replies[ObjectIdentifier(self), default: [:]][pid] = nil
 			demo(pid, reply: reply)
 			for (call, output) in tools.sorted(by: { $0.key < $1.key }) {
 				demo(pid, #"{"type":"tool","toolCallId":\#(Self.json(call)),"output":\#(Self.json(output))}"#)
@@ -75,6 +77,7 @@
 		public func demo(_ pid: Int, snapshot entries: String) {
 			let status = Self.statuses[ObjectIdentifier(self)]?[pid] ?? "{}"
 			demo(pid, #"{"type":"snapshot","snapshot":{"entries":\#(entries),"reset":true,"hasMore":false,"status":\#(status)}}"#)
+			Self.replies[ObjectIdentifier(self), default: [:]][pid] = nil
 		}
 
 		/// Entries an open session writes now, after the others.
@@ -85,17 +88,35 @@
 			}
 		}
 
-		/// The reply an open session writes now, block by block; none ends it.
+		/// The reply an open session writes now, block by block; none ends it. One that goes on from the reply it was given
+		/// last comes as what it adds, as the wire sends a reply being written; any other begins anew, whole.
 		public func demo(_ pid: Int, reply: [(BlockKind, String)]?) {
+			let was = Self.replies[ObjectIdentifier(self)]?[pid]
+			Self.replies[ObjectIdentifier(self), default: [:]][pid] = reply
 			guard let reply else { return demo(pid, #"{"type":"live","phase":"end"}"#) }
-			demo(pid, #"{"type":"live","phase":"start"}"#)
-			for (kind, text) in reply {
+			func begin(_ kind: BlockKind, _ text: String) {
 				switch kind {
 				case .thinking: demo(pid, #"{"type":"live","phase":"thinking","thinking":\#(Self.json(text))}"#)
 				case .text: demo(pid, #"{"type":"live","phase":"text","text":\#(Self.json(text))}"#)
 				case .call: demo(pid, #"{"type":"live","phase":"tool","tool":"bash","code":\#(Self.json(text))}"#)
 				}
 			}
+			guard let was, let added = Self.added(to: was, in: reply) else {
+				demo(pid, #"{"type":"live","phase":"start"}"#)
+				for (kind, text) in reply { begin(kind, text) }
+				return
+			}
+			if !added.isEmpty { demo(pid, #"{"type":"live","\#(was[was.count - 1].0 == .thinking ? "thinking" : "text")":\#(Self.json(added))}"#) }
+			for (kind, text) in reply[was.count...] { begin(kind, text) }
+		}
+
+		/// What `reply` adds to the last block of `was`, where it goes on from it: the blocks before that one the same, that
+		/// one's text longer (not a call's, whose code comes whole), and blocks after it, if any, new.
+		private static func added(to was: [(BlockKind, String)], in reply: [(BlockKind, String)]) -> String? {
+			guard let last = was.last, last.0 != .call, reply.count >= was.count, zip(was.dropLast(), reply).allSatisfy({ $0.0 == $1.0 && $0.1 == $1.1 }) else { return nil }
+			let now = reply[was.count - 1]
+			guard now.0 == last.0, now.1.hasPrefix(last.1) else { return nil }
+			return String(now.1.dropFirst(last.1.count))
 		}
 
 		/// A session that starts and ends its work again and again.
@@ -136,5 +157,7 @@
 
 		/// The status each made-up session was opened with, by its computer: a snapshot sent again tells it whole again.
 		@MainActor private static var statuses: [ObjectIdentifier: [Int: String]] = [:]
+		/// The reply each made-up session was given last, by its computer.
+		@MainActor private static var replies: [ObjectIdentifier: [Int: [(BlockKind, String)]]] = [:]
 	}
 #endif
