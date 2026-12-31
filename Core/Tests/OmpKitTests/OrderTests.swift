@@ -66,10 +66,7 @@ final class HandLink: Link, Sendable {
 		return next
 	}
 
-	func answers(within _: Double) async -> Bool {
-		if !isAlive { close() }
-		return isAlive
-	}
+	func answers(within _: Double) async -> Bool { isAlive }
 
 	func close() {
 		let waiting = state.withLock { state in

@@ -73,7 +73,7 @@ struct Socket: Sendable {
 		}
 	}
 
-	/// Whether the PC answers in time. A connection that does not is closed.
+	/// Whether the PC answers in time.
 	func answers(within seconds: Double) async -> Bool {
 		// A stream, not a continuation: URLSession calls back a second time when the connection ends just then, which
 		// ended the app, and not at all when it had ended before.
@@ -90,7 +90,6 @@ struct Socket: Sendable {
 		defer { limit.cancel() }
 		// Nothing when nobody waits any more, which says nothing about the connection.
 		guard let isAlive = await answers.first(where: { _ in true }) else { return false }
-		if !isAlive { close() }
 		return isAlive
 	}
 

@@ -9,7 +9,8 @@ public protocol Link: Sendable {
 	func open() async throws
 	func send(_ json: Data) async throws
 	func receive() async throws -> Data
-	/// Whether the other end still answers in time. One that does not is closed.
+	/// Whether the other end still answers in time. A late answer closes nothing: whether the link goes is the
+	/// connection's call, as a slow line answers late too.
 	func answers(within seconds: Double) async -> Bool
 	func close()
 }
@@ -101,6 +102,9 @@ public actor Connection {
 	private var spare: Task<any Link, any Error>?
 	/// Tries in a row that got no greeting (`NetworkPath`).
 	private var misses = 0
+	/// How long the last try that was greeted took, from its start: the line's own pace, which a second try beside a slow
+	/// one waits for before it starts.
+	private var greetedIn: Duration?
 	/// Connections in a row that did not become live: the wait before the next one doubles with each.
 	private var failures = 0
 	/// The way out of the phone: the interface it uses first, and the routers behind it.
@@ -233,16 +237,31 @@ public actor Connection {
 			LinkLog.note("link check silent=\(LinkLog.ms(since: heard) / 1000)s")
 			return link.close()
 		}
-		// Another connection is reached while the live one is asked (make before break): if that does not answer, the
-		// next goes on over this one at once. One not needed is closed before it proves anything.
-		let start = ContinuousClock.now
+		// Another connection is reached while the live one is asked (make before break). The live one goes only once
+		// that one is greeted and the live one stayed silent all the while: a line that is only slow, or silent for some
+		// seconds as on a plane, keeps its connection and all it carries. One not needed is closed before it proves
+		// anything.
+		let (start, checked) = (ContinuousClock.now, live)
 		if beside, spare == nil { spare = Task { try await reach(counting: false) } }
 		let reaching = spare
 		let answers = await link.answers(within: seconds)
-		LinkLog.note("link check ping=\(answers ? "ok" : "dead") ms=\(LinkLog.ms(since: start))\(reaching == nil ? "" : answers ? " spare=closed" : " spare=kept")")
+		LinkLog.note("link check ping=\(answers ? "ok" : "late") ms=\(LinkLog.ms(since: start))\(reaching == nil ? "" : answers ? " spare=closed" : " spare=kept")")
 		if answers {
 			heard = .now
 			if let reaching, spare == reaching { letGoOfSpare() }
+			return
+		}
+		guard let reaching, spare == reaching else { return }
+		guard (try? await reaching.value) != nil else {
+			if spare == reaching { spare = nil }
+			return
+		}
+		// Still the link that was asked, silent since it was asked.
+		if self.link != nil, live == checked, heard < start, spare == reaching {
+			LinkLog.note("link check replaced silent=\(LinkLog.ms(since: heard))ms")
+			link.close()
+		} else if spare == reaching {
+			letGoOfSpare()
 		}
 	}
 
@@ -342,9 +361,12 @@ public actor Connection {
 				group.addTask { .greeted(try await opening(before + number), number: number) }
 			}
 			begin(0)
-			for after in racing {
+			// A line that greets slowly gets its time before a try beside it: on a slow one a second try only costs.
+			let paced = greetedIn
+			for (n, after) in racing.enumerated() {
+				let wait = max(after, (paced ?? .zero) * (1.5 + Double(n)))
 				group.addTask {
-					do { try await Task.sleep(until: start + after) } catch { return .over }
+					do { try await Task.sleep(until: start + wait) } catch { return .over }
 					return .due
 				}
 			}
@@ -360,6 +382,7 @@ public actor Connection {
 						continue
 					}
 					LinkLog.note("link hello try=\(number) ms=\(LinkLog.ms(since: start))")
+					if number == 0 { greetedIn = start.duration(to: .now) }
 					greeted = link
 					group.cancelAll()
 				case .success(.due) where greeted == nil && trying > 0:

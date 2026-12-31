@@ -252,8 +252,10 @@ public final class Remote {
 		}
 		// Each new try to connect comes here as well, and is not the beginning of the wait.
 		guard delay == nil else { return }
+		// What this line usually takes to come back is no news: on a slow one, twice that before anything shows.
+		let usual = returns.suffix(5).sorted().dropFirst(returns.suffix(5).count / 2).first ?? 0
 		delay = Task { [weak self] in
-			try? await Task.sleep(for: .seconds(4))
+			try? await Task.sleep(for: .seconds(max(4, 2 * usual)))
 			if !Task.isCancelled { self?.isLate = true }
 		}
 	}
