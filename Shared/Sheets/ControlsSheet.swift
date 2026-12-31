@@ -90,7 +90,7 @@ struct ControlsSheet: View {
 				}
 			}
 			LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-				tile("Fast mode", "bolt.fill", .yellow, isOn: status.fastMode == true) { try await run(Wire.Command.SetFastMode(enabled: status.fastMode != true)) }
+				tile("Fast mode", "bolt.fill", .warning, isOn: status.fastMode == true) { try await run(Wire.Command.SetFastMode(enabled: status.fastMode != true)) }
 				tile("Plan first", "list.bullet.clipboard.fill", .blue2) {
 					session.send("/plan")
 					dismiss()
