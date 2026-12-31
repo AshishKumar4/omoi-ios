@@ -169,7 +169,7 @@ public final class Remote {
 
 	/// The computer goes on without telling of a session: `tell` says why to the core. It was live until it was heard last.
 	private func stops(_ session: Session, _ tell: (Conversation) -> Void) {
-		if session.isCurrent {
+		if session.showsNow {
 			session.asOf = heardAt
 			if let id = session.sessionId { stopped[id] = heardAt }
 		}
@@ -185,7 +185,7 @@ public final class Remote {
 		copy.save(sessions: listing.sessions)
 		if isCurrent {
 			asOf = heardAt
-			for session in open.values where session.isCurrent { if let id = session.sessionId { stopped[id] = heardAt } }
+			for session in open.values where session.showsNow { if let id = session.sessionId { stopped[id] = heardAt } }
 		}
 		copy.save(asOf: AsOf(list: asOf, sessions: stopped.filter { id, _ in list.values.contains { $0.sessionId == id } }))
 		await copy.flush()

@@ -262,3 +262,20 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	try await until("read anew") { remote.freshness(of: session).isLive }
 	await remote.forget()
 }
+
+/// On another way out of the phone, what was begun over the one before is let go: a try that hangs there held up the
+/// next connection for as long as it may take on a slow line.
+@Test @MainActor func aNewRouteLetsGoOfWhatWasBegunBefore() async throws {
+	let (dead, good) = (HandLink(first: [ready, list], alive: false), HandLink(first: [ready, list]))
+	let tries = Tries([.link(dead), .never, .link(good)])
+	let (remote, connection) = reached(tries, racing: [])
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	let hanging = Task { await connection.check(within: 1) }
+	try await until("another try beside it, which hangs") { tries.misses.count == 2 }
+	await connection.check(within: 1, isNewRoute: true)
+	try await until("online over the new way", seconds: 5) { good.wasOpened && remote.isCurrent }
+	#expect(dead.isClosed)
+	await hanging.value
+	await remote.forget()
+}

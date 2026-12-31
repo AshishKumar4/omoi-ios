@@ -38,9 +38,8 @@ public final class Session {
 	public var hasEnded: Bool { conversation.state.hasEnded }
 	/// When it was current last, where that is known.
 	public internal(set) var asOf: Date?
-	/// What shows is what is now, as far as the computer told: from the session, or from its file while a busy session is
-	/// asked (CONTRACT 3d). A page of another conversation, or of one not known here yet, does not show.
-	var showsNow: Bool { isCurrent && (!isAsking || sessionId != nil && status.sessionId == sessionId) }
+	/// What shows is what is now, as far as the computer told.
+	var showsNow: Bool { conversation.showsNow }
 	/// The computer answered from the session's file and asks the session meanwhile (CONTRACT 3d): the conversation
 	/// shows, the user can write, and nothing is concluded of messages on their way until the session itself answers.
 	public var isAsking: Bool { conversation.isAsking }

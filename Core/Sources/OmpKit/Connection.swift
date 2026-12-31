@@ -179,11 +179,11 @@ public actor Connection {
 	}
 
 	/// A paired PC over its TLS WebSocket. A try whose greeting has not come after 1.2 s (about seven in ten that come
-	/// at all come by then, over the relay) gets a second beside it, one whose has not after 3.5 s a third, and after 8 s
-	/// a fourth, by when the app's network may have to mend its way: measured returns waited 1 s, 5 s and 10 s and more
-	/// on a path that a new try finds working.
+	/// at all come by then, over the relay) gets a second beside it, one whose has not after 3.5 s a third, and more
+	/// after 8 and 24 s, by when the app's network may have to mend its way: measured returns waited 1 s, 5 s and 10 s and
+	/// more on a path that a new try finds working.
 	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { _ in .ephemeral }) {
-		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500), .seconds(8)]) { misses, patience in
+		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500), .seconds(8), .seconds(24)]) { misses, patience in
 			try await PairedLink.reach(pc, key: key, configuration: try await network(misses), patience: patience)
 		}
 	}
@@ -267,11 +267,17 @@ public actor Connection {
 		pause?.cancel()
 		failures = 0
 		runs()
-		defer { hasSlept = false }
+		let isAnotherLine = isNewRoute || hasSlept
+		hasSlept = false
+		if isAnotherLine {
+			// What was begun or measured before tells nothing of the line there is now.
+			letGoOfSpare()
+			greetedIn = nil
+		}
 		guard let link else {
 			// One that began before the phone slept or on another network may never get further, and the misses were of that
 			// time. Any other goes on: on a slow line it may be about to come through.
-			if let attempt, isNewRoute || hasSlept {
+			if let attempt, isAnotherLine {
 				misses = 0
 				attempt.reaching.cancel()
 			}
