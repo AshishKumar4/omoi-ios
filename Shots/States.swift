@@ -43,6 +43,12 @@ import SwiftUI
 			workspace.creating = Workspace.Creating(computer: desk.computers[0].id, kind: .session)
 			return (desk, workspace)
 		}
+		// A session named anew in place, in the sidebar.
+		shoot("rename") {
+			let (desk, workspace) = one()
+			workspace.naming = .session(computer: desk.computers[0].id, conversation: nil, pid: 2)
+			return (desk, workspace)
+		}
 		shoot("new-typing") {
 			let (desk, workspace) = one()
 			workspace.creating = Workspace.Creating(computer: desk.computers[0].id, kind: .terminal, folder: "~/src/om")

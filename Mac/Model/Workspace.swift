@@ -165,6 +165,8 @@ indirect enum Arrangement: Codable, Hashable {
 		var continues: Bool
 	}
 	var quickAsked: QuickAsk?
+	/// The row of the sidebar named anew in place.
+	var naming: Item?
 	/// Each ask gives the keyboard back to the part that has it, after the sidebar or the palette had it: also when
 	/// nothing changed in that part, which therefore would not take it by itself.
 	private(set) var keyboardAsked = 0
