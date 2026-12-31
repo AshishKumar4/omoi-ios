@@ -26,7 +26,7 @@ struct MainTabs: View {
 		}
 		.tabBarMinimizeBehavior(.onScrollDown)
 		.tabViewBottomAccessory(isEnabled: path.isEmpty && place == .sessions) { startBar }
-		.overlay(alignment: .top) { if path.isEmpty { IslandWings(remote: remote) { showing = .agents } } }
+		.overlay(alignment: .top) { if path.isEmpty { IslandWings(remote: remote) { showing = .agents }.environment(\.isLive, remote.freshness.isLive) } }
 		// Over a conversation, it has its place below that one's own.
 		.overlay(alignment: .top) {
 			if path.last?.pid == nil || place != .sessions {

@@ -221,9 +221,16 @@ jobs:
           path: omoi-app-ios-unsigned.zip
           if-no-files-found: error
 
+      - name: The connection and the sessions, tested
+        if: (success() || failure()) && env.ONLY_NUMBERS != 'true' && inputs.version == ''
+        run: |
+          set -o pipefail
+          cd Core && swift test 2>&1 | grep -vE "^(\[|◇|✔)" | tail -80
+
       - name: The pictures tool
         id: shots
-        if: env.ONLY_NUMBERS != 'true'
+        # Also after a test failed: a red test costs neither the checks nor the pictures.
+        if: (success() || failure()) && env.ONLY_NUMBERS != 'true'
         run: |
           xcodebuild -project OMP.xcodeproj -scheme OmoiShots -configuration Debug -destination "platform=macOS,arch=arm64" \
             -derivedDataPath derived -quiet CODE_SIGN_IDENTITY=- build >build-shots.log 2>&1 ||
@@ -340,7 +347,7 @@ jobs:
           }
           for look in dark light; do
             xcrun simctl ui "$phone" appearance $look
-            for state in home chat replied text think done open agents controls usage settings new rename terminals terminal terminal-wide terminal-panes terminal-top; do
+            for state in home chat back back-home replied text think done open agents controls usage settings new rename terminals terminal terminal-wide terminal-panes terminal-top; do
               SIMCTL_CHILD_OMP_DEMO=$state xcrun simctl launch --terminate-running-process "$phone" dev.omp-remote.app >/dev/null
               picture "out/pictures/phone-$state-$look.png"
             done

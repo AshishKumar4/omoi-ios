@@ -36,6 +36,8 @@ public final class Session {
 	/// Shows the conversation as it is now, not only as the app last saw it.
 	public var isCurrent: Bool { conversation.isCurrent }
 	public var hasEnded: Bool { conversation.state.hasEnded }
+	/// When it was current last; of one read from its kept copy, when that was written.
+	public private(set) var asOf: Date?
 	/// The computer answered from the session's file and asks the session meanwhile (CONTRACT 3d): the conversation
 	/// shows, the user can write, and nothing is concluded of messages on their way until the session itself answers.
 	public var isAsking: Bool { conversation.isAsking }
@@ -60,7 +62,14 @@ public final class Session {
 	/// Opened again after it was let go, in the process that has its conversation now: what the last one refused is over.
 	func goesOn(in pid: Int) { conversation.goesOn(in: Int64(pid)) }
 
+	/// The computer told of it last at `time`, and does not go on: `tell` says why to the core.
+	func stops(at time: Date, _ tell: (Conversation) -> Void) {
+		if conversation.isCurrent { asOf = time }
+		tell(conversation)
+	}
+
 	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
+		asOf = sessionId.flatMap(copy.saved)
 		platform = SessionPlatform(connection: connection, copy: copy)
 		conversation = Conversation(pid: Int64(pid), sessionId: sessionId, found: sessionId.map(copy.found) ?? .nothing, platform: platform)
 	}

@@ -16,6 +16,7 @@ struct ConversationPane: View {
 
 	private var row: HubSession? { computer.remote.sessions.first { $0.pid == session.pid } }
 	private var label: OmpKit.Title { OmpKit.Title(session.status.title ?? row?.title, name: row?.name, folder: row?.folder ?? "Session") }
+	private var freshness: Freshness { computer.remote.freshness(of: session) }
 	private var canWrite: Bool { !session.hasEnded && row?.controllable != false }
 	/// Comments on what was read belong to the conversation of that computer.
 	private var conversation: String { "\(computer.id)/\(session.sessionId ?? "pid-\(session.pid)")" }
@@ -35,7 +36,9 @@ struct ConversationPane: View {
 				.overlay { SelectionBubble() }
 				.readsTexts(in: conversation) { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
 				.overlay(alignment: .bottom) { toTheEnd }
-				.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView().controlSize(.small) } } }
+				.stands(freshness)
+				.overlay(alignment: .top) { Standing(remote: computer.remote, freshness: freshness).padding(.top, 12) }
+				.overlay { if session.turns.isEmpty { if session.isCurrent, !session.isAsking { fresh } else { ProgressView().controlSize(.small) } } }
 			foot
 				.frame(maxWidth: Transcript.column)
 				.padding(.horizontal, Transcript.side(for: width))
@@ -117,7 +120,7 @@ struct ConversationPane: View {
 	@ViewBuilder private var toTheEnd: some View {
 		if !isAtEnd {
 			Button { jump += 1 } label: {
-				Label(session.status.working == true ? "Live" : "Latest", systemImage: "arrow.down")
+				Label(session.status.working == true && freshness.isLive ? "Live" : "Latest", systemImage: "arrow.down")
 					.font(.system(size: 12, weight: .semibold))
 					.foregroundStyle(Color.accent)
 					.padding(.horizontal, 12)

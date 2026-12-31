@@ -52,7 +52,7 @@ struct SettingsScreen: View {
 					Image("Mark").resizable().frame(width: 34, height: 34)
 					VStack(alignment: .leading, spacing: 2) {
 						Text(remote.name).font(.text(17, .bold))
-						Text(remote.isLate ? "Reconnecting" : "Connected").font(.text(13.5)).foregroundStyle(remote.isLate ? Color.attention : .good)
+						Text(remote.freshness.isLive ? "Connected" : "Reconnecting").font(.text(13.5)).foregroundStyle(remote.freshness.isLive ? Color.good : .attention)
 					}
 				}
 				.padding(.vertical, 3)
@@ -297,7 +297,7 @@ private struct PCPage: View {
 	var body: some View {
 		List {
 			Section {
-				LabeledContent("Now", value: remote.isLate ? "Reconnecting" : "Connected")
+				LabeledContent("Now", value: remote.freshness.isLive ? "Connected" : "Reconnecting")
 				LabeledContent("Address", value: remote.pc?.endpoint.host ?? "")
 				if let last = remote.returns.last {
 					let usual = remote.returns.sorted()[remote.returns.count / 2]

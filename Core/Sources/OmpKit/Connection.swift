@@ -63,6 +63,8 @@ public actor Connection {
 
 	public enum Event: Sendable {
 		case state(State)
+		/// The live link does not answer (true), or does again. It is kept meanwhile: a slow line goes on.
+		case silent(Bool)
 		case ready(Ready)
 		/// Why the last try failed, in words for the user.
 		case problem(String)
@@ -156,6 +158,8 @@ public actor Connection {
 	private var state: State?
 	/// When the PC was last heard of.
 	private var heard = ContinuousClock.now
+	/// The apps were told that the live link does not answer.
+	private var isSilenceTold = false
 	private var watching: Task<Void, Never>?
 
 	/// One try at a time: a process, or a link of a test.
@@ -210,8 +214,11 @@ public actor Connection {
 				group.addTask {
 					while !Task.isCancelled {
 						try? await Task.sleep(for: .seconds(2))
-						// Over a relay, a packet after a pause was seen to take up to 5 seconds.
-						if await self.isInDoubt { await self.check(within: 6, beside: await self.isSilent) }
+						// Over a relay, a packet after a pause was seen to take up to 5 seconds. A short silence is only asked
+						// about; after a longer one another connection is reached beside it.
+						guard await self.isInDoubt else { continue }
+						let isSilent = await self.isSilent
+						await self.check(within: isSilent ? 6 : 4, beside: isSilent)
 					}
 				}
 			}
@@ -221,7 +228,7 @@ public actor Connection {
 	/// Nothing comes from the PC, or something was asked and no answer comes: what the PC tells by itself does not show
 	/// that it still hears the phone.
 	private var isInDoubt: Bool {
-		isSilent || link != nil && waiting.values.contains { $0.since.duration(to: .now) > .seconds(3) }
+		link != nil && (heard.duration(to: .now) > .seconds(4) || waiting.values.contains { $0.since.duration(to: .now) > .seconds(3) })
 	}
 
 	private var isSilent: Bool { link != nil && heard.duration(to: .now) > .seconds(8) }
@@ -263,13 +270,19 @@ public actor Connection {
 		let (start, checked) = (ContinuousClock.now, live)
 		if beside, spare == nil { spare = Task { try await reachBeside() } }
 		let reaching = spare
+		let doubt = Task {
+			do { try await Task.sleep(for: Self.unanswered) } catch { return }
+			tellSilence(since: start)
+		}
 		let answers = await link.answers(within: seconds)
+		doubt.cancel()
 		LinkLog.note("link check ping=\(answers ? "ok" : "late") ms=\(LinkLog.ms(since: start))\(reaching == nil ? "" : answers ? " spare=closed" : " spare=kept")")
 		if answers {
-			heard = .now
+			hears()
 			if let reaching, spare == reaching { letGoOfSpare() }
 			return
 		}
+		tellSilence(since: start)
 		guard let reaching, spare == reaching else { return }
 		guard (try? await reaching.value) != nil else {
 			if spare == reaching { spare = nil }
@@ -282,6 +295,23 @@ public actor Connection {
 		} else if spare == reaching {
 			letGoOfSpare()
 		}
+	}
+
+	/// An answer that takes longer than this is told of: what shows may be old by now.
+	private static let unanswered = Duration.seconds(2.5)
+
+	private func tellSilence(since asked: ContinuousClock.Instant) {
+		guard link != nil, heard < asked, !isSilenceTold else { return }
+		isSilenceTold = true
+		emit.yield(.silent(true))
+	}
+
+	/// The PC told something.
+	private func hears() {
+		heard = .now
+		guard isSilenceTold else { return }
+		isSilenceTold = false
+		emit.yield(.silent(false))
 	}
 
 	private func letGoOfSpare() {
@@ -460,6 +490,7 @@ public actor Connection {
 	private func drop() {
 		link?.close()
 		link = nil
+		isSilenceTold = false
 		channels = channels.mapValues { _ in false }
 		closingAfter = []
 		let unanswered = waiting.values
@@ -651,7 +682,7 @@ public actor Connection {
 	private func receive() async throws {
 		guard let link else { throw LinkError.disconnected }
 		let data = try await link.receive()
-		heard = .now
+		hears()
 		let head = try JSONDecoder().decode(Head.self, from: data)
 		if let pid = head.s {
 			if head.f?.type == "response" {

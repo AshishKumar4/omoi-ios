@@ -51,6 +51,12 @@
 			problem = reason
 		}
 
+		/// The connection is gone since `asOf`, and the app comes back to the computer.
+		public func demo(comesBackSince since: Date) {
+			heardAt = since
+			receive(.state(.connecting))
+		}
+
 		/// An open session as its follow brings it: its entries and status (JSON as the computer writes them), the reply
 		/// being written, and the output of tools that run.
 		/// - Parameter conversation: its id, where the made-up computer's list tells one.

@@ -94,6 +94,7 @@ struct HomeStage: View {
 			.listStyle(.plain)
 			.listSectionSpacing(0)
 			.environment(\.defaultMinListRowHeight, 1)
+			.stands(remote.freshness)
 			.scrollContentBackground(.hidden)
 			.scrollIndicators(.hidden)
 			.contentMargins(.top, Stage.top, for: .scrollContent)
@@ -102,6 +103,7 @@ struct HomeStage: View {
 			.fadesUnderEars()
 			.background { backdrop }
 			.overlay(alignment: .top) { band }
+			.overlay(alignment: .bottom) { Standing(remote: remote, freshness: remote.freshness).padding(.bottom, 10) }
 			.overlay { if remote.sessions.isEmpty { empty } }
 			.ownHead()
 			.navigationDestination(for: Stop.self) { stop in
@@ -259,7 +261,7 @@ struct HomeStage: View {
 
 	private var band: some View {
 		Ears(isWide: remote.runningAgents > 0) {
-			ear(remote.name, remote.isLate ? "reconnecting" : "live", remote.isLate ? .attention : .quiet, .leading)
+			ear(remote.name, remote.freshness.isLive ? "live" : "not live", remote.freshness.isLive ? .quiet : .attention, .leading)
 		} right: {
 			let count = remote.sessions.count
 			ear("\(count)", count == 1 ? "session" : "sessions", .quiet, .trailing)

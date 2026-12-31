@@ -26,6 +26,12 @@ public final class Remote {
 	public internal(set) var isCurrent = false { didSet { watchDelay() } }
 	/// It takes longer than anyone should notice; until then there is nothing to say about it.
 	public private(set) var isLate = false
+	/// When the list was live last, also before the app was started anew.
+	public private(set) var asOf: Date?
+	/// Since when the live connection gives no answer.
+	private var silentSince: Date?
+	/// When the computer told something last.
+	@ObservationIgnored var heardAt = Date.now
 	/// When each session was last looked at, by its id: epoch milliseconds.
 	public private(set) var seen: [String: Double] {
 		didSet { relist() }
@@ -117,6 +123,7 @@ public final class Remote {
 		copy = LocalCopy(id: id)
 		seen = copy.seen()
 		returns = copy.returns()
+		asOf = copy.asOf()
 		let kept = copy.startingNotes()
 		notes = kept.map(\.note)
 		noted = Dictionary(kept.map { ($0.note.pid, $0.bytes) }, uniquingKeysWith: { _, last in last })
@@ -143,6 +150,15 @@ public final class Remote {
 		}
 		await connection.start()
 	}
+	/// How the list stands to what is on the computer now.
+	public var freshness: Freshness { isCurrent ? answering : .catchingUp(asOf: asOf) }
+	/// How a session stands to what it is now. One that ended is what it was.
+	public func freshness(of session: Session) -> Freshness {
+		if session.hasEnded { return .live }
+		return state == .online && session.isCurrent ? answering : .catchingUp(asOf: session.asOf)
+	}
+	private var answering: Freshness { silentSince.map(Freshness.silent) ?? .live }
+
 	/// Lets go of the connection. What is on the phone was saved before.
 	public func stop() async { await connection.stop() }
 	/// Keeps everything on the phone, as before it sleeps: what the sessions read so far is taken in first, and what the
@@ -150,6 +166,7 @@ public final class Remote {
 	public func save() async {
 		for session in Array(open.values) { await session.conversation.caughtUp() }
 		copy.save(sessions: listing.sessions)
+		if isCurrent { copy.save(asOf: heardAt) }
 		await copy.flush()
 	}
 	/// The owner is back: what the lock kept closed can be read, and the connection may have died meanwhile.
@@ -394,7 +411,7 @@ public final class Remote {
 			rested.removeAll { $0.sessionId == id }
 			rested = rested.suffix(11) + [session]
 		}
-		session.conversation.lostConnection()
+		session.stops(at: heardAt) { $0.lostConnection() }
 		await session.conversation.caughtUp()
 		guard open[session.pid] == nil, warmed[session.pid] == nil else {
 			if let opened = open[session.pid] { follow(opened) }
@@ -668,8 +685,13 @@ public final class Remote {
 		open[session.pid] === session && list[session.pid] != nil && (isCurrent || state == .online && session.isOnScreen)
 	}
 
-	private func receive(_ event: Connection.Event) {
+	func receive(_ event: Connection.Event) {
 		switch event {
+		case .state, .problem, .silent: break
+		default: heardAt = .now
+		}
+		switch event {
+		case .silent(let isSilent): silentSince = isSilent ? heardAt : nil
 		case .state(let next):
 			state = next
 			if next == .online {
@@ -682,8 +704,9 @@ public final class Remote {
 				// The session on screen is followed at once; the others once the list of this connection has them.
 				for session in Array(open.values) where session.isOnScreen { follow(session) }
 			} else {
-				isCurrent = false
-				for session in followed { session.conversation.lostConnection() }
+				if isCurrent { asOf = heardAt }
+				(isCurrent, silentSince) = (false, nil)
+				for session in followed { session.stops(at: heardAt) { $0.lostConnection() } }
 				for screen in screens.values { screen.disconnected() }
 			}
 		case .ready(let ready):
@@ -735,7 +758,7 @@ public final class Remote {
 		case .closed(let pid):
 			// One being warmed hears it too: it is not current, and kept only if it is opened.
 			guard let session = open[pid] ?? warmed[pid] else { return }
-			session.conversation.interrupted()
+			session.stops(at: heardAt) { $0.interrupted() }
 			// The computer stopped following it: the next follow waits, longer each time unless the session told something
 			// in between. A follow on its way hears it too.
 			session.conversation.refused()

@@ -36,7 +36,9 @@ struct ChatStage: View {
 	@State private var problem: String?
 
 	private var row: HubSession? { remote.sessions.first { $0.pid == session.pid } }
-	private var isWorking: Bool { session.status.working == true }
+	private var freshness: Freshness { remote.freshness(of: session) }
+	/// It works now, as far as is known: what was so before the connection broke is no sign of it.
+	private var isWorking: Bool { session.status.working == true && freshness.isLive }
 	private var canWrite: Bool { !session.hasEnded && row?.controllable != false }
 	/// What one talks about here: sessions, folders and models.
 	private func names() -> [String] { Set(remote.sessions.flatMap { [$0.label.name, $0.folder, $0.model].compactMap(\.self) }).sorted() }
@@ -46,26 +48,31 @@ struct ChatStage: View {
 	var body: some View {
 		GeometryReader { space in
 			Conversation(session: session, clear: space.safeAreaInsets.bottom + footerHeight, isAtEnd: $isAtEnd, jump: jump, openAgent: { showing = .agents($0) })
+				.stands(freshness)
 				.readsTexts(in: session.sessionId ?? "\(session.pid)") { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
 				.ignoresSafeArea()
 		}
 			.background { backdrop }
 			.overlay(alignment: .top) { band }
-			.overlay(alignment: .top) { IslandWings(remote: remote, current: session.pid) { showing = .agents(nil) } }
+			.overlay(alignment: .top) { IslandWings(remote: remote, current: session.pid) { showing = .agents(nil) }.environment(\.isLive, freshness.isLive) }
 			.overlay(alignment: .top) {
-				VStack(spacing: 8) {
-					AttentionBanner(remote: remote, current: session.pid) { item in
-						switch item {
-						case .question(let other): showing = .other(other.pid)
-						case .asks(let other, _), .failed(let other, _): go(other.pid, false)
-						case .signIn: break
+				VStack(spacing: 0) {
+					Standing(remote: remote, freshness: freshness)
+					VStack(spacing: 8) {
+						AttentionBanner(remote: remote, current: session.pid) { item in
+							switch item {
+							case .question(let other): showing = .other(other.pid)
+							case .asks(let other, _), .failed(let other, _): go(other.pid, false)
+							case .signIn: break
+							}
 						}
+						ReplyBanner(remotes: [remote]) { _, other in other.pid == session.pid } open: { _, other in go(other.pid, false) }.padding(.horizontal, 12)
 					}
-					ReplyBanner(remotes: [remote]) { _, other in other.pid == session.pid } open: { _, other in go(other.pid, false) }.padding(.horizontal, 12)
+						.padding(.top, freshness.isLive ? 0 : 8)
 				}
 			}
 			.background { ReadsReplies(remote: remote, pid: session.pid) }
-			.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView() } } }
+			.overlay { if session.turns.isEmpty { if session.isCurrent, !session.isAsking { fresh } else { ProgressView() } } }
 			.overlay(alignment: .bottom) { footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 } }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 			.environment(\.keepsInField, keepsHere)
@@ -146,7 +153,7 @@ struct ChatStage: View {
 							HStack(spacing: 8) {
 								VStack(alignment: .trailing, spacing: 0.5) {
 									Text(session.status.model?.name ?? "").font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
-									Text(remote.isLate ? "reconnecting" : session.status.thinkingLevel?.wire.rawValue ?? "").font(.system(size: 11.5, weight: .medium)).foregroundStyle(remote.isLate ? Color.attention : .of(.magenta2))
+									Text(session.status.thinkingLevel?.wire.rawValue ?? "").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color.of(.magenta2))
 								}
 								let used = session.status.contextPercent ?? 0
 								Ring(left: Double(100 - min(used, 100)), width: 3).frame(width: 23, height: 23)
@@ -166,10 +173,10 @@ struct ChatStage: View {
 			if session.hasEnded {
 				Text("Not running on your PC. It goes on here once you resume it.").font(.meta).foregroundStyle(Color.quiet).padding(.bottom, 22)
 			} else if row?.controllable == false {
-				Dock(session: session) { showing = $0 }
+				Dock(session: session) { showing = $0 }.environment(\.isLive, freshness.isLive)
 				Label("Read only. Restart omp in this window to write to it from here.", systemImage: "eye").font(.text(13, .medium)).foregroundStyle(Color.quiet).padding(.horizontal, 14).frame(height: 40).glassEffect(.regular.tint(.page.opacity(0.6)), in: .capsule).padding(.bottom, 14)
 			} else {
-				Dock(session: session) { showing = $0 }
+				Dock(session: session) { showing = $0 }.environment(\.isLive, freshness.isLive)
 				if row?.question != nil { Button("Answer the question") { showing = .question }.buttonStyle(ProminentButton()) }
 				Composer(session: session, names: names, isWriting: $isWriting, stop: stop, kept: $kept, keptPictures: $keptPictures)
 			}
@@ -210,8 +217,6 @@ private struct Conversation: View {
 	@Binding var isAtEnd: Bool
 	let jump: Int
 	let openAgent: (String) -> Void
-
-	private var isWorking: Bool { session.status.working == true }
 
 	var body: some View {
 		let context = RowContext(whole: { try await session.whole($0) }, unfold: { try await session.unfold($0) }, openAgent: openAgent)

@@ -227,3 +227,38 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	reopened.cancel()
 	await remote.forget()
 }
+
+/// What shows is live only while the computer answers for it. A link that falls silent is told of and kept, and is live
+/// again with its next word. After a break the conversation is as of then until the session itself was read anew, also
+/// once the list of the new connection is there.
+@Test @MainActor func whatShowsIsLiveOnlyWhileTheComputerAnswersForIt() async throws {
+	let answer: @Sendable (Data) -> [String] = { data in
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let command = frame["f"] as? [String: Any],
+			command["type"] as? String == "follow", let id = command["id"] as? String
+		else { return [] }
+		return [#"{"s":7,"f":{"type":"response","id":"\#(id)","command":"follow","success":true,"data":{"entries":[],"reset":true,"hasMore":false,"status":{"sessionId":"a"}}}}"#]
+	}
+	let (first, again) = (HandLink(first: [ready, list], alive: false, respond: answer), HandLink(first: [ready, list]))
+	let (remote, connection) = reached(Tries([.link(first), .link(again)]), racing: [])
+	#expect(remote.freshness == .catchingUp(asOf: nil))
+	await remote.start()
+	try await until("the list") { remote.freshness.isLive }
+	let session = remote.session(7)
+	try await until("the conversation") { remote.freshness(of: session).isLive }
+
+	await connection.check(within: 1, beside: false)
+	try await until("told of the silence") { if case .silent = remote.freshness(of: session) { true } else { false } }
+	#expect(!first.isClosed && remote.isCurrent)
+	first.give([list])
+	try await until("its next word") { remote.freshness(of: session).isLive }
+
+	let before = Date.now
+	first.close()
+	try await until("the new list, and the session not read yet") { again.requests("follow").count == 1 && remote.freshness.isLive }
+	guard case .catchingUp(let asOf?) = remote.freshness(of: session) else { return #expect(Bool(false), "it is not as it was") }
+	#expect(asOf <= before)
+	let follow = try #require(again.sessionFrames.last { $0["type"] as? String == "follow" })
+	again.give(answer(try JSONSerialization.data(withJSONObject: ["s": 7, "f": follow])))
+	try await until("read anew") { remote.freshness(of: session).isLive }
+	await remote.forget()
+}

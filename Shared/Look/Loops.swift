@@ -20,6 +20,10 @@ class LoopView: PlatformView {
 	var isStill = false {
 		didSet { if isStill != oldValue { refresh() } }
 	}
+	/// What it stands for goes on now: `Loop` gives it what is around the view.
+	var isLive = true {
+		didSet { if isLive != oldValue { refresh() } }
+	}
 	private var isRunning = false
 
 	init() {
@@ -55,7 +59,7 @@ class LoopView: PlatformView {
 	}
 
 	fileprivate func refresh() {
-		let runs = isSeen && !isStill
+		let runs = isSeen && !isStill && isLive
 		guard runs != isRunning else { return }
 		isRunning = runs
 		stage.removeAllAnimations()
@@ -156,7 +160,10 @@ class LoopView: PlatformView {
 		let update: (Shown) -> Void
 
 		func makeUIView(context: Context) -> Shown { make() }
-		func updateUIView(_ view: Shown, context: Context) { update(view) }
+		func updateUIView(_ view: Shown, context: Context) {
+			view.isLive = context.environment.isLive
+			update(view)
+		}
 	}
 #else
 	struct Loop<Shown: LoopView>: NSViewRepresentable {
@@ -164,7 +171,10 @@ class LoopView: PlatformView {
 		let update: (Shown) -> Void
 
 		func makeNSView(context: Context) -> Shown { make() }
-		func updateNSView(_ view: Shown, context: Context) { update(view) }
+		func updateNSView(_ view: Shown, context: Context) {
+			view.isLive = context.environment.isLive
+			update(view)
+		}
 	}
 #endif
 

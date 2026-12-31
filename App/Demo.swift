@@ -3,7 +3,7 @@
 	import OmpRpc
 	import SwiftUI
 
-	/// One state of the design, chosen with OMP_DEMO: home, chat, replied, text, think, done, open, island, new, rename;
+	/// One state of the design, chosen with OMP_DEMO: home, chat, back, back-home, replied, text, think, done, open, island, new, rename;
 	/// terminals, terminal, terminal-wide, terminal-panes, terminal-top.
 	struct DemoScreen: View {
 		let name: String
@@ -36,6 +36,11 @@
 						try? await Task.sleep(for: .seconds(1))
 						remote.demo(3, replies: "The best schedule is **cosine with a floor of 0.02**. It beats the linear one by 4 %. Shall I start the long run with it?")
 					}
+			// The app comes back after two hours: what shows is from then.
+			case "back":
+				NavigationStack { ChatStage(remote: remote, session: remote.session(2)) }
+					.onAppear { remote.demo(comesBackSince: .now - 2 * 3600) }
+			case "back-home": MainTabs(remote: remote).onAppear { remote.demo(comesBackSince: .now - 2 * 3600) }
 			case "controls": ControlsSheet(remote: remote, session: remote.session(2))
 			case "agents": AgentsScreen(remote: remote, session: remote.session(2), first: nil)
 			case "usage": MainTabs(remote: remote, place: .usage)
