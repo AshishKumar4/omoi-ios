@@ -30,7 +30,9 @@ import SwiftUI
 struct ReadsReplies: View {
 	let remote: Remote
 	let pid: Int
-	/// What shows is the conversation as it is now: an answer the list tells of first is not read before it shows.
+	/// The conversation, where that is what shows; a terminal shows what is there.
+	var session: Session?
+	/// What shows is what is now.
 	let isShown: Bool
 	/// It shows only in passing, as the keyboard goes through the list.
 	var isPassing: @MainActor () -> Bool = { false }
@@ -48,6 +50,13 @@ struct ReadsReplies: View {
 			.task(id: isRead ? news : nil) {
 				guard isRead, news != nil else { return }
 				while !Owner.isHere() { do { try await Task.sleep(for: .seconds(1)) } catch { return } }
+				// The list can tell of an answer before a slow line has brought it: it is read once it shows. An answer
+				// whose entries tell no such time is there within seconds of its news all the same.
+				if let session, let at = news?.reply?.at {
+					for _ in 0..<40 where !session.shows(upTo: Date(timeIntervalSince1970: at / 1000)) {
+						do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+					}
+				}
 				remote.look(at: pid)
 			}
 	}

@@ -210,17 +210,24 @@ public actor Connection {
 						var known: Route?
 						for await path in paths {
 							let route = Route(path)
-							if let known, route != known, route.leadsOut { await self.check(within: 3, isNewRoute: true) }
+							// Not waited for: a check can take long, and the next way out may come before it ends.
+							if let known, route != known, route.leadsOut { Task { await self.check(within: 3, isNewRoute: true) } }
 							known = route
 						}
 					} onCancel: { paths.cancel() }
+				}
+			}
+			group.addTask {
+				// Apart from the checks, which can take long.
+				while !Task.isCancelled {
+					await self.runs()
+					try? await Task.sleep(for: .seconds(2))
 				}
 			}
 			if watches.contains(.silence) {
 				group.addTask {
 					while !Task.isCancelled {
 						try? await Task.sleep(for: .seconds(2))
-						await self.runs()
 						// Over a relay, a packet after a pause was seen to take up to 5 seconds. A short silence is only asked
 						// about; after a longer one another connection is reached beside it.
 						guard await self.isInDoubt else { continue }

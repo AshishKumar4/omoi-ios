@@ -197,7 +197,7 @@ private struct OpenConversation: View {
 				ConversationPane(computer: conversation.key.computer, session: session, workspace: workspace)
 					// Let go meanwhile and opened again, it is another object: nothing of the old one stays.
 					.id(ObjectIdentifier(session))
-					.background { ReadsReplies(remote: conversation.key.computer.remote, pid: session.pid, isShown: conversation.key.computer.remote.freshness(of: session).isLive) { !conversation.isShown || workspace.preview != nil } }
+					.background { ReadsReplies(remote: conversation.key.computer.remote, pid: session.pid, session: session, isShown: conversation.key.computer.remote.freshness(of: session).isLive) { !conversation.isShown || workspace.preview != nil } }
 			} else { Color.page }
 		}
 		// The object, not its facts: one that changes in the environment has every view below look at it.
