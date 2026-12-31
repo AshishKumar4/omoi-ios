@@ -35,13 +35,13 @@ import UserNotifications
 		guard !NSApp.isActive else { return }
 		for computer in desk.computers {
 			for row in computer.remote.news { tell(row, on: computer) }
-			if let newest = computer.remote.news.first { computer.remote.told(upTo: newest.since) }
 		}
 	}
 
 	private static func name(_ computer: Computer, _ row: Listed) -> String { "\(computer.id) \(row.key)" }
 
 	private func tell(_ row: Listed, on computer: Computer) {
+		computer.remote.tell(row)
 		guard let session = computer.remote.session(of: row) else { return }
 		let content = UNMutableNotificationContent()
 		content.title = "\(row.name) replied"
@@ -52,8 +52,12 @@ import UserNotifications
 		standing[name] = row.since
 		Task {
 			// macOS asks the owner once. Without their leave, the Dock's icon says it.
-			guard (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true else { return _ = NSApp.requestUserAttention(.informationalRequest) }
+			let isAllowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true
+			// Read while macOS asked: there is nothing to tell any more.
+			guard standing[name] == row.since else { return }
+			guard isAllowed else { return _ = NSApp.requestUserAttention(.informationalRequest) }
 			try? await center.add(UNNotificationRequest(identifier: name, content: content, trigger: nil))
+			if standing[name] != row.since { center.removeDeliveredNotifications(withIdentifiers: [name]) }
 		}
 	}
 

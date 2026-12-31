@@ -93,6 +93,8 @@ private struct Replies: View {
 	var body: some View {
 		ReplyBanner(remotes: desk.computers.map(\.remote)) { remote, session in
 			workspace.parts.contains { part in
+				// One part alone hides the others.
+				guard workspace.zoomed == nil || workspace.zoomed == part.id else { return false }
 				guard let item = workspace.showing(part).item, item.agent == nil, let computer = desk.computer(item.computer) else { return false }
 				return computer.remote === remote && computer.session(for: item)?.pid == session.pid
 			}
