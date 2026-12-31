@@ -165,12 +165,7 @@ private struct ReaderSheet: View {
 	private var notes: [Note] { draft.notes }
 
 	private var isBlank: Bool { comment.allSatisfy(\.isWhitespace) }
-	private var feedback: String {
-		let line = page.text.string.firstLine
-		let start = line.prefix(48)
-		let words = start.count < line.count ? start[..<(start.lastIndex(of: " ") ?? start.endIndex)] + "…" : start
-		return notes.feedback(on: "\(passage.source ?? recipient.source) that begins with \"\(words)\"")
-	}
+	private var feedback: String { notes.feedback(on: passageSource(kind: passage.source ?? recipient.source, passage: page.text.string)) }
 
 	var body: some View {
 		VStack(spacing: 0) {
