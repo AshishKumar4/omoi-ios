@@ -5,6 +5,29 @@ import SwiftUI
 /// The states of the design, each a window of made-up computers.
 @MainActor enum Shots {
 	static func all() {
+		// The website's: a conversation with its agents, a question, a terminal beside a conversation, and the panel of
+		// what is new.
+		showcase("site-agents") {
+			let (desk, workspace) = one()
+			workspace.inspects = true
+			return (desk, workspace)
+		}
+		showcase("site-asks") {
+			let (desk, workspace) = one()
+			workspace.open(item(desk, 1))
+			return (desk, workspace)
+		}
+		showcase("site-beside") {
+			let (desk, workspace) = terminal("@1")
+			workspace.split(.across)
+			workspace.open(.session(computer: desk.computers[0].id, conversation: nil, pid: 11))
+			return (desk, workspace)
+		}
+		showcase("site-new") {
+			let (desk, workspace) = one()
+			workspace.creating = Workspace.Creating(computer: desk.computers[0].id, kind: .session)
+			return (desk, workspace)
+		}
 		shoot("one") { one() }
 		shoot("asks") {
 			let (desk, workspace) = one()

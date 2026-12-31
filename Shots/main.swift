@@ -67,13 +67,20 @@ func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
 	}
 }
 
-@MainActor private func shoot(_ name: String, in folder: URL, size: CGSize, _ make: () -> (Desk, Workspace), then: (NSWindow) -> Void) {
+/// A state as the website shows it: one window of a laptop's size, in the resolution of its screen.
+@MainActor func showcase(_ name: String, _ make: () -> (Desk, Workspace)) {
+	guard let folder = Run.folder, Run.draws(name) else { return }
+	shoot(name, in: folder, size: CGSize(width: 1200, height: 750), scale: 2, make, then: { _ in })
+}
+
+@MainActor private func shoot(_ name: String, in folder: URL, size: CGSize, scale: CGFloat? = nil, _ make: () -> (Desk, Workspace), then: (NSWindow) -> Void) {
 	for dark in [true, false] {
 		let (desk, workspace) = make()
 		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent).environment(\.controlActiveState, .key))
 		// The toolbar and the title, as the app's window has them.
 		host.sceneBridgingOptions = [.toolbars, .title]
 		let window = deskWindow(size: size)
+		window.drawnScale = scale
 		window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 		window.contentView = host
 		window.setContentSize(size)
@@ -133,11 +140,15 @@ func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
 /// A window of any size on any screen: GitHub's runner has one of 1024×768, and the window server keeps a window inside
 /// it unless the window says otherwise. Its picture is of the whole window, also where it is past the screen's edge.
 final class AnySize: NSWindow {
+	/// The resolution it draws in, where that is not its screen's: the runner's has one pixel to a point.
+	var drawnScale: CGFloat?
+
 	override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect { frameRect }
+	override var backingScaleFactor: CGFloat { drawnScale ?? super.backingScaleFactor }
 }
 
 /// A window as the app makes it: the slim bar, whose title is the toolbar's own line.
-@MainActor func deskWindow(size: CGSize) -> NSWindow {
+@MainActor func deskWindow(size: CGSize) -> AnySize {
 	let window = AnySize(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .unifiedTitleAndToolbar], backing: .buffered, defer: false)
 	window.toolbarStyle = .unifiedCompact
 	window.titleVisibility = .hidden
