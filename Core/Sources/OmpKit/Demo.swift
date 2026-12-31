@@ -9,7 +9,7 @@
 			self.init(name: name, copy: "demo-\(name)", connection: Connection(watching: []) { throw LinkError.disconnected })
 			state = .online
 			isCurrent = true
-			self.sessions = sessions
+			show(sessions)
 			self.usage = usage
 		}
 
@@ -104,7 +104,9 @@
 				while true {
 					try? await Task.sleep(for: .seconds(wait))
 					guard let at = sessions.firstIndex(where: { $0.pid == pid }) else { return }
-					sessions[at].status = sessions[at].status == .working ? .idle : .working
+					var next = sessions
+					next[at].status = next[at].status == .working ? .idle : .working
+					show(next)
 				}
 			}
 		}

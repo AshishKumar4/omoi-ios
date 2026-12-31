@@ -86,7 +86,8 @@ struct LocalCopy: Sendable {
 	init(of pc: PairedPC) { self.init(id: pc.device) }
 
 	func sessions() -> [HubSession] { read("sessions") ?? [] }
-	func save(_ sessions: [HubSession]) { keep(sessions, as: "sessions") }
+	/// The sessions as the list has them, in JSON (`Listing.sessions`): kept as they are, not written out again.
+	func save(sessions: Data) { keep(bytes: sessions, as: "sessions") }
 	func seen() -> [String: Double] { read("seen") ?? [:] }
 	func save(seen: [String: Double]) { keep(seen, as: "seen") }
 	/// Seconds from opening the app until the PC's list was here, the last ones.
@@ -143,6 +144,12 @@ struct LocalCopy: Sendable {
 	private func keep(_ value: some Encodable & Sendable, as name: String) {
 		Self.writes.async {
 			do { try write(value, as: name) } catch { Logger(subsystem: "omp", category: "copy").error("Not saved: \(error)") }
+		}
+	}
+
+	private func keep(bytes: Data, as name: String) {
+		Self.writes.async {
+			do { try write(bytes, to: file(name)) } catch { Logger(subsystem: "omp", category: "copy").error("Not saved: \(error)") }
 		}
 	}
 
