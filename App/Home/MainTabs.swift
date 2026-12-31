@@ -20,13 +20,17 @@ struct MainTabs: View {
 			Tab("Sessions", systemImage: "square.stack.fill", value: Place.sessions) {
 				HomeStage(remote: remote, path: $path) { place = .usage }
 			}
-			.badge(Attention.all(of: remote).count)
+			.badge(Attention.all(of: remote).count + remote.listed.count { $0.section == .replied })
 			Tab("Usage", systemImage: "gauge.with.needle.fill", value: Place.usage) { UsageScreen(remote: remote) }
 			Tab("Settings", systemImage: "gearshape.fill", value: Place.settings) { SettingsScreen(remote: remote) }
 		}
 		.tabBarMinimizeBehavior(.onScrollDown)
 		.tabViewBottomAccessory(isEnabled: path.isEmpty && place == .sessions) { startBar }
 		.overlay(alignment: .top) { if path.isEmpty { IslandWings(remote: remote) { showing = .agents } } }
+		// Over a conversation, it has its place below that one's own; the list of sessions shows it itself.
+		.overlay(alignment: .top) {
+			if place != .sessions || path.last.map({ $0.pid == nil }) == true { ReplyBanner(remotes: [remote]) { _, _ in false } open: { open($1.pid) }.padding(.horizontal, 12) }
+		}
 		.statusBarHidden()
 		.sheet(item: $showing) { sheet in
 			switch sheet {

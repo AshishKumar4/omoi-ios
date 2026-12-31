@@ -30,6 +30,7 @@ struct DeskWindow: View {
 					.transition(still ? .identity : .move(edge: .leading))
 			}
 			Parts(desk: desk, workspace: workspace)
+				.overlay(alignment: .topTrailing) { Replies(desk: desk, workspace: workspace) }
 				.inspector(isPresented: Binding(get: { workspace.inspects }, set: { workspace.inspects = $0 })) {
 					SessionInspector(desk: desk, workspace: workspace)
 				}
@@ -60,6 +61,11 @@ struct DeskWindow: View {
 		.background { WindowTitle(desk: desk, workspace: workspace) }
 		.background { Shelf().frame(width: 0, height: 0).accessibilityHidden(true) }
 		.onAppear(perform: restore)
+		.onChange(of: desk.asked, initial: true) { _, asked in
+			guard let asked else { return }
+			desk.asked = nil
+			workspace.open(asked)
+		}
 		.background { Saving(workspace: workspace) { if hasRestored { saved = $0 } } }
 	}
 
@@ -77,6 +83,26 @@ private struct Saving: View {
 	let keep: (Data?) -> Void
 
 	var body: some View { Color.clear.onChange(of: try? JSONEncoder().encode(workspace.saved)) { _, data in keep(data) } }
+}
+
+/// The answers of every computer as they come, at the top of what stands beside the sidebar.
+private struct Replies: View {
+	let desk: Desk
+	let workspace: Workspace
+
+	var body: some View {
+		ReplyBanner(remotes: desk.computers.map(\.remote)) { remote, session in
+			workspace.parts.contains { part in
+				guard let item = workspace.showing(part).item, item.agent == nil, let computer = desk.computer(item.computer) else { return false }
+				return computer.remote === remote && computer.session(for: item)?.pid == session.pid
+			}
+		} open: { remote, session in
+			guard let computer = desk.computers.first(where: { $0.remote === remote }) else { return }
+			workspace.open(.session(computer: computer.id, conversation: session.sessionId, pid: session.pid))
+		}
+		.frame(maxWidth: 360)
+		.padding(12)
+	}
 }
 
 /// The edge of the sidebar, to make it wider or narrower.

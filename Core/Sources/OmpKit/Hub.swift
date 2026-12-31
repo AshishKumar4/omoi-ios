@@ -12,6 +12,12 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 		public var name: String
 	}
 
+	/// A final answer: when it came, in epoch milliseconds, and how it begins.
+	public struct Reply: Codable, Hashable, Sendable {
+		public var at: Double
+		public var text: String
+	}
+
 	public var pid: Int
 	public var sessionId: String?
 	/// What the owner calls it: the name of its tmux window.
@@ -49,6 +55,8 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	public var controllable: Bool
 	/// The conversation that supervises it.
 	public var supervisedBy: String?
+	/// Its final answer to the owner's last message, until they read it on any device or write again.
+	public internal(set) var reply: Reply?
 
 	/// What the lists, tiles and titles call it, as the shared core reads its title: read once, as the session comes, not
 	/// at each reading of a view that names it.
@@ -62,7 +70,7 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 
 	private enum CodingKeys: String, CodingKey {
 		case pid, sessionId, name, tty, title, project, cwd, status, dialog, line, doing, output, model, contextPercent, cost, todos, todo, agents, since,
-			runningAgents, problem, asks, controllable, supervisedBy
+			runningAgents, problem, asks, controllable, supervisedBy, reply
 	}
 
 	public init(from decoder: any Decoder) throws {
@@ -91,6 +99,7 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 		asks = try field.decodeIfPresent(String.self, forKey: .asks)
 		controllable = try field.decode(Bool.self, forKey: .controllable)
 		supervisedBy = try field.decodeIfPresent(String.self, forKey: .supervisedBy)
+		reply = try field.decodeIfPresent(Reply.self, forKey: .reply)
 		label = Title(title, name: name, folder: Self.folder(of: project))
 	}
 }
@@ -180,6 +189,8 @@ public struct HubRequest: Encodable, Sendable {
 	public var conversation: String?
 	public var supervisor: String?
 	public var prior: String?
+	/// The time of an answer, in epoch milliseconds.
+	public var at: Double?
 
 	public static let usage = HubRequest(op: "usage")
 	/// The computer's folders for what is typed: those that begin so, or, after a `/`, that folder and those in it.
@@ -213,6 +224,8 @@ public struct HubRequest: Encodable, Sendable {
 	public static func supervise(_ conversation: String, by supervisor: String?, prior: String?) -> Self {
 		.init(op: "supervise", conversation: conversation, supervisor: supervisor, prior: prior)
 	}
+	/// The answer of that time was read.
+	public static func seen(_ conversation: String, _ at: Double) -> Self { .init(op: "seen", sessionId: conversation, at: at) }
 	public static func set(_ setting: String, to value: JSONValue) -> Self { .init(op: "set", setting: setting, value: value) }
 	/// Sets an account aside, for good or until then; for all models or one family.
 	public static func hold(_ provider: String, _ credentialId: Int, until: Date? = nil, family: String? = nil) -> Self {

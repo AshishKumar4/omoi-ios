@@ -43,6 +43,10 @@ struct OmoiApp: App {
 /// What is written and not sent yet is on disk before the app ends: a message typed just before ⌘Q is still there at
 /// the next start.
 final class Quitting: NSObject, NSApplicationDelegate {
+	private var outside: Outside?
+
+	func applicationDidFinishLaunching(_: Notification) { outside = Outside(desk: .shared) }
+
 	func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
 		// What could still be undone is not ended: at once, before anything waits.
 		MainActor.assumeIsolated { Desk.shared.closing.cancelAll() }

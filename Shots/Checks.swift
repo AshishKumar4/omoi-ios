@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), everyOneIsListed()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), everyOneIsListed(), anAnswerIsToldOnce()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -213,7 +213,7 @@ import UniformTypeIdentifiers
 			guard let computer = desk.computers.first else { return failed.append("\(what): no computer") }
 			let remote = computer.remote
 			let lineup = Lineup(workspace.computers(in: desk))
-			let sections: [(OmoiCore.Section, [Lineup.Entry])] = [(.asks, lineup.needsYou), (.working, lineup.working), (.ready, lineup.ready), (.terminals, lineup.terminals)]
+			let sections: [(OmoiCore.Section, [Lineup.Entry])] = [(.asks, lineup.needsYou), (.replied, lineup.replied), (.working, lineup.working), (.ready, lineup.ready), (.terminals, lineup.terminals)]
 			let shown = sections.flatMap { section, entries in entries.map { (section: section, item: $0.item) } }
 			let ttys = Set(remote.sessions.compactMap(\.tty))
 			var had: [(name: String, item: Item, section: OmoiCore.Section?)] = remote.sessions.map { session in
@@ -275,6 +275,73 @@ import UniformTypeIdentifiers
 		if remote.sessions.map(\.pid).sorted() != [13, 14, 15, 16, 21] { failed.append("the computer has \(remote.sessions.map(\.pid).sorted())") }
 		guard failed.isEmpty else { return fail("listed", failed.joined(separator: "; ")) }
 		print("check listed: ok")
+		return true
+	}
+
+	/// An answer stands behind the questions until it is read: the window in front tells it once, not one of the session
+	/// that shows there; opening the session reads it and tells the computer so, and what the computer still lists of it
+	/// stays read. Nobody at the Mac, nothing is read. Going through the list with the keys reads nothing.
+	private static func anAnswerIsToldOnce() -> Bool {
+		var failed: [String] = []
+		let isHere = Owner.isHere
+		defer { Owner.isHere = isHere }
+		Owner.isHere = { true }
+		let link = Scripted.link(conversations: true)
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { link })
+		let computer = Computer(.here, remote: remote)
+		Task { await remote.start() }
+		let (desk, workspace) = (Desk(computers: [computer]), Workspace())
+		workspace.open(.session(computer: computer.id, conversation: "s11", pid: 11))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.contentView = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent).environment(\.controlActiveState, .key))
+		defer { window.close() }
+		settle(window)
+		settle(window)
+		let start = Date.now.timeIntervalSince1970 * 1000
+		func list(_ pid: Int, _ status: String, answered seconds: Double?) {
+			let reply = seconds.map { #","reply":{"at":\#(start + $0 * 1000),"text":"**Done.** Two files changed."}"# } ?? ""
+			link.push(#"{"t":"sessions","changed":[{"pid":\#(pid),"sessionId":"s\#(pid)","name":"part\#(pid)","project":"/home/a/shop","status":"\#(status)","since":\#(start),"runningAgents":0,"controllable":true\#(reply)}]}"#)
+			settle(window)
+		}
+		func told() -> [String] {
+			link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.filter { $0["op"] as? String == "seen" }.map { "\($0["sessionId"] ?? "")+\(Int((($0["at"] as? Double) ?? 0) - start) / 1000)" }
+		}
+		func replied() -> [Int] { Lineup([computer]).replied.compactMap { if case .session(let session) = $0.kind { session.pid } else { nil } } }
+
+		// The one that shows answers: read as it comes.
+		list(11, "idle", answered: 100)
+		if told() != ["s11+100"] || !replied().isEmpty { failed.append("the one that shows: told \(told()), listed \(replied())") }
+		// Another one does, while it works on: listed first, and told.
+		list(12, "working", answered: 200)
+		if replied() != [12] || Lineup([computer]).all.first?.item != .session(computer: computer.id, conversation: "s12", pid: 12) { failed.append("the other one is not first: \(replied())") }
+		if !remote.news.isEmpty { failed.append("the window did not tell it") }
+		if told().count != 1 { failed.append("read without being opened: \(told())") }
+		picture(window, "replied")
+		// The keys go over it: it shows in passing.
+		workspace.preview = .session(computer: computer.id, conversation: "s12", pid: 12)
+		settle(window)
+		if told().count != 1 { failed.append("read in passing: \(told())") }
+		workspace.preview = nil
+		// Opened while nobody is there, then someone comes.
+		Owner.isHere = { false }
+		workspace.open(.session(computer: computer.id, conversation: "s12", pid: 12))
+		settle(window)
+		if told().count != 1 { failed.append("read with nobody there: \(told())") }
+		Owner.isHere = { true }
+		settle(window)
+		settle(window)
+		if told() != ["s11+100", "s12+200"] || !replied().isEmpty { failed.append("opened: told \(told()), listed \(replied())") }
+		// The computer has not heard yet.
+		list(12, "idle", answered: 200)
+		if !replied().isEmpty { failed.append("read, and listed again") }
+		// The next answer of the one that shows no more.
+		list(11, "idle", answered: 300)
+		if replied() != [11] { failed.append("the next answer is not listed") }
+		// Read on another device.
+		list(11, "idle", answered: nil)
+		if !replied().isEmpty { failed.append("read elsewhere, and still listed") }
+		guard failed.isEmpty else { return fail("replied", failed.joined(separator: "; ")) }
+		print("check replied: ok")
 		return true
 	}
 
