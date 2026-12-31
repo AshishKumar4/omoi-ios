@@ -29,6 +29,10 @@ public final class Remote {
 	public private(set) var seen: [String: Double] {
 		didSet { relist() }
 	}
+	/// The time of the answer read here last, by conversation: the computer lists it as unread until it heard so.
+	private var read: [String: Double] = [:]
+	/// The answers up to then need no telling: those from before this app listed the computer, and those it told of.
+	@ObservationIgnored private var toldUpTo = Date.now.timeIntervalSince1970 * 1000
 	/// Replaced whole only through `show(_:)`, which keeps `list` with them.
 	public private(set) var sessions: [HubSession] = [] {
 		didSet {
@@ -199,9 +203,10 @@ public final class Remote {
 	}
 
 	/// Something came of it since the owner last looked: the list's sign says so.
-	public func isNew(_ session: HubSession) -> Bool {
-		listed.contains { $0.pid == Int64(session.pid) && $0.sign == .new }
-	}
+	public func isNew(_ session: HubSession) -> Bool { row(of: session)?.sign == .new }
+
+	/// The session's row in the list.
+	public func row(of session: HubSession) -> Listed? { listed.first { $0.pid == Int64(session.pid) } }
 
 	/// The session of a row of the list.
 	public func session(of row: Listed) -> HubSession? { row.pid.flatMap { list[Int($0)] } }
@@ -215,12 +220,21 @@ public final class Remote {
 		listed = try! OmoiCore.list(computers: [listing])
 	}
 
-	/// The owner looks at it.
+	/// The owner looks at it, and has read what it answered.
 	public func look(at pid: Int) {
-		guard let id = list[current(pid)]?.sessionId else { return }
+		guard let session = list[current(pid)], let id = session.sessionId else { return }
 		seen[id] = Date.now.timeIntervalSince1970 * 1000
 		copy.save(seen: seen)
+		guard let reply = session.reply else { return }
+		read[id] = reply.at
+		show(sessions)
+		Task { try? await ask(.seen(id, reply.at)) }
 	}
+
+	/// The sessions whose answer the owner was not told of yet, the newest first.
+	public var news: [Listed] { listed.filter { $0.section == .replied && $0.since > toldUpTo } }
+	/// The owner was told of the answers up to that time: each is told once.
+	public func told(upTo time: Double) { toldUpTo = max(toldUpTo, time) }
 
 	private func watchDelay() {
 		guard !isCurrent else {
@@ -453,6 +467,12 @@ public final class Remote {
 
 	/// The sessions anew, and `list`, their index by process, with them: the rows of the list are looked up there.
 	func show(_ sessions: [HubSession]) {
+		let sessions = sessions.map { session in
+			guard let id = session.sessionId, let reply = session.reply, reply.at <= read[id] ?? 0 else { return session }
+			var session = session
+			session.reply = nil
+			return session
+		}
 		list = Dictionary(sessions.map { ($0.pid, $0) }, uniquingKeysWith: { _, last in last })
 		self.sessions = sessions
 	}
@@ -627,6 +647,10 @@ public final class Remote {
 				}
 				startedAt = nil
 				deliverReports()
+				// What was read without a connection.
+				for session in next.values {
+					if let id = session.sessionId, let reply = session.reply, reply.at <= read[id] ?? 0 { Task { try? await ask(.seen(id, reply.at)) } }
+				}
 			}
 			for session in open.values {
 				// A session opened before the list came learns its folder now, and whether it takes messages.

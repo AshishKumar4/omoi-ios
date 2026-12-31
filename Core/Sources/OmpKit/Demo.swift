@@ -34,6 +34,16 @@
 		/// The steps an account being added has come to.
 		public func demo(signIn: String, steps: [SignInStep]) { signIns[signIn] = steps }
 
+		/// A session answers the owner now.
+		public func demo(_ pid: Int, replies text: String) {
+			show(sessions.map { session in
+				guard session.pid == pid else { return session }
+				var session = session
+				session.reply = HubSession.Reply(at: Date.now.timeIntervalSince1970 * 1000, text: text)
+				return session
+			})
+		}
+
 		/// A computer that cannot be reached, and why.
 		public func demo(away reason: String) {
 			state = .refused(reason)

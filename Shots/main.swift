@@ -70,7 +70,7 @@ func sizes(_ size: CGSize) -> [(suffix: String, size: CGSize)] {
 @MainActor private func shoot(_ name: String, in folder: URL, size: CGSize, _ make: () -> (Desk, Workspace), then: (NSWindow) -> Void) {
 	for dark in [true, false] {
 		let (desk, workspace) = make()
-		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
+		let host = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent).environment(\.controlActiveState, .key))
 		// The toolbar and the title, as the app's window has them.
 		host.sceneBridgingOptions = [.toolbars, .title]
 		let window = deskWindow(size: size)

@@ -11,6 +11,12 @@ import SwiftUI
 			workspace.open(item(desk, 1))
 			return (desk, workspace)
 		}
+		// A session answered just now, while the owner reads another one.
+		shoot("replied") {
+			let (desk, workspace) = one()
+			desk.computers[0].remote.demo(3, replies: "The best schedule is **cosine with a floor of 0.02**. It beats the linear one by 4 %, and the loss is flat from epoch 30 on. Shall I start the long run with it?")
+			return (desk, workspace)
+		}
 		shoot("text") {
 			let (desk, workspace) = one(state: "text")
 			return (desk, workspace)

@@ -67,7 +67,7 @@ struct HomeStage: View {
 		let terminals: [Line] = remote.features.contains("terminals") ? [.terminals(windows.count)] + windows.map(Line.terminal) : []
 		let drafts: [Line] = remote.draftsForNewSessions.isEmpty ? [] : [.drafts]
 		return section("Needs you", .attention, Attention.all(of: remote).map(Line.attention)) + drafts + [.usage]
-			+ section("Working", .accent, sessions(.working).map(Line.session)) + section("Ready", .quiet, sessions(.ready).map(Line.session)) + terminals
+			+ section("Replied", .accent, sessions(.replied).map(Line.session)) + section("Working", .accent, sessions(.working).map(Line.session)) + section("Ready", .quiet, sessions(.ready).map(Line.session)) + terminals
 	}
 
 	private func sessions(_ section: OmoiCore.Section) -> [HubSession] { remote.listed.filter { $0.section == section }.compactMap(remote.session(of:)) }
@@ -115,7 +115,6 @@ struct HomeStage: View {
 			}
 			.onChange(of: path) { before, now in
 				let (before, now) = (before.compactMap(\.pid), now.compactMap(\.pid))
-				for pid in Set(before + now) { remote.look(at: pid) }
 				for pid in before where !now.contains(pid) { Task { await remote.close(pid) } }
 			}
 			.sheet(item: $question) { QuestionSheet(remote: remote, pid: $0.id) }
@@ -285,7 +284,7 @@ struct HomeStage: View {
 
 	/// A tap opens it; what else can be done is behind a swipe to each side, or a long touch.
 	private func row(_ session: HubSession) -> some View {
-		Button { go(session.pid, agents: false) } label: { SessionRow(session: session, isNew: remote.isNew(session), supervisor: remote.supervisor(of: session)) }
+		Button { go(session.pid, agents: false) } label: { SessionRow(session: session, row: remote.row(of: session), supervisor: remote.supervisor(of: session)) }
 			.buttonStyle(PressDown())
 			.bare()
 			.swipeActions(edge: .trailing, allowsFullSwipe: false) { leave(session) }
@@ -372,15 +371,16 @@ private struct UsageStrip: View {
 /// A session on two lines, three while it works: who, what now, and how far.
 private struct SessionRow: View {
 	let session: HubSession
-	/// It finished since the owner last looked.
-	let isNew: Bool
+	/// As the shared core lists it.
+	let row: Listed?
 	/// What supervises it, by name.
 	let supervisor: String?
 
 	var body: some View {
 		let label = session.label
 		let color = Color.own(label.name)
-		let isWorking = session.status == .working
+		let (isNew, hasReplied) = (row?.sign == .new, row?.section == .replied)
+		let isWorking = session.status == .working && !hasReplied
 		HStack(alignment: .top, spacing: 12) {
 			SessionSign(label: label, size: 42)
 			VStack(alignment: .leading, spacing: 3) {
@@ -390,13 +390,15 @@ private struct SessionRow: View {
 					if let supervisor { SupervisedMark(name: supervisor) }
 					Text(label.topic ?? "").font(.text(13.5)).foregroundStyle(Color.faint)
 					Spacer(minLength: 0)
-					Elapsed(since: session.since).font(.mono(12.5, .semibold)).foregroundStyle(isWorking ? color : .faint).layoutPriority(1)
+					Elapsed(since: row?.since ?? session.since).font(.mono(12.5, .semibold)).foregroundStyle(isWorking ? color : hasReplied ? .accent : .faint).layoutPriority(1)
 				}
 				if isWorking {
 					HStack(alignment: .firstTextBaseline, spacing: 7) {
 						Image(systemName: session.signIcon).font(.system(size: 11, weight: .bold)).foregroundStyle(session.signColor).frame(width: 15)
 						Shimmer { Text(session.line ?? "Working").font(.text(14, .medium)).foregroundStyle(Color.ink) }
 					}
+				} else if hasReplied, let row {
+					Text(row.quiet).font(.text(14)).foregroundStyle(Color.ink).lineLimit(2)
 				} else if let line = session.line { Text(line).font(.text(14)).foregroundStyle(isNew ? Color.ink : .quiet) }
 				// Its agents can go on after its own turn.
 				if isWorking || session.runningAgents > 0 { facts.padding(.top, 3) }
@@ -406,7 +408,7 @@ private struct SessionRow: View {
 		.multilineTextAlignment(.leading)
 		.padding(.horizontal, 12)
 		.padding(.vertical, 10)
-		.background { if isWorking { Color.clear.surface(color, radius: 20) } else { RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card.opacity(0.5)) } }
+		.background { if isWorking || hasReplied { Color.clear.surface(hasReplied ? .accent : color, radius: 20) } else { RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card.opacity(0.5)) } }
 		.contentShape(.rect(cornerRadius: 20))
 		.accessibilityElement(children: .combine)
 		.accessibilityIdentifier("session")

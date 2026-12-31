@@ -53,14 +53,18 @@ struct ChatStage: View {
 			.overlay(alignment: .top) { band }
 			.overlay(alignment: .top) { IslandWings(remote: remote, current: session.pid) { showing = .agents(nil) } }
 			.overlay(alignment: .top) {
-				AttentionBanner(remote: remote, current: session.pid) { item in
-					switch item {
-					case .question(let other): showing = .other(other.pid)
-					case .asks(let other, _), .failed(let other, _): go(other.pid, false)
-					case .signIn: break
+				VStack(spacing: 8) {
+					AttentionBanner(remote: remote, current: session.pid) { item in
+						switch item {
+						case .question(let other): showing = .other(other.pid)
+						case .asks(let other, _), .failed(let other, _): go(other.pid, false)
+						case .signIn: break
+						}
 					}
+					ReplyBanner(remotes: [remote]) { _, other in other.pid == session.pid } open: { _, other in go(other.pid, false) }.padding(.horizontal, 12)
 				}
 			}
+			.background { ReadsReplies(remote: remote, pid: session.pid) }
 			.overlay { if session.turns.isEmpty { if session.isCurrent { fresh } else { ProgressView() } } }
 			.overlay(alignment: .bottom) { footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 } }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }

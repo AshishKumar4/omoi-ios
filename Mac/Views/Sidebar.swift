@@ -31,6 +31,7 @@ struct Sidebar: View {
 					if desk.computers.count > 1, workspace.sidebarComputer == nil { computers }
 					section("Needs you", .attention, lineup.needsYou).id("needs")
 						.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { hasScrolledPastNeeds = !lineup.needsYou.isEmpty && $0 < 8 }
+					section("Replied", .accent, lineup.replied)
 					section("Working", .accent, lineup.working)
 					section("Ready", .quiet, lineup.ready)
 					section("Terminals", .quiet, lineup.terminals)
@@ -463,7 +464,7 @@ struct EntryRow: View {
 							.help(isTerminal ? "Close this terminal on \(entry.computer.name) (Delete). Undo for a few seconds." : "End this session on \(entry.computer.name) (Delete); it can be resumed. Undo for a few seconds.")
 							.accessibilityLabel(isTerminal ? "Close" : "End")
 					} else {
-						Elapsed(since: since).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.faint)
+						Elapsed(since: entry.row.since).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.faint)
 					}
 				}
 				if case .session = entry.kind {
@@ -483,41 +484,25 @@ struct EntryRow: View {
 	}
 
 	@ViewBuilder private var sign: some View {
-		if case .session(let session) = entry.kind {
-			if session.status == .asking {
-				Text("?").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.attention)
-			} else if session.problem != nil {
-				Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(Color.bad)
-			} else if session.status == .working {
-				Pulse(size: 6)
-			} else if isNew {
-				Circle().fill(Color.accent).frame(width: 7, height: 7)
-			}
+		switch entry.row.sign {
+		case .asks: Text("?").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.attention)
+		case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(Color.bad)
+		case .works: Pulse(size: 6)
+		case .new: Circle().fill(Color.accent).frame(width: 7, height: 7)
+		case .nothing: EmptyView()
 		}
 	}
 
-	private var isAsking: Bool { if case .session(let session) = entry.kind { session.status == .asking } else { false } }
-	private var isNew: Bool { if case .session(let session) = entry.kind { entry.computer.remote.isNew(session) } else { false } }
+	private var isAsking: Bool { entry.row.sign == .asks }
+	private var isNew: Bool { entry.row.sign == .new }
+	private var hasReplied: Bool { entry.row.section == .replied }
 
-	private var since: Double {
-		switch entry.kind {
-		case .session(let session): session.since
-		case .terminal(let terminal): terminal.activeAt
-		}
-	}
-
-	/// The question, what it does now, or what it is about.
-	private var line: String {
-		guard case .session(let session) = entry.kind else { return "" }
-		let text: String =
-			if session.status == .asking { session.question?.title ?? session.asks ?? "It waits for an answer" } else if let problem = session.problem { problem } else if session.status == .working {
-				session.line ?? "Working"
-			} else { session.label.topic ?? session.line ?? session.folder }
-		return text
-	}
+	/// The question, the answer, what it does now, or what it is about.
+	private var line: String { entry.row.quiet.isEmpty ? entry.row.place : entry.row.quiet }
 
 	private func ground(_ color: Color) -> Color {
 		if isAsking { return Color.attention.opacity(place == .focused ? 0.26 : 0.13) }
+		if hasReplied, place == .closed { return Color.accent.opacity(isHovered ? 0.16 : 0.1) }
 		switch place {
 		case .focused: return color.opacity(0.2)
 		case .open: return color.opacity(0.1)
@@ -527,11 +512,14 @@ struct EntryRow: View {
 
 	private var accessibilityText: String {
 		var parts = [entry.name]
-		if case .session(let session) = entry.kind {
-			parts.append(session.status == .asking ? "asks" : session.problem != nil ? "stopped" : session.status == .working ? "working" : isNew ? "finished, new" : "ready")
-		} else {
-			parts.append("terminal")
-		}
+		parts.append(
+			switch entry.row.sign {
+			case .asks: "asks"
+			case .failed: "stopped"
+			case .works: "working"
+			case .new: hasReplied ? "replied" : "finished, new"
+			case .nothing: isTerminal ? "terminal" : "ready"
+			})
 		if !line.isEmpty { parts.append(line) }
 		return parts.joined(separator: ", ")
 	}

@@ -1,8 +1,8 @@
 import Foundation
 import OmpKit
 
-/// What the sidebar lists, in its order: what needs the user, what works, what is ready, then the terminals. Keys
-/// count through it in the same order.
+/// What the sidebar lists, in its order: what needs the user, what answered them, what works, what is ready, then the
+/// terminals. Keys count through it in the same order.
 @MainActor struct Lineup {
 	struct Entry: Identifiable {
 		enum Kind {
@@ -12,6 +12,8 @@ import OmpKit
 
 		let computer: Computer
 		let kind: Kind
+		/// The row as the shared core made it: its sign, its quiet line, since when.
+		let row: Listed
 		var item: Item {
 			switch kind {
 			case .session(let session): .session(computer: computer.id, conversation: session.sessionId, pid: session.pid)
@@ -31,11 +33,12 @@ import OmpKit
 	}
 
 	var needsYou: [Entry] = []
+	var replied: [Entry] = []
 	var working: [Entry] = []
 	var ready: [Entry] = []
 	var terminals: [Entry] = []
 
-	var all: [Entry] { needsYou + working + ready + terminals }
+	var all: [Entry] { needsYou + replied + working + ready + terminals }
 
 	/// The core's rows of these computers, by the computers, with the listings they were made of: the lineup is read by
 	/// every view that shows or acts on the list, many times for each change of it, and the list changes with every
@@ -58,9 +61,10 @@ import OmpKit
 			let kind: Entry.Kind? =
 				if row.section == .terminals { computer.remote.terminal(of: row).map { .terminal($0) } } else { computer.remote.session(of: row).map { .session($0) } }
 			guard let kind else { continue }
-			let entry = Entry(computer: computer, kind: kind)
+			let entry = Entry(computer: computer, kind: kind, row: row)
 			switch row.section {
 			case .asks: needsYou.append(entry)
+			case .replied: replied.append(entry)
 			case .working: working.append(entry)
 			case .ready: ready.append(entry)
 			case .terminals: terminals.append(entry)
@@ -68,7 +72,7 @@ import OmpKit
 		}
 		// What was closed and can still be undone is not listed.
 		let shown = { (entry: Entry) in !entry.computer.hidden.contains { entry.matches($0) } }
-		(needsYou, working, ready, terminals) = (needsYou.filter(shown), working.filter(shown), ready.filter(shown), terminals.filter(shown))
+		(needsYou, replied, working, ready, terminals) = (needsYou.filter(shown), replied.filter(shown), working.filter(shown), ready.filter(shown), terminals.filter(shown))
 	}
 
 	/// The entry that shows in the sidebar as this item, also after its session moved to another process.

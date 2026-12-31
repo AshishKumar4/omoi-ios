@@ -99,7 +99,6 @@ enum Place: Codable, Hashable {
 	func show(_ pid: Int) -> Session {
 		let session = remote.session(pid)
 		shown[ObjectIdentifier(session), default: 0] += 1
-		remote.look(at: session.pid)
 		return session
 	}
 
@@ -108,7 +107,6 @@ enum Place: Codable, Hashable {
 		shown[id, default: 1] -= 1
 		guard shown[id] == 0 else { return }
 		shown[id] = nil
-		remote.look(at: session.pid)
 		// A part that takes it meanwhile, as when parts are rearranged, keeps it: it is let go only if none shows it then.
 		Task { [weak self] in
 			guard let self, shown[id] == nil else { return }
@@ -126,6 +124,8 @@ enum Place: Codable, Hashable {
 	private let keeps: Bool
 	/// Sessions and terminals closed with Undo, for every window.
 	let closing = Closing()
+	/// What a notification was clicked for: the window in front opens it.
+	var asked: Item?
 	/// A sidebar row, or a part by its header, on its way to a part of any window: only a part takes it, and only that drag.
 	var dragged: Dragged?
 

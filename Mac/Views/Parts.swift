@@ -368,7 +368,9 @@ private struct OpenSession<Content: View>: View {
 	var body: some View {
 		Group {
 			// Opened as it appears, a frame later; until then the same one as it was left, not an empty part.
-			if let session = session ?? computer.remote.known(pid) { content(session) } else { Color.page }
+			if let session = session ?? computer.remote.known(pid) {
+				content(session).background { ReadsReplies(remote: computer.remote, pid: session.pid) { workspace.preview != nil } }
+			} else { Color.page }
 		}
 		.onAppear { session = computer.show(pid) }
 		.onDisappear {
@@ -418,7 +420,7 @@ private struct Nothing: View {
 
 	var body: some View {
 		let lineup = Lineup(workspace.computers(in: desk))
-		let offered = Array((lineup.needsYou + lineup.working + lineup.ready + lineup.terminals).prefix(6))
+		let offered = Array(lineup.all.prefix(6))
 		VStack(spacing: 18) {
 			OmoiMark().opacity(0.9)
 			if let away = desk.computers.first(where: { if case .away = $0.condition { true } else { false } }), desk.computers.count == 1, case .away(let reason) = away.condition {
