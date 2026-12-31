@@ -391,7 +391,8 @@ private struct SessionRow: View {
 					Text(label.name).font(.text(16.5, .bold)).foregroundStyle(Color.ink)
 					if isNew { Circle().fill(Color.accent).frame(width: 8, height: 8).accessibilityLabel("New") }
 					if let supervisor { SupervisedMark(name: supervisor) }
-					Text(label.topic ?? "").font(.text(13.5)).foregroundStyle(Color.faint)
+					// What it is about gives way first.
+					Text(label.topic ?? "").font(.text(13.5)).foregroundStyle(Color.faint).layoutPriority(-1)
 					Spacer(minLength: 0)
 					Elapsed(since: row?.since ?? session.since).font(.mono(12.5, .semibold)).foregroundStyle(isWorking ? color : hasReplied ? .accent : .faint).layoutPriority(1)
 				}
