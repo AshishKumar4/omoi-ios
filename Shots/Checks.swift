@@ -1376,6 +1376,9 @@ import UniformTypeIdentifiers
 		settle(window)
 		remote.demo(11, written: #"[{"type":"message","id":"meanwhile","timestamp":"2026-12-29T10:05:00Z","message":{"role":"assistant","content":[{"type":"text","text":"\#(String(repeating: "This came while another one showed. ", count: 12))"}]}}]"#)
 		settle(window)
+		// Its views are updated out of sight too, after the list heard of it.
+		remote.demo(11, status: #"{"title":"Fix the retry bug","working":true,"model":{"provider":"anthropic","id":"s","name":"Sonnet 5.6"}}"#)
+		settle(window)
 		turn(to: first, 11)
 		if (list?.documentView?.frame.height ?? 0) < height + 20 { moved.append("what came out of sight was not in the first frame") }
 		if left > 12 { moved.append("with what came out of sight the first drew \(Int(left)) points above its end") }

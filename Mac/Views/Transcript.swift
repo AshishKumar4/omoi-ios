@@ -112,16 +112,14 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var glide: (from: CGFloat, start: ContinuousClock.Instant, timer: Timer)?
 	private var jumped = 0
 	private var isObserving = false
-	/// Out of sight it takes nothing in and moves nothing; back again, it shows all that came since at once.
+	/// Out of sight it takes nothing in and moves nothing; back again, it shows all that came since at once: whatever it
+	/// was told of meanwhile, it asks its session what there is now.
 	fileprivate(set) var isAway = false {
 		didSet {
 			guard isAway != oldValue else { return }
 			guard isAway else {
-				if !isObserving, session != nil {
-					observe()
-					refresh()
-				}
-				return
+				if !isObserving { observe() }
+				return refresh()
 			}
 			keep()
 			stopGlide()

@@ -1,5 +1,6 @@
 import Foundation
 import OmpRpc
+import Synchronization
 import Testing
 
 @testable import OmpKit
@@ -93,5 +94,43 @@ private func listed(_ pid: Int) -> String {
 	let third = remote.session(9)
 	try await until("the third, and the second let go") { remote.freshness(of: third).isLive && remote.open[8] == nil }
 	#expect(remote.open[7] === first && !second.isCurrent)
+	await remote.forget()
+}
+
+/// The user looks at one session after another while those brought up to date ahead still wait for their pages: the
+/// computer lets the app have eight open and refuses the ninth, so the others give way first, and none it looks at is
+/// refused.
+@Test @MainActor func whatIsLookedAtIsNeverRefusedForWhatIsAhead() async throws {
+	let listed = (1...12).map { #"{"pid":\#($0),"sessionId":"\#($0)","project":"/a","status":"idle","since":\#(100 - $0),"runningAgents":0,"controllable":true}"# }.joined(separator: ",")
+	let atOnce = Mutex(Set<Int>())
+	let refused = Mutex<[Int]>([])
+	// As the hub counts them; no session answers its follow.
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[\#(listed)]}"#]) { data in
+		guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let pid = frame["pid"] as? Int else { return [] }
+		return atOnce.withLock { open in
+			switch frame["op"] as? String {
+			case "open" where open.contains(pid): return []
+			case "open" where open.count == 8:
+				refused.withLock { $0.append(pid) }
+				return [#"{"t":"closed","pid":\#(pid)}"#]
+			case "open": open.insert(pid)
+			case "close": open.remove(pid)
+			default: break
+			}
+			return []
+		}
+	}
+	let remote = computer(link)
+	await remote.start()
+	try await until("six ahead") { atOnce.withLock { $0 } == Set(1...6) }
+	var shown = remote.session(8)
+	for pid in 9...12 {
+		let next = remote.session(pid)
+		await remote.close(shown)
+		shown = next
+	}
+	try await until("the one looked at") { atOnce.withLock { $0.contains(12) } }
+	try await until("the others gave way") { atOnce.withLock { $0.count } <= 7 }
+	#expect(refused.withLock { $0 } == [] && remote.open[12] === shown)
 	await remote.forget()
 }
