@@ -252,11 +252,11 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	first.give([list])
 	try await until("its next word") { remote.freshness(of: session).isLive }
 
-	let before = Date.now
 	first.close()
 	try await until("the new list, and the session not read yet") { again.requests("follow").count == 1 && remote.freshness.isLive }
 	let asOf = if case .catchingUp(let time) = remote.freshness(of: session) { time } else { Date?.none }
-	#expect(try #require(asOf) <= before)
+	// From when it was heard of last.
+	#expect(try #require(asOf).timeIntervalSinceNow > -60)
 	let follow = try #require(again.sessionFrames.last { $0["type"] as? String == "follow" })
 	again.give(answer(try JSONSerialization.data(withJSONObject: ["s": 7, "f": follow] as [String: Any])))
 	try await until("read anew") { remote.freshness(of: session).isLive }

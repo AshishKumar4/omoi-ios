@@ -90,6 +90,14 @@ public final class Remote {
 	@ObservationIgnored var screens: [String: Screen] = [:]
 	private var list: [Int: HubSession] = [:]
 	var open: [Int: Session] = [:]
+	/// How many sessions stay followed, those on screen among them. Those shown last stay as they are now while others are
+	/// looked at: opened again, each is there at once with what came meanwhile. The computer lets a client have eight
+	/// open, one of them for a command to another; on a phone each takes of its network and battery.
+	#if os(iOS)
+		@ObservationIgnored var mostFollowed = 4
+	#else
+		@ObservationIgnored var mostFollowed = 7
+	#endif
 	/// Sessions let go lately, with all they hold, the newest last: one opened again shows at once as it was left, and is
 	/// followed from there on, as after a break.
 	@ObservationIgnored private var rested: [Session] = []
@@ -233,13 +241,13 @@ public final class Remote {
 			// It is being followed already, ahead of need until now.
 			session = warmed
 			open[pid] = session
-			Task { await connection.follows(pid, ahead: false) }
 		} else {
 			session = made(pid, list[pid]?.sessionId)
 			open[pid] = session
 			follow(session)
 		}
-		session.isOnScreen = true
+		(session.isOnScreen, session.shownAt) = (true, .now)
+		Task { await looked(at: session) }
 		claimDraft(session)
 		return session
 	}
@@ -310,6 +318,8 @@ public final class Remote {
 	private func warm() {
 		let order: [HubSession.Status: Int] = [.asking: 0, .working: 1, .idle: 2]
 		for listed in sessions.sorted(by: { (order[$0.status]!, -$0.since) < (order[$1.status]!, -$1.since) }).prefix(6) {
+			// As many as the computer lets a client have open at once.
+			guard open.count + warmed.count < 7 else { return }
 			guard open[listed.pid] == nil, warmed[listed.pid] == nil else { continue }
 			if let id = listed.sessionId, open.values.contains(where: { $0.sessionId == id }) { continue }
 			let kept = made(listed.pid, listed.sessionId)
@@ -344,6 +354,9 @@ public final class Remote {
 		if !kept.conversation.state.isSettled, kept.conversation.isCurrent {
 			open[pid] = kept
 			await connection.follows(pid, ahead: false)
+		} else if open.count < mostFollowed, kept.conversation.isCurrent {
+			// It stays as it is now, ahead of need, while there is room.
+			open[pid] = kept
 		} else {
 			await putAway(kept)
 			// One that could not be followed can still have something to send.
@@ -405,7 +418,8 @@ public final class Remote {
 		try result.get()
 	}
 
-	/// The session is not on screen any more. It is followed until what waits to be sent has gone out.
+	/// The session is not on screen any more. It is followed as long as it is among those shown last, and until what waits
+	/// to be sent has gone out.
 	public func close(_ first: Int) async {
 		guard let session = open[current(first)] else { return }
 		await close(session)
@@ -414,14 +428,26 @@ public final class Remote {
 	/// That very session is not on screen any more; another one in its process is not touched.
 	public func close(_ session: Session) async {
 		guard open[session.pid] === session else { return }
-		session.isOnScreen = false
-		await letGo(session)
+		(session.isOnScreen, session.shownAt) = (false, .now)
+		await looked(at: session)
 	}
 
-	private func letGo(_ session: Session) async {
-		guard !session.isOnScreen, session.conversation.state.isSettled, open[session.pid] === session else { return }
-		open[session.pid] = nil
-		await putAway(session)
+	/// The user looks at it now, or does not any more: the computer sends what is on screen first.
+	private func looked(at session: Session) async {
+		await connection.follows(session.pid, ahead: !session.isOnScreen)
+		await letGo()
+	}
+
+	/// Lets go of what is followed for nobody: a session that ended, and of more than stay followed the one shown longest
+	/// ago. One on screen stays, and one with something on its way out.
+	private func letGo() async {
+		while true {
+			let idle = open.values.filter { !$0.isOnScreen && $0.conversation.state.isSettled }
+			let oldest = open.count > mostFollowed ? idle.min { $0.shownAt < $1.shownAt } : nil
+			guard let gone = idle.first(where: \.hasEnded) ?? oldest else { return }
+			open[gone.pid] = nil
+			await putAway(gone)
+		}
 	}
 
 	/// Puts away a session no longer open: it rests with all it holds at once, so that opened again it is this one, and is
@@ -473,12 +499,12 @@ public final class Remote {
 		return session
 	}
 
-	/// A session that is not on screen is let go once nothing of it is on its way out or waits to go.
+	/// A session that is not on screen may be let go once nothing of it is on its way out or waits to go.
 	private func letGoOnceSettled(_ session: Session) {
 		withObservationTracking { _ = session.conversation.state.isSettled } onChange: { [weak self, weak session] in
 			Task { @MainActor in
 				guard let self, let session else { return }
-				if session.conversation.state.isSettled { await self.letGo(session) }
+				if session.conversation.state.isSettled { await self.letGo() }
 				self.letGoOnceSettled(session)
 			}
 		}

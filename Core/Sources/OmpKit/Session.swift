@@ -11,6 +11,8 @@ public final class Session {
 	@ObservationIgnored let platform: SessionPlatform
 	/// It is on screen, and kept open.
 	var isOnScreen = false
+	/// When it was on screen last; one brought up to date ahead of need was not yet.
+	@ObservationIgnored var shownAt = Date.distantPast
 	/// The folder it works in, as the list said: with its process, it names what was written before it knew its
 	/// conversation.
 	var folder: String? {

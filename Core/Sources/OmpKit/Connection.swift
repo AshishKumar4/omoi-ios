@@ -633,11 +633,11 @@ public actor Connection {
 		try await link.send(JSONEncoder().encode(frame))
 	}
 
-	/// The session is followed ahead of need, or looked at now. One open already hears it at once.
+	/// The session is followed ahead of need, or looked at now. Of one open already the computer hears it at once.
 	public func follows(_ pid: Int, ahead isAhead: Bool) async {
 		guard isAhead != ahead.contains(pid) else { return }
 		if isAhead { ahead.insert(pid) } else { ahead.remove(pid) }
-		if channels[pid] == true, !isAhead { try? await send(HubRequest(op: "open", pid: pid)) }
+		if channels[pid] == true { try? await send(HubRequest(op: "open", pid: pid, later: isAhead ? true : nil)) }
 	}
 
 	public func close(_ pid: Int) async {

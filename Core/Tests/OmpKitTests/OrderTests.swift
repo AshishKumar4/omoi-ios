@@ -361,7 +361,8 @@ private let starting = #"{"t":"sessions","sessions":[{"pid":5,"project":"/a","st
 	// Until it is sent or let go, a quit does not lose it, and it counts as not sent.
 	await copy.flush()
 	#expect(copy.startingNotes().map(\.note.pid).sorted() == [5, 6])
-	#expect(await remote.unsent() == 2)
+	let unsent = await remote.unsent()
+	#expect(unsent == 2)
 	// A command of a button is not the draft: its note stays.
 	session.conversation.send("/plan")
 	await session.conversation.caughtUp()

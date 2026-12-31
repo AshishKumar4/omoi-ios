@@ -450,6 +450,7 @@ private final class Links: Sendable {
 @Test @MainActor func aSessionPutAwayStaysOpenUntilItsChangeIsAnswered() async throws {
 	let pc = NumberedPC()
 	let (remote, session, link, _) = try await numberedSession(pc)
+	remote.mostFollowed = 0
 	session.send("old words")
 	try await until("it is taken") { session.outbox.first?.isTaken == true }
 	let number = session.outbox[0].id
