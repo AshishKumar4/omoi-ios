@@ -225,7 +225,15 @@ jobs:
         if: (success() || failure()) && env.ONLY_NUMBERS != 'true' && inputs.version == ''
         run: |
           set -o pipefail
-          cd Core && swift test 2>&1 | grep -vE "^(\[|◇|✔)" | tail -80
+          (cd Core && swift test 2>&1) | tee tests.log | grep -vE "^(\[|◇|✔)" | tail -80
+
+      - name: What the tests say
+        if: failure() && env.ONLY_NUMBERS != 'true' && inputs.version == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-${{ github.sha }}
+          path: tests.log
+          if-no-files-found: ignore
 
       - name: The pictures tool
         id: shots

@@ -255,10 +255,10 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	let before = Date.now
 	first.close()
 	try await until("the new list, and the session not read yet") { again.requests("follow").count == 1 && remote.freshness.isLive }
-	guard case .catchingUp(let asOf?) = remote.freshness(of: session) else { return #expect(Bool(false), "it is not as it was") }
-	#expect(asOf <= before)
+	let asOf = if case .catchingUp(let time) = remote.freshness(of: session) { time } else { Date?.none }
+	#expect(try #require(asOf) <= before)
 	let follow = try #require(again.sessionFrames.last { $0["type"] as? String == "follow" })
-	again.give(answer(try JSONSerialization.data(withJSONObject: ["s": 7, "f": follow])))
+	again.give(answer(try JSONSerialization.data(withJSONObject: ["s": 7, "f": follow] as [String: Any])))
 	try await until("read anew") { remote.freshness(of: session).isLive }
 	await remote.forget()
 }
