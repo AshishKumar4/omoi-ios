@@ -64,6 +64,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	private var surroundings = 0
 	/// The table is asking its delegate now: for the witness of what changes it meanwhile.
 	private var asked = 0
+	/// The rows from the first that changed let go of their views: see `replace`.
+	private var blanks = false
 	private var session: Session?
 	private var environment = EnvironmentValues()
 	private var openAgent: (String) -> Void = { _ in }
@@ -338,41 +340,40 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 		loadOlderInSight()
 	}
 
-	/// What changed in place is shown and measured again where it is. Where rows came or went the table takes all of them
-	/// anew, each with the view it had: taken out and put in one by one, those that move are left at the edges of the sight,
-	/// drawn over the others. The row at the top of the sight stays where it is, unless the reader reads the end.
+	/// What changed in place is shown and measured again where it is. Where rows came or went, those before the first that
+	/// differs stay as they are, views and all, and from there on each row takes what it shows where a row stands: no row
+	/// view changes its row, so none moves. Rows the table took out and put in itself were left at the edges of the sight,
+	/// drawn over the others: its row views move then, and one that leaves the sight goes only once that move is done,
+	/// which the next heights or move of the sight overtook. A list whose first row is another, as one made anew, is taken
+	/// anew whole. The row at the top of the sight stays where it is, unless the reader reads the end.
 	private func apply(_ next: [Item]) {
 		// A list made anew goes back to where the reader was.
 		if let restored, !isFollowing { place = restored }
 		let anchor = holds
 		restored = nil
 		let before = items
-		items = next
-		if before.map(\.id) == next.map(\.id) {
-			let changed = IndexSet(next.indices.filter { before[$0].version != next[$0].version })
-			guard !changed.isEmpty else { return }
-			// Most of what an agent does changes a row that keeps its height: the table hears only of the others.
-			let sight = table.rows(in: contentView.bounds)
-			let resized = changed.filteredIndexSet { row in
-				guard NSLocationInRange(row, sight) || row == items.count - 1 else {
-					showAgain(row)
-					return true
-				}
-				let before = heights[items[row].id]
-				let height = measure(row)
-				return before.map { $0.width != rowWidth || abs($0.height - height) > 0.5 } ?? true
-			}
-			if !resized.isEmpty { still { table.noteHeightOfRows(withIndexesChanged: resized) } }
-		} else {
-			// The text the reader selected in keeps the keys.
-			let holder = (window?.firstResponder as? NSView).flatMap { $0.isDescendant(of: table) ? $0 : nil }
+		// The rows that stand where they stood, as the same rows.
+		let start = zip(before, next).prefix { $0.id == $1.id }.count
+		let isSame = start == before.count && start == next.count
+		// Those of them that show something else.
+		let changed = IndexSet((0..<start).filter { before[$0].version != next[$0].version })
+		if isSame, changed.isEmpty { return }
+		// The text the reader selected in keeps the keys.
+		let holder = (window?.firstResponder as? NSView).flatMap { $0.isDescendant(of: table) ? $0 : nil }
+		if isSame {
+			items = next
+		} else if start == 0 {
+			items = next
 			byItself {
 				table.reloadData()
 				// As high as its rows before the sight goes to one of them, or to the end.
 				table.tile()
 			}
-			if let holder, holder.window != nil, holder.window === window, window?.firstResponder !== holder { window?.makeFirstResponder(holder) }
+		} else {
+			replace(from: start, of: before.count, with: next)
 		}
+		refit(changed)
+		if let holder, holder.window != nil, holder.window === window, window?.firstResponder !== holder { window?.makeFirstResponder(holder) }
 		settle(anchor)
 		measureSight(anchor)
 		followAtEnd()
@@ -380,6 +381,40 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			signposts.endInterval("open", opening, "\(self.items.count) rows")
 			self.opening = nil
 		}
+	}
+
+	/// From `start` on, of the `count` rows there were, each row takes what it shows where a row stands, and its height.
+	/// First the rows there let go of their views: a row's view can be another of these rows' now, which, given it before
+	/// its own turn came, would lose it again then.
+	private func replace(from start: Int, of count: Int, with next: [Item]) {
+		still {
+			blanks = true
+			table.reloadData(forRowIndexes: IndexSet(start..<count), columnIndexes: [0])
+			blanks = false
+			items = next
+			table.noteNumberOfRowsChanged()
+			table.reloadData(forRowIndexes: IndexSet(start..<next.count), columnIndexes: [0])
+			table.noteHeightOfRows(withIndexesChanged: IndexSet(start..<next.count))
+			// As high as its rows before the sight goes to one of them, or to the end.
+			table.tile()
+		}
+	}
+
+	/// Rows that stand where they stood and show something else, shown again where they are. Most of what an agent does
+	/// changes a row that keeps its height: the table hears only of the others.
+	private func refit(_ changed: IndexSet) {
+		guard !changed.isEmpty else { return }
+		let sight = table.rows(in: contentView.bounds)
+		let resized = changed.filteredIndexSet { row in
+			guard NSLocationInRange(row, sight) || row == items.count - 1 else {
+				showAgain(row)
+				return true
+			}
+			let before = heights[items[row].id]
+			let height = measure(row)
+			return before.map { $0.width != rowWidth || abs($0.height - height) > 0.5 } ?? true
+		}
+		if !resized.isEmpty { still { table.noteHeightOfRows(withIndexesChanged: resized) } }
 	}
 
 	/// Every row takes what it shows anew: those the table holds now, the others when it asks for them.
@@ -459,6 +494,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
 	func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+		// A row that lets go of its view, as the rows after a change take theirs.
+		if blanks { return NSView() }
 		asked += 1
 		defer { asked -= 1 }
 		let cell = cell(of: items[row])
@@ -735,6 +772,16 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			override func reloadData() {
 				witness("reload", whileBusy: true)
 				super.reloadData()
+			}
+
+			override func reloadData(forRowIndexes rowIndexes: IndexSet, columnIndexes: IndexSet) {
+				witness("rows reloaded", whileBusy: true)
+				super.reloadData(forRowIndexes: rowIndexes, columnIndexes: columnIndexes)
+			}
+
+			override func noteNumberOfRowsChanged() {
+				witness("rows counted anew", whileBusy: true)
+				super.noteNumberOfRowsChanged()
 			}
 		#else
 			private func witness(_ what: String) {}
