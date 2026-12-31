@@ -200,6 +200,8 @@ public struct HubRequest: Encodable, Sendable {
 	public var prior: String?
 	/// The time of an answer, in epoch milliseconds.
 	public var at: Double?
+	/// Of `open`: the session is followed ahead of need, not looked at; on a slow line it gets what is left.
+	public var later: Bool?
 
 	public static let usage = HubRequest(op: "usage")
 	/// The computer's folders for what is typed: those that begin so, or, after a `/`, that folder and those in it.

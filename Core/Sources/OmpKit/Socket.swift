@@ -13,6 +13,8 @@ public enum LinkError: Error, Equatable {
 	case closed
 	/// No connection came about, with the reason the system gives.
 	case unreachable(String)
+	/// No greeting came in the time the line was given: slow, silent for a while, or away.
+	case late
 }
 
 extension LinkError: LocalizedError {
@@ -23,6 +25,7 @@ extension LinkError: LocalizedError {
 		case .disconnected: "The connection to your PC was lost."
 		case .closed: "The computer closed this session, or has too many open for this app."
 		case .unreachable(let reason): "Your PC did not answer. Is it on, and does omp remote run there? (\(reason))"
+		case .late: "The network to your PC is slow or away. Still trying."
 		}
 	}
 }
@@ -73,7 +76,7 @@ struct Socket: Sendable {
 		}
 	}
 
-	/// Whether the PC answers in time. A connection that does not is closed.
+	/// Whether the PC answers in time.
 	func answers(within seconds: Double) async -> Bool {
 		// A stream, not a continuation: URLSession calls back a second time when the connection ends just then, which
 		// ended the app, and not at all when it had ended before.
@@ -90,7 +93,6 @@ struct Socket: Sendable {
 		defer { limit.cancel() }
 		// Nothing when nobody waits any more, which says nothing about the connection.
 		guard let isAlive = await answers.first(where: { _ in true }) else { return false }
-		if !isAlive { close() }
 		return isAlive
 	}
 
@@ -110,10 +112,10 @@ struct PairedLink: Link {
 
 	/// A socket to the PC, as far as its greeting: before anything proves itself, since the PC lets a newer connection of
 	/// this phone replace the older one.
-	static func reach(_ pc: PairedPC, key: any DeviceKey, configuration: URLSessionConfiguration) async throws -> PairedLink {
+	static func reach(_ pc: PairedPC, key: any DeviceKey, configuration: URLSessionConfiguration, patience: Duration) async throws -> PairedLink {
 		let socket = try Socket(pc.endpoint, configuration: configuration)
 		do {
-			let greeting = try await withTaskCancellationHandler { try await Greeting.first(from: socket) } onCancel: { socket.close() }
+			let greeting = try await withTaskCancellationHandler { try await Greeting.first(from: socket, patience: patience) } onCancel: { socket.close() }
 			guard let nonce = greeting.nonce else { throw LinkError.protocolMismatch }
 			return PairedLink(pc: pc, key: key, socket: socket, nonce: nonce)
 		} catch {
@@ -128,6 +130,8 @@ struct PairedLink: Link {
 	func receive() async throws -> Data { try await socket.receive() }
 	func answers(within seconds: Double) async -> Bool { await socket.answers(within: seconds) }
 	func close() { socket.close() }
+	/// The PC greets before anything is proved.
+	var answersWhenReached: Bool { true }
 }
 
 private final class CertificatePin: NSObject, URLSessionDelegate {

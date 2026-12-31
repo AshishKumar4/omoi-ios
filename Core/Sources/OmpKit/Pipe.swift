@@ -91,8 +91,7 @@
 		}
 
 		/// Whether the hub still answers. Here a process cannot lose its way; over ssh the network can go away without a
-		/// word, so the hub is asked something, and any line from it in time is the answer. One that does not answer is
-		/// closed.
+		/// word, so the hub is asked something, and any line from it in time is the answer.
 		public func answers(within seconds: Double) async -> Bool {
 			guard process.isRunning else { return false }
 			guard command.isSSH else { return true }
@@ -104,7 +103,6 @@
 				if state.withLock({ $0.heard > asked }) { return true }
 				try? await Task.sleep(for: .milliseconds(50))
 			}
-			close()
 			return false
 		}
 
