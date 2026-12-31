@@ -1428,7 +1428,12 @@ import UniformTypeIdentifiers
 				}
 			}
 			guard inked > 500 else { return fail("light", "\(what) drew only \(inked) points") }
-			if other > inked / 200 { return fail("light", "\(what) kept the colors of the dark in \(other) of \(inked) points") }
+			if other > inked / 200 {
+				for (picture, name) in [(turned, "light-turned"), (fresh, "light-fresh")] {
+					try? picture.representation(using: .png, properties: [:])?.write(to: (Run.folder ?? .temporaryDirectory).appending(path: "\(name).png"))
+				}
+				return fail("light", "\(what) is not as one opened in the light in \(other) points, of \(inked) drawn")
+			}
 		}
 		print("check light: ok")
 		return true
