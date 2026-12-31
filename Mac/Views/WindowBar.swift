@@ -96,10 +96,12 @@ private struct WindowTitle: NSViewRepresentable {
 }
 
 /// The window's toolbar, the system's own: the sidebar, Back and Forward, and for what the part with the keyboard shows,
-/// its conversation or terminal, a split, find, its facts and controls, and Stop while it works. Each says its key.
+/// its conversation or terminal, a split, find, its facts and controls. Each says its key.
 ///
 /// It reads nothing that changes, and always has the same items: macOS takes the whole bar apart and builds it anew
-/// when its content is made anew. Each item reads what it shows itself, and shows nothing where there is nothing.
+/// when its content is made anew. Each item reads what it shows itself, and shows nothing where there is nothing. The
+/// split, find and the inspector are one item of controls, not a group of items: SwiftUI made the group's items anew
+/// at each switch to another conversation, and the bar laid them out anew, a fifth of a switch.
 struct DeskToolbar: ToolbarContent {
 	let desk: Desk
 	let workspace: Workspace
@@ -117,11 +119,13 @@ struct DeskToolbar: ToolbarContent {
 			.sharedBackgroundVisibility(.hidden)
 		ToolbarItem(placement: .primaryAction) { ShownPicker(workspace: workspace, bar: bar) }
 			.sharedBackgroundVisibility(.hidden)
-		ToolbarItemGroup(placement: .primaryAction) {
-			SplitMenu(workspace: workspace)
-			Button { workspace.isFinding = true } label: { Label("Go to", systemImage: "magnifyingglass") }
-				.help("Find and go to anything (⌘K)")
-			InspectorButton(workspace: workspace, bar: bar)
+		ToolbarItem(placement: .primaryAction) {
+			ControlGroup {
+				SplitMenu(workspace: workspace)
+				Button { workspace.isFinding = true } label: { Label("Go to", systemImage: "magnifyingglass") }
+					.help("Find and go to anything (⌘K)")
+				InspectorButton(workspace: workspace, bar: bar)
+			}
 		}
 	}
 }
