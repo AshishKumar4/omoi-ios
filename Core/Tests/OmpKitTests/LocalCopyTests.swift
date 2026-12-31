@@ -19,7 +19,7 @@ private func conversation(waiting: [String] = [], words: [String] = []) -> Data 
 	defer { copy.remove() }
 	let list = #"[{"pid":7,"sessionId":"s","project":"/a/b","status":"idle","line":"Done.","since":1798420925405,"runningAgents":0,"controllable":true}]"#
 	let sessions = try JSONDecoder().decode([HubSession].self, from: Data(list.utf8))
-	copy.save(sessions)
+	copy.save(sessions: Data(list.utf8))
 	let kept = conversation(waiting: ["later"])
 	try await copy.save(kept, of: "s")
 	#expect(copy.sessions() == sessions)

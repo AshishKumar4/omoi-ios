@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), everyOneIsListed()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -198,6 +198,83 @@ import UniformTypeIdentifiers
 		_ = desk
 		guard failed.isEmpty else { return fail("computer", failed.joined(separator: "; ")) }
 		print("check computer: ok")
+		return true
+	}
+
+	/// Every session and terminal of a computer stands in the sidebar exactly once, drawn, in the section the shared core
+	/// lists it in; a window a session runs in is that session. For the made-up computer of the pictures, and for one over
+	/// the wire whose sessions ask, fail, work, rest, are unread and are supervised; also after one of them is resumed in
+	/// another process, and after one ends.
+	private static func everyOneIsListed() -> Bool {
+		var failed: [String] = []
+		/// What the sidebar of `desk` shows of its one computer, against what that computer has.
+		func compare(_ what: String, _ desk: Desk, _ workspace: Workspace, _ window: NSWindow) {
+			settle(window)
+			guard let computer = desk.computers.first else { return failed.append("\(what): no computer") }
+			let remote = computer.remote
+			let lineup = Lineup(workspace.computers(in: desk))
+			let sections: [(OmoiCore.Section, [Lineup.Entry])] = [(.asks, lineup.needsYou), (.working, lineup.working), (.ready, lineup.ready), (.terminals, lineup.terminals)]
+			let shown = sections.flatMap { section, entries in entries.map { (section: section, item: $0.item) } }
+			let ttys = Set(remote.sessions.compactMap(\.tty))
+			var had: [(name: String, item: Item, section: OmoiCore.Section?)] = remote.sessions.map { session in
+				("session \(session.pid)", .session(computer: computer.id, conversation: session.sessionId, pid: session.pid), remote.listed.first { $0.pid == Int64(session.pid) }?.section)
+			}
+			had += remote.terminals.filter { !$0.panes.contains { ttys.contains($0.tty) } }.map { ("window \($0.id)", .terminal(computer: computer.id, id: $0.id), .terminals) }
+			if remote.sessions.isEmpty { failed.append("\(what): the computer has no sessions") }
+			for (name, item, section) in had {
+				let places = shown.filter { $0.item == item }
+				if places.count != 1 {
+					failed.append("\(what): \(name) stands \(places.count) times")
+				} else if places[0].section != section {
+					failed.append("\(what): \(name) under \(places[0].section), the core lists it \(section.map { "under \($0)" } ?? "nowhere")")
+				}
+				if workspace.rows[item] == nil { failed.append("\(what): \(name) is not drawn") }
+			}
+			if shown.count != had.count { failed.append("\(what): \(shown.count) rows for \(had.count) sessions and windows") }
+		}
+		func open(_ computer: Computer) -> (Desk, Workspace, NSWindow) {
+			let (desk, workspace) = (Desk(computers: [computer]), Workspace())
+			let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 1000), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+			window.contentView = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
+			return (desk, workspace, window)
+		}
+
+		let (madeUp, madeUpWorkspace, madeUpWindow) = open(Computer(.here, remote: Demo.remote("home")))
+		compare("made up", madeUp, madeUpWorkspace, madeUpWindow)
+		madeUpWindow.close()
+
+		let link = Scripted.link(conversations: true)
+		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { link })
+		Task { await remote.start() }
+		let (desk, workspace, window) = open(Computer(.here, remote: remote))
+		defer { window.close() }
+		settle(window)
+		let now = Date.now.timeIntervalSince1970 * 1000
+		/// A session as the computer lists it; by default its conversation and terminal are its own.
+		func session(_ pid: Int, of conversation: String? = nil, in tty: Int? = nil, _ status: String, _ more: String = "", since minutes: Double) -> String {
+			#"{"pid":\#(pid),"sessionId":"\#(conversation ?? "s\(pid)")","name":"part\#(pid)","tty":"/dev/pts/\#(tty ?? pid)","project":"/home/a/shop","status":"\#(status)","since":\#(now - minutes * 60_000),"runningAgents":0,"controllable":true\#(more)}"#
+		}
+		let sessions = [
+			session(11, "working", #","doing":"bash","line":"bun test payments""#, since: 2),
+			session(12, "asking", #","asks":"Which account pays?""#, since: 5),
+			session(13, "idle", #","problem":"The sign-in expired.""#, since: 9),
+			session(14, "idle", #","line":"Done long ago.""#, since: 300),
+			session(15, "idle", #","line":"Done just now.""#, since: 1),
+			session(16, "idle", #","supervisedBy":"s11","line":"Renamed the module.""#, since: 20),
+		]
+		link.push(#"{"t":"sessions","sessions":[\#(sessions.joined(separator: ","))]}"#)
+		settle(window)
+		// The owner read one long ago; the one done just now is unread.
+		remote.look(at: 14)
+		compare("over the wire", desk, workspace, window)
+		// 11 goes on in another process, in the same window (@3); then 12 ends.
+		link.push(#"{"t":"sessions","changed":[\#(session(21, of: "s11", in: 11, "working", #","line":"bun test payments""#, since: 0.1))],"gone":[11]}"#)
+		compare("resumed elsewhere", desk, workspace, window)
+		link.push(#"{"t":"sessions","gone":[12]}"#)
+		compare("one ended", desk, workspace, window)
+		if remote.sessions.map(\.pid).sorted() != [13, 14, 15, 16, 21] { failed.append("the computer has \(remote.sessions.map(\.pid).sorted())") }
+		guard failed.isEmpty else { return fail("listed", failed.joined(separator: "; ")) }
+		print("check listed: ok")
 		return true
 	}
 
