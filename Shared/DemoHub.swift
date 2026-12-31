@@ -19,10 +19,11 @@
 		private let first: [String]
 		/// The steps of each pane's screen, with `VIEW` for the name of the view.
 		private let screens: [String: [String]]
+		/// Whether its sessions answer a follow, each with a conversation "s" and its process, empty so far.
+		private let follows: Bool
 
-		init(first: [String], screens: [String: [String]]) {
-			self.first = first
-			self.screens = screens
+		init(first: [String], screens: [String: [String]], follows: Bool = false) {
+			(self.first, self.screens, self.follows) = (first, screens, follows)
 		}
 
 		func open() async throws {
@@ -69,6 +70,8 @@
 			} else if let id = frame["id"] as? String {
 				let data = frame["op"] as? String == "terminal" && frame["do"] as? String == "bindings" ? Scripted.bindings : "{}"
 				answers.append(Data(#"{"t":"result","id":"\#(id)","data":\#(data)}"#.utf8))
+			} else if follows, let pid = frame["s"] as? Int, let command = frame["f"] as? [String: Any], command["type"] as? String == "follow", let id = command["id"] as? String {
+				answers.append(Data(#"{"s":\#(pid),"f":{"type":"response","id":"\#(id)","command":"follow","success":true,"data":{"entries":[],"reset":true,"hasMore":false,"status":{"sessionId":"s\#(pid)"}}}}"#.utf8))
 			}
 			let isHeld = held.withLock { held in
 				guard let op = frame["op"] as? String, held.ops.contains(op) else { return false }
@@ -132,7 +135,8 @@
 
 		/// - Parameters:
 		///   - phone: with a window started on a phone as well, which takes the phone's size.
-		///   - conversations: its sessions tell their conversations, "s" and their process each: one let go is known again.
+		///   - conversations: its sessions tell their conversations, "s" and their process each, and can be followed: one let go is
+		///     known again.
 		static func link(phone: Bool = false, conversations: Bool = false) -> ScriptedLink {
 			let now = Date.now.timeIntervalSince1970 * 1000
 			let sessions = """
@@ -147,7 +151,7 @@
 				"""
 			let ready = #"{"t":"ready","name":"studio","v":1,"features":["terminals"],"home":"/home/a"}"#
 			let listed = conversations ? sessions.replacing(/"pid":(\d+)/) { "\($0.output.0),\"sessionId\":\"s\($0.output.1)\"" } : sessions
-			return ScriptedLink(first: [ready, listed, terminals], screens: ["%1": log(), "%2": shell(), "%3": top(), "%11": shell(), "%4": phoneShell()])
+			return ScriptedLink(first: [ready, listed, terminals], screens: ["%1": log(), "%2": shell(), "%3": top(), "%11": shell(), "%4": phoneShell()], follows: conversations)
 		}
 
 		/// A log as journalctl writes it: times, a service in its color, and what went wrong in yellow.

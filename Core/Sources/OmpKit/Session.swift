@@ -40,8 +40,8 @@ public final class Session {
 	public var hasEnded: Bool { conversation.state.hasEnded }
 	/// When it was current last, where that is known.
 	public internal(set) var asOf: Date?
-	/// It shows what was written up to `time`, as far as its entries tell when that was.
-	public func shows(upTo time: Date) -> Bool { turns.last { $0.endedAt != nil }?.endedAt.map { $0 >= time } ?? true }
+	/// It shows an answer of `time`, or a later one, as far as its entries tell when that was.
+	public func shows(upTo time: Date) -> Bool { turns.last { $0.endedAt != nil }?.endedAt.map { $0 >= time } ?? false }
 	/// What shows is what is now, as far as the computer told.
 	var showsNow: Bool { conversation.showsNow }
 	/// The computer answered from the session's file and asks the session meanwhile (CONTRACT 3d): the conversation

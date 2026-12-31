@@ -303,15 +303,25 @@ import UniformTypeIdentifiers
 			link.push(#"{"t":"sessions","changed":[{"pid":\#(pid),"sessionId":"s\#(pid)","name":"part\#(pid)","project":"/home/a/shop","status":"\#(status)","since":\#(start),"runningAgents":0,"controllable":true\#(reply)}]}"#)
 			settle(window)
 		}
+		/// The answer itself, as a session tells it.
+		func write(_ pid: Int, answered seconds: Double) {
+			let at = Date(timeIntervalSince1970: start / 1000 + seconds).formatted(.iso8601)
+			link.push(#"{"s":\#(pid),"f":{"type":"entry","entry":{"type":"message","id":"answer\#(seconds)","timestamp":"\#(at)","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"**Done.** Two files changed."}]}}}}"#)
+		}
 		func told() -> [String] {
 			link.sent.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.filter { $0["op"] as? String == "seen" }.map { "\($0["sessionId"] ?? "")+\(Int((($0["at"] as? Double) ?? 0) - start) / 1000)" }
 		}
 		func replied() -> [Int] { Lineup([computer]).replied.compactMap { if case .session(let session) = $0.kind { session.pid } else { nil } } }
 
-		// The one that shows answers: read as it comes.
+		// The one that shows answers: the list can tell of it before a slow line has brought it. It is read once it shows.
 		list(11, "idle", answered: 100)
+		if !told().isEmpty { failed.append("read before it showed: \(told())") }
+		write(11, answered: 101)
+		settle(window)
+		settle(window)
 		if told() != ["s11+100"] || !replied().isEmpty { failed.append("the one that shows: told \(told()), listed \(replied())") }
 		// Another one does, while it works on: listed first, and told.
+		write(12, answered: 201)
 		list(12, "working", answered: 200)
 		if replied() != [12] || Lineup([computer]).all.first?.item != .session(computer: computer.id, conversation: "s12", pid: 12) { failed.append("the other one is not first: \(replied())") }
 		if !remote.news.isEmpty { failed.append("the window did not tell it") }

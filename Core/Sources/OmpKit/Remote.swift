@@ -91,7 +91,7 @@ public final class Remote {
 	private var list: [Int: HubSession] = [:]
 	var open: [Int: Session] = [:]
 	/// How many sessions are followed at once, for whatever reason. The computer lets a client have eight open: one is left
-	/// for a command to a session nobody follows.
+	/// for a command to a session nobody follows; more such commands at a time make room for themselves.
 	private static let mostAtOnce = 7
 	/// How many of them stay followed, those on screen among them. Those shown last stay as they are now while others are
 	/// looked at: opened again, each is there at once with what came meanwhile. On a phone each takes of its network and
@@ -125,6 +125,8 @@ public final class Remote {
 	@ObservationIgnored private var reporting: Task<Void, Never>?
 	/// The sessions brought up to date right now, by their processes.
 	@ObservationIgnored private var warmed: [Int: Session] = [:]
+	/// The processes a command the user waits for runs in, each once for each command: none gives way before its answer.
+	@ObservationIgnored private var commanded: [Int] = []
 	/// The copies of conversations with something kept to send that no session sends yet. Each goes out once its
 	/// session is in the list, whenever that is, whether it is warmed or not.
 	@ObservationIgnored private var waiting: Set<String> = []
@@ -415,12 +417,16 @@ public final class Remote {
 		// connection yet, before its follow went or after a reconnect, and the PC drops what comes for a session not
 		// open. An open session takes it as nothing. It is closed after only if nothing followed it before or after.
 		let wasFollowed = isFollowed()
+		commanded.append(pid)
+		await letGo()
 		let result: Result<Void, any Error>
 		do {
 			_ = try await connection.call(command, in: pid, opens: true)
 			result = .success(())
 		} catch { result = .failure(error) }
+		if let at = commanded.firstIndex(of: pid) { commanded.remove(at: at) }
 		if !wasFollowed, !isFollowed() { await connection.close(pid) }
+		await letGo()
 		try result.get()
 	}
 
@@ -444,8 +450,11 @@ public final class Remote {
 		await letGo()
 	}
 
-	/// Nobody looks at it, and nothing of it is on its way out or waits to go.
-	private func mayGo(_ session: Session) -> Bool { !session.isOnScreen && session.conversation.state.isSettled }
+	/// How many sessions are open for a command alone.
+	private var commandedAlone: Int { Set(commanded).subtracting(followed.map(\.pid)).count }
+
+	/// Nobody looks at it, nothing of it is on its way out or waits to go, and no command waits for its answer.
+	private func mayGo(_ session: Session) -> Bool { !session.isOnScreen && session.conversation.state.isSettled && !commanded.contains(session.pid) }
 
 	/// Lets go of what is followed for nobody: a session that ended, and of more than stay followed the one shown longest
 	/// ago. Of more than the computer lets a client have, one being brought up to date ahead of need gives way as well.
@@ -453,7 +462,7 @@ public final class Remote {
 		func shownLongestAgo(_ sessions: [Session]) -> Session? { sessions.filter(mayGo).min { $0.shownAt < $1.shownAt } }
 		while let gone = open.values.first(where: { $0.hasEnded && mayGo($0) })
 			?? (open.count > mostFollowed ? shownLongestAgo(Array(open.values)) : nil)
-			?? (followed.count > Self.mostAtOnce ? shownLongestAgo(followed) : nil)
+			?? (followed.count + max(0, commandedAlone - 1) > Self.mostAtOnce ? shownLongestAgo(followed) : nil)
 		{
 			(open[gone.pid], warmed[gone.pid]) = (nil, nil)
 			await putAway(gone)
@@ -526,7 +535,7 @@ public final class Remote {
 	private func claimDraft(_ session: Session) {
 		guard let folder = session.folder, let at = notes.firstIndex(where: { Int($0.pid) == session.pid && $0.folder == folder }) else { return }
 		let note = notes.remove(at: at)
-		if let bytes = noted.removeValue(forKey: note.pid) { _ = session.conversation.restore(bytes) }
+		if let bytes = noted.removeValue(forKey: note.pid) { session.conversation.restore(bytes) }
 	}
 
 	/// Drafts of before a restart whose session is not in the list any more: each can start a new session in its folder.

@@ -50,7 +50,7 @@ private func listed(_ pid: Int) -> String {
 	let session = remote.session(7)
 	try await until("the conversation") { session.isCurrent && session.entries.count == 100 }
 	await remote.close(session)
-	#expect(!session.isCurrent)
+	try await until("it is let go") { !session.isCurrent }
 	let asked = link.requests("follow").count
 
 	let again = remote.session(7)
