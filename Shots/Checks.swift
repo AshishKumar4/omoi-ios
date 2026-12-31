@@ -1307,7 +1307,8 @@ import UniformTypeIdentifiers
 
 	/// Back and forth between two long conversations, ten times: each shows as it was left from the first frame it draws,
 	/// one read at its end at its end, the other with the row under the eye where it was; the computer sending a
-	/// conversation again with the same rows, as its snapshot does after the kept copy showed, moves nothing.
+	/// conversation again with the same rows, as its snapshot does after the kept copy showed, moves nothing. What an agent
+	/// wrote out of sight is there from the first frame too.
 	private static func switchingShowsItAsLeft() -> Bool {
 		let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link(conversations: true) })
 		func said(_ prefix: String) -> String {
@@ -1368,6 +1369,19 @@ import UniformTypeIdentifiers
 			settle(window)
 			if let now = list?.offset(of: row), let place, abs(now - place) > 1 { moved.append("round \(round): the second moved \(Int(now - place)) points after it drew") }
 		}
+		turn(to: first, 11)
+		settle(window)
+		let height = list?.documentView?.frame.height ?? 0
+		turn(to: second, 12)
+		settle(window)
+		remote.demo(11, written: #"[{"type":"message","id":"meanwhile","timestamp":"2026-12-29T10:05:00Z","message":{"role":"assistant","content":[{"type":"text","text":"\#(String(repeating: "This came while another one showed. ", count: 12))"}]}}]"#)
+		settle(window)
+		turn(to: first, 11)
+		if (list?.documentView?.frame.height ?? 0) < height + 20 { moved.append("what came out of sight was not in the first frame") }
+		if left > 12 { moved.append("with what came out of sight the first drew \(Int(left)) points above its end") }
+		settle(window)
+		turn(to: second, 12)
+		settle(window)
 		// Left ones stay in the window, hidden, each once, and take nothing in.
 		let lists = host.descendants(TranscriptView.self)
 		if lists.contains(where: { $0.isAway != $0.isHiddenOrHasHiddenAncestor }) { moved.append("a list out of sight goes on, or the one in sight waits") }
