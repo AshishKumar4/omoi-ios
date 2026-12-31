@@ -78,7 +78,7 @@ struct ConversationPane: View {
 	}
 
 	/// What dictation spells as it is written: the names of this computer's sessions, folders and models.
-	private var names: [String] { Set(computer.remote.sessions.flatMap { [$0.label.name, $0.folder, $0.model].compactMap(\.self) }).sorted() }
+	private func names() -> [String] { Set(computer.remote.sessions.flatMap { [$0.label.name, $0.folder, $0.model].compactMap(\.self) }).sorted() }
 
 	private var fresh: some View {
 		VStack(spacing: 12) {

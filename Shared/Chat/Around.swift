@@ -39,18 +39,34 @@ struct LiveTail: View {
 		return session.turns.last?.awaitsResult != true
 	}
 
+	/// Below each of its parts, as between the rows.
+	private static let gap: CGFloat = 13
+
 	var body: some View {
-		if let reply = session.reply { LiveReply(reply: reply) }
-		if session.status.compacting == true { Shimmer { Label("Compacting the context", systemImage: "arrow.down.right.and.arrow.up.left").font(.text(14, .medium)) } } else if isWaiting {
-			Shimmer { Label("Thinking", systemImage: "sparkles").font(.text(14, .medium)).foregroundStyle(Color.of(.magenta2)) }
+		let isCompacting = session.status.compacting == true
+		let sweeps = isCompacting || isWaiting
+		VStack(alignment: .leading, spacing: 0) {
+			Group { if let reply = session.reply { LiveReply(reply: reply) } }.padding(.bottom, Self.gap)
+			// There all the while, and without height until it says something: an agent's steps turn it on and off.
+			Shimmer(isOn: sweeps) {
+				Label(isCompacting ? "Compacting the context" : "Thinking", systemImage: isCompacting ? "arrow.down.right.and.arrow.up.left" : "sparkles")
+					.font(.text(14, .medium))
+					.foregroundStyle(isCompacting ? AnyShapeStyle(.foreground) : AnyShapeStyle(Color.of(.magenta2)))
+			}
+			.frame(height: sweeps ? nil : 0, alignment: .top)
+			.clipped()
+			.padding(.bottom, sweeps ? Self.gap : 0)
+			.accessibilityHidden(!sweeps)
+			Group {
+				ForEach(session.notices.suffix(1)) { notice in
+					Label(notice.text, systemImage: notice.isProblem ? "exclamationmark.triangle.fill" : "info.circle.fill").font(.text(13.5)).foregroundStyle(notice.isProblem ? Color.attention : .quiet).lineLimit(3)
+				}
+				ForEach(session.outbox) { PendingView(message: $0, session: session) }
+			}
+			.padding(.bottom, Self.gap)
 		}
-		ForEach(session.notices.suffix(1)) { notice in
-			Label(notice.text, systemImage: notice.isProblem ? "exclamationmark.triangle.fill" : "info.circle.fill").font(.text(13.5)).foregroundStyle(notice.isProblem ? Color.attention : .quiet).lineLimit(3)
-		}
-		ForEach(session.outbox) { PendingView(message: $0, session: session) }
-		Color.clear.frame(height: 0)
-			// A tap in the hand with every few words.
-			.sensoryFeedback(trigger: said) { before, now in now > before && isAtEnd ? .impact(flexibility: .soft, intensity: 0.35) : nil }
+		// A tap in the hand with every few words.
+		.sensoryFeedback(trigger: said) { before, now in now > before && isAtEnd ? .impact(flexibility: .soft, intensity: 0.35) : nil }
 	}
 }
 
@@ -127,7 +143,7 @@ struct RetryBanner: View {
 		HStack(spacing: 10) {
 			IconTile(icon: "arrow.clockwise", color: .attention, isRunning: true)
 			VStack(alignment: .leading, spacing: 1) {
-				Ticking { [at = retry.at] now in
+				Ticking(of: retry.at) { [at = retry.at] now in
 					let left = max(0, Int(at / 1000 - now.timeIntervalSince1970))
 					return left > 0 ? "Trying again in \(Clock.span(left))" : "Trying again"
 				}

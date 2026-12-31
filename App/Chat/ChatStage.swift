@@ -39,7 +39,7 @@ struct ChatStage: View {
 	private var isWorking: Bool { session.status.working == true }
 	private var canWrite: Bool { !session.hasEnded && row?.controllable != false }
 	/// What one talks about here: sessions, folders and models.
-	private var names: Set<String> { Set(remote.sessions.flatMap { [$0.label.name, $0.folder, $0.model].compactMap(\.self) }) }
+	private func names() -> [String] { Set(remote.sessions.flatMap { [$0.label.name, $0.folder, $0.model].compactMap(\.self) }).sorted() }
 	/// The list knows the name of the window; the session knows its newest title first.
 	private var label: OmpKit.Title { OmpKit.Title(session.status.title ?? row?.title, name: row?.name, folder: row?.folder ?? "Session") }
 
@@ -167,7 +167,7 @@ struct ChatStage: View {
 			} else {
 				Dock(session: session) { showing = $0 }
 				if row?.question != nil { Button("Answer the question") { showing = .question }.buttonStyle(ProminentButton()) }
-				Composer(session: session, names: names.sorted(), isWriting: $isWriting, stop: stop, kept: $kept, keptPictures: $keptPictures)
+				Composer(session: session, names: names, isWriting: $isWriting, stop: stop, kept: $kept, keptPictures: $keptPictures)
 			}
 		}
 		.padding(.horizontal, isWriting ? 10 : 14)

@@ -8,20 +8,27 @@ extension Animation {
 /// Muted text with a light that sweeps over it while something happens. Core Animation moves the light: the text is drawn
 /// once, and nothing is drawn again for the light.
 struct Shimmer<Content: View>: View {
-	var active = true
+	/// Off, the content stands as it is. A light that swept once stays, unseen, for the next time: each step of an agent
+	/// turns some on and off, and to make their views anew took longer than all else the step changed.
+	var isOn = true
 	@ViewBuilder let content: Content
+	@State private var swept = false
 	@Environment(\.accessibilityReduceMotion) private var still
 	@Environment(\.font) private var font
 	@Environment(\.lineLimit) private var lineLimit
 
 	var body: some View {
-		if active, !still {
-			// What the light shows is the same text, set as the one below it.
-			let lit = AnyView(content.font(font).lineLimit(lineLimit))
-			content.opacity(0.55).overlay { Loop { SweepView(lit) } update: { $0.show(lit) } }
-		} else {
-			content.opacity(active ? 0.85 : 0.6)
-		}
+		let sweeps = isOn && !still
+		content
+			.opacity(sweeps ? 0.55 : isOn ? 0.85 : 1)
+			.overlay {
+				if sweeps || swept {
+					// What the light shows is the same text, set as the one below it.
+					let lit = AnyView(content.font(font).lineLimit(lineLimit))
+					Loop { SweepView(lit) } update: { $0.show(sweeps ? lit : nil) }
+				}
+			}
+			.onChange(of: sweeps, initial: true) { if sweeps { swept = true } }
 	}
 }
 
@@ -234,7 +241,7 @@ struct Elapsed: View {
 	let since: Double
 
 	var body: some View {
-		Ticking { [since] in Self.text(max(0, Int($0.timeIntervalSince1970 - since / 1000))) }
+		Ticking(of: since) { [since] in Self.text(max(0, Int($0.timeIntervalSince1970 - since / 1000))) }
 	}
 
 	static func text(_ seconds: Int) -> String {
@@ -247,12 +254,27 @@ struct Elapsed: View {
 	}
 }
 
-/// 38s, 4:12, 1:02:09.
+/// 38s, 4:12, 1:02:09; once it is over, how long it took.
 struct Clock: View {
-	let since: Date
+	enum Time: Hashable {
+		case since(Date)
+		/// In seconds.
+		case took(Int)
+	}
+
+	let time: Time
+
+	init(_ time: Time) { self.time = time }
+
+	private var isOver: Bool { if case .took = time { true } else { false } }
 
 	var body: some View {
-		Ticking { [since] in Self.text(max(0, Int($0.timeIntervalSince(since)))) }
+		Ticking(of: time, isOn: !isOver) { [time] now in
+			switch time {
+			case .since(let start): Self.text(max(0, Int(now.timeIntervalSince(start))))
+			case .took(let seconds): Self.span(seconds)
+			}
+		}
 	}
 
 	static func text(_ seconds: Int) -> String {
