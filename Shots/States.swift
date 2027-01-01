@@ -139,6 +139,12 @@ import SwiftUI
 			workspace.open(.session(computer: desk.computers[0].id, conversation: "gone", pid: 99))
 			return (desk, workspace)
 		}
+		shoot("stopped") {
+			let (desk, workspace) = one()
+			Demo.stopped(in: desk.computers[0].remote)
+			workspace.open(item(desk, 3))
+			return (desk, workspace)
+		}
 		shoot("nothing") {
 			let desk = Desk(computers: [computer(.here, "chat")])
 			return (desk, Workspace())

@@ -78,6 +78,7 @@ struct Dock: View {
 		let done = tasks.count { $0.status == .completed || $0.status == .abandoned }
 		let changes = session.turns.last?.changes ?? []
 		VStack(spacing: 7) {
+			if let problem = status.problem { StoppedBanner(problem: problem) }
 			if let retry = status.retry { RetryBanner(retry: retry) }
 			// Every message in line once, in order, by its number where it has one: a row and its field stay with their message.
 			// A message of this app's waits in its place in the conversation, where it is changed and taken back, and one the
@@ -122,6 +123,25 @@ struct Dock: View {
 		Button(action: action) { HStack(spacing: 8) { content() }.padding(.horizontal, 12).frame(height: 36).glassEffect(.regular.tint(.page.opacity(0.6)).interactive(), in: .capsule) }
 			.buttonStyle(.plain)
 			.accessibilityLabel(label)
+	}
+}
+
+/// Another agent's program does not run now, and why.
+struct StoppedBanner: View {
+	let problem: String
+
+	var body: some View {
+		HStack(alignment: .top, spacing: 10) {
+			IconTile(icon: "exclamationmark.triangle.fill", color: .bad)
+			VStack(alignment: .leading, spacing: 1) {
+				Text("The agent is not running").font(.text(14, .semibold))
+				Text(problem).font(.text(12.5)).foregroundStyle(Color.quiet).lineLimit(4).textSelection(.enabled)
+			}
+			Spacer(minLength: 0)
+		}
+		.padding(10)
+		.glassEffect(.regular.tint(.page.opacity(0.7)), in: .rect(cornerRadius: 17))
+		.accessibilityElement(children: .combine)
 	}
 }
 

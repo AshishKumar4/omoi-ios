@@ -16,6 +16,12 @@
 			remote.demo(2, written: "[\(String(decoding: try! JSONSerialization.data(withJSONObject: message), as: UTF8.self))]")
 		}
 
+		/// Another agent's program is too old to start, and a message from another device waits for it.
+		static func stopped(in remote: Remote) {
+			let status = #"{"sessionId":"demo-3","can":["compact","fork","mode"],"mode":{"approval":"yolo","plan":false},"waiting":[{"text":"Go on with the upload tests.","kind":"followUp"}],"problem":"Codex 0.136.0 is too old for Omoi, which needs 0.177.1 or newer: run `npm install -g @openai/codex@latest`."}"#
+			remote.demo(3, entries: "[]", status: status, reply: nil, tools: [:])
+		}
+
 		static func remote(_ name: String) -> Remote {
 			let now = Date.now.timeIntervalSince1970 * 1000
 			let ago = { (minutes: Double) in now - minutes * 60_000 }
