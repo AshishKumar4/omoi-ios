@@ -11,17 +11,6 @@ enum ChatPlace: Hashable, Identifiable {
 	var id: Self { self }
 }
 
-extension Session {
-	/// Sends to the conversation it shows now, and to no other that its terminal may open later.
-	var sendsHere: @MainActor (String) async throws -> Void {
-		let conversation = sessionId
-		return { [self] text in
-			guard sessionId == conversation else { throw LinkError.refused("Its terminal shows another conversation now. Your comments are kept with this one.") }
-			send(text)
-		}
-	}
-}
-
 /// What is being written or sent, and the hand that feels it.
 struct LiveTail: View {
 	let session: Session

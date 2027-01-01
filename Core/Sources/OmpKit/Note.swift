@@ -29,6 +29,9 @@ public struct Note: Identifiable, Hashable, Sendable {
 		return now == range ? self : Note(id: id, range: now, quote: quote, text: text, source: source)
 	}
 
+	/// The same comment, saying whose text it is on.
+	public func on(_ source: String) -> Note { Note(id: id, range: range, quote: quote, text: text, source: source) }
+
 	private init(id: UUID, range: NSRange?, quote: String?, text: String, source: String?) {
 		(self.id, self.range, self.quote, self.text, self.source) = (id, range, quote, text, source)
 	}
@@ -37,11 +40,9 @@ public struct Note: Identifiable, Hashable, Sendable {
 }
 
 extension [Note] {
-	/// All of them as one message, set as OMP sets the comments of its own `/annotate`.
-	public func feedback(on source: String) -> String { notesFeedback(notes: map(\.said), on: source) }
-
-	/// Comments that may be on several texts: on one, as `feedback(on:)`; on more, each says which it is on.
-	public var feedback: String { notesFeedback(notes: map(\.said), on: nil) }
+	/// What goes out as the user sends `text` while these wait: one message of both. Nil where they do not go with it: there
+	/// are none, or it is a command, which goes alone and leaves them for the next message.
+	public func message(with text: String = "") -> String? { messageWithNotes(text: text, notes: map(\.said)) }
 }
 
 extension NoteRange {

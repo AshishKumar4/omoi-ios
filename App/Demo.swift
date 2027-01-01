@@ -3,7 +3,7 @@
 	import OmpRpc
 	import SwiftUI
 
-	/// One state of the design, chosen with OMP_DEMO: home, chat, back, back-home, replied, feedback, text, think, done, open, island, new, rename;
+	/// One state of the design, chosen with OMP_DEMO: home, chat, back, back-home, replied, feedback, comments, text, think, done, open, island, new, rename;
 	/// terminals, terminal, terminal-wide, terminal-panes, terminal-top.
 	struct DemoScreen: View {
 		let name: String
@@ -43,6 +43,16 @@
 			case "feedback":
 				NavigationStack { ChatStage(remote: remote, session: remote.session(2)) }
 					.onAppear { Demo.comments(in: remote) }
+			// Comments wait beside the message field, for the next message.
+			case "comments":
+				NavigationStack { ChatStage(remote: remote, session: remote.session(2)) }
+					.onAppear {
+						let comments = Comments.of(remote.session(2).commented)
+						guard comments.all.isEmpty else { return }
+						for (text, comment) in [("Every test starts its own `sharp` worker pool.", "Which of them need their own?"), ("Nothing outside the tests has to change", "Good, keep it that way")] {
+							comments.add(comment, on: Passage(text: text, isPlain: false, block: nil, source: nil, row: nil))
+						}
+					}
 			case "back-home": MainTabs(remote: remote).onAppear { remote.demo(comesBackSince: .now - 2 * 3600) }
 			case "controls": ControlsSheet(remote: remote, session: remote.session(2))
 			case "agents": AgentsScreen(remote: remote, session: remote.session(2), first: nil)

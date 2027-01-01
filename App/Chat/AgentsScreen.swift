@@ -112,6 +112,7 @@ private struct AgentTranscript: View {
 	@State private var entries: [Entry] = []
 	@State private var read = 0
 	@State private var message = ""
+	@State private var isSending = false
 	@State private var isAtEnd = true
 	@State private var jump = 0
 	@State private var problem: String?
@@ -121,6 +122,9 @@ private struct AgentTranscript: View {
 	private var isRunning: Bool { agent?.isRunning ?? false }
 	/// It can be written to, or stopped.
 	private var isSteered: Bool { isRunning && session.status.directsAgents }
+	private var isWritten: Bool { isRunning && session.status.answers(.steerAgents) }
+	/// The comments on what it wrote go with the next message to it, and, once it reads nothing more, with that to its session.
+	private var comments: Comments { Comments.of("\(session.commented)/\(id)") }
 
 	var body: some View {
 		GeometryReader { space in
@@ -131,20 +135,17 @@ private struct AgentTranscript: View {
 			) { if isRunning { Shimmer { Text(agent?.doing ?? "Working").font(.text(14)).lineLimit(2) }.padding(.vertical, 6) } }
 			.ignoresSafeArea()
 			.fadesUnderEars(reach: 34)
-			// An agent that has finished reads nothing more; its session does.
-			.readsTexts(in: "\(session.sessionId ?? "\(session.pid)")/\(id)") {
-				guard isRunning, session.status.answers(.steerAgents) else { return Recipient(source: "what \(id) wrote", send: session.sendsHere) }
-				let conversation = session.sessionId
-				return Recipient(source: "your reply") { text in
-					guard isRunning, session.sessionId == conversation else { throw LinkError.refused("\(id) has finished meanwhile. Open the text again, and your comments go to its session.") }
-					_ = try await session.run(Wire.Command.SteerSubagent(subagentId: id, message: text))
-				}
-			}
 		}
 		.background { ZStack(alignment: .top) { Color.page; EllipticalGradient(colors: [.own(id).opacity(0.22), .clear], center: .top, endRadiusFraction: 0.9).frame(height: 360) }.ignoresSafeArea() }
 		.overlay { if rows.isEmpty { if let problem { Text(problem).foregroundStyle(Color.quiet) } else { ProgressView() } } }
 		.overlay(alignment: .top) { head }
 		.overlay(alignment: .bottom) { if isSteered { steer } }
+		// An agent that has finished reads nothing more; its session does.
+		.readsTexts {
+			isWritten ? Recipient(conversation: "\(session.commented)/\(id)", source: "your reply", canWrite: true)
+				: Recipient(conversation: session.commented, source: "what \(id) wrote", canWrite: !session.hasEnded)
+		}
+		.onChange(of: isWritten, initial: true) { if !isWritten { comments.move(to: .of(session.commented), as: "what \(id) wrote") } }
 		.onChange(of: isRunning) { rows = Row.rows(of: entries, isWorking: isRunning) }
 		.ownHead()
 		.task {
@@ -185,25 +186,46 @@ private struct AgentTranscript: View {
 	}
 
 	private var steer: some View {
-		HStack(spacing: 10) {
-			if session.status.answers(.steerAgents) { TextField("Message \(id)", text: $message, axis: .vertical).lineLimit(1...4).font(.reading).padding(.vertical, 9) } else { Spacer(minLength: 0) }
-			if message.allSatisfy(\.isWhitespace) {
-				if session.status.answers(.stopAgents) { Button("Stop", systemImage: "stop.fill") { run(Wire.Command.CancelSubagent(subagentId: id)) }.labelStyle(.iconOnly).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.bad).frame(width: 36, height: 36).background(Color.bad.opacity(0.17), in: .circle) }
-			} else {
-				Button("Send", systemImage: "arrow.up") {
-					run(Wire.Command.SteerSubagent(subagentId: id, message: message))
-					message = ""
-					jump += 1
-				}
-				.labelStyle(.iconOnly).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.inverse).frame(width: 36, height: 36).background(Color.own(id), in: .circle)
-			}
+		VStack(alignment: .leading, spacing: 4) {
+			if !comments.all.isEmpty { CommentChips(comments: comments).padding(.top, 7) }
+			line
 		}
-		.buttonStyle(.plain)
 		.padding(.leading, 16)
 		.padding(.trailing, 7)
 		.glassEffect(.regular.tint(.page.opacity(0.7)), in: .rect(cornerRadius: 25))
 		.padding(.horizontal, 12)
 		.padding(.bottom, 6)
+	}
+
+	private var line: some View {
+		HStack(spacing: 10) {
+			if session.status.answers(.steerAgents) { TextField("Message \(id)", text: $message, axis: .vertical).lineLimit(1...4).font(.reading).padding(.vertical, 9) } else { Spacer(minLength: 0) }
+			if message.allSatisfy(\.isWhitespace), comments.all.isEmpty {
+				if session.status.answers(.stopAgents) { Button("Stop", systemImage: "stop.fill") { run(Wire.Command.CancelSubagent(subagentId: id)) }.labelStyle(.iconOnly).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.bad).frame(width: 36, height: 36).background(Color.bad.opacity(0.17), in: .circle) }
+			} else {
+				Button("Send", systemImage: "arrow.up", action: send)
+				.labelStyle(.iconOnly).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.inverse).frame(width: 36, height: 36).background(Color.own(id), in: .circle)
+				.disabled(isSending)
+			}
+		}
+		.buttonStyle(.plain)
+	}
+
+	/// The comments stay until the agent has them.
+	private func send() {
+		let going = comments.all.map(\.id)
+		let commented = comments.message(with: message)
+		let said = commented ?? message
+		message = ""
+		jump += 1
+		isSending = true
+		Task {
+			defer { isSending = false }
+			do {
+				_ = try await session.run(Wire.Command.SteerSubagent(subagentId: id, message: said))
+				if commented != nil { comments.remove(going) }
+			} catch { problem = error.localizedDescription }
+		}
 	}
 
 	private func run(_ command: some WireCommand) {

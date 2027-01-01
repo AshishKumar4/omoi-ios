@@ -27,6 +27,10 @@ struct FeedbackView: View {
 					PromptText(text: comment.text, clicked: clicked, isPlain: isPlain).environment(\.row, "\(row ?? "") \(index)")
 				}
 			}
+			if let overall = feedback.overall {
+				Rectangle().fill(Color.accent.opacity(0.3)).frame(height: 0.7)
+				PromptText(text: overall, clicked: clicked, isPlain: isPlain).environment(\.row, "\(row ?? "") overall")
+			}
 		}
 	}
 }

@@ -461,8 +461,8 @@ extension EnvironmentValues {
 	}
 }
 
-/// Comments on what was read in one conversation, for as long as the app runs: marked where they are, listed above the
-/// message field, and sent together.
+/// Comments on what was read in one conversation, for as long as the app runs: marked where they are, listed in the
+/// message field's box, and sent with the next message.
 @MainActor @Observable final class Remarks {
 	struct Remark: Identifiable, Equatable {
 		let id = UUID()
@@ -473,8 +473,6 @@ extension EnvironmentValues {
 	}
 
 	private(set) var all: [Remark] = []
-	private(set) var isSending = false
-	private(set) var problem: String?
 
 	private static var conversations: [String: Remarks] = [:]
 
@@ -490,21 +488,11 @@ extension EnvironmentValues {
 	func change(_ id: Remark.ID, to comment: String) { if let index = all.firstIndex(where: { $0.id == id }) { all[index].comment = comment } }
 	func remove(_ id: Remark.ID) { all.removeAll { $0.id == id } }
 
-	/// As one message, each comment with what it is on.
-	var feedback: String { all.map { Note(quote: $0.quote, text: $0.comment, source: $0.source) }.feedback }
-
-	/// They stay until they have arrived.
-	func send(_ send: @escaping @MainActor (String) async throws -> Void) {
-		guard !all.isEmpty, !isSending else { return }
-		let (sent, message) = (all, feedback)
-		(isSending, problem) = (true, nil)
-		Task {
-			do {
-				try await send(message)
-				all.removeAll { remark in sent.contains { $0.id == remark.id && $0.comment == remark.comment } }
-			} catch { problem = error.localizedDescription }
-			isSending = false
-		}
+	/// They go out with `text`, as one message, and are gone from here; nil where they stay, as beside a command.
+	func message(with text: String) -> String? {
+		guard let message = all.map({ Note(quote: $0.quote, text: $0.comment, source: $0.source) }).message(with: text) else { return nil }
+		all = []
+		return message
 	}
 }
 
@@ -583,48 +571,31 @@ struct SelectionBubble: View {
 	}
 }
 
-/// The comments of the conversation above its message field: each can be opened, changed or removed, and all go out
-/// together.
+/// The comments that go with the next message, in the box it is written in: each can be opened, changed or removed.
 struct RemarksBar: View {
 	let remarks: Remarks
-	/// Nil where nobody can be written to.
-	let send: (@MainActor (String) async throws -> Void)?
 	@Environment(\.selecting) private var selecting
 
 	var body: some View {
-		if !remarks.all.isEmpty {
-			VStack(alignment: .leading, spacing: 6) {
-				ScrollView(.horizontal) {
+		ScrollView(.horizontal) {
+			HStack(spacing: 6) {
+				ForEach(remarks.all) { remark in
 					HStack(spacing: 6) {
-						ForEach(remarks.all) { remark in
-							HStack(spacing: 6) {
-								Image(systemName: "text.quote").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.attention)
-								Text(remark.comment).font(.system(size: 12)).foregroundStyle(Color.ink).lineLimit(1).frame(maxWidth: 220, alignment: .leading).fixedSize()
-								Button("Remove comment", systemImage: "xmark") { remarks.remove(remark.id) }
-									.labelStyle(.iconOnly).font(.system(size: 9, weight: .bold)).foregroundStyle(Color.faint).buttonStyle(.plain)
-							}
-							.padding(.horizontal, 10)
-							.frame(height: 26)
-							.background(Color.attention.opacity(0.14), in: .capsule)
-							.contentShape(.capsule)
-							.onTapGesture { selecting?.open(remark) }
-							.help(remark.quote)
-						}
+						Image(systemName: "text.quote").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.attention)
+						Text(remark.comment).font(.system(size: 12)).foregroundStyle(Color.ink).lineLimit(1).frame(maxWidth: 220, alignment: .leading).fixedSize()
+						Button("Remove comment", systemImage: "xmark") { remarks.remove(remark.id) }
+							.labelStyle(.iconOnly).font(.system(size: 9, weight: .bold)).foregroundStyle(Color.faint).buttonStyle(.plain)
 					}
-				}
-				.scrollIndicators(.hidden)
-				HStack(spacing: 10) {
-					if let problem = remarks.problem { Text(problem).font(.system(size: 11.5)).foregroundStyle(Color.bad).lineLimit(1) }
-					Spacer()
-					if let send {
-						Button(remarks.all.count == 1 ? "Send the comment" : "Send \(remarks.all.count) comments") { remarks.send(send) }
-							.buttonStyle(.borderedProminent)
-							.controlSize(.small)
-							.disabled(remarks.isSending)
-					}
+					.padding(.horizontal, 10)
+					.frame(height: 26)
+					.background(Color.attention.opacity(0.14), in: .capsule)
+					.contentShape(.capsule)
+					.onTapGesture { selecting?.open(remark) }
+					.help(remark.quote)
 				}
 			}
 		}
+		.scrollIndicators(.hidden)
 	}
 }
 

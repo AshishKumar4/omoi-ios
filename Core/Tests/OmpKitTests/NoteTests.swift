@@ -23,7 +23,7 @@ import Testing
 	]
 	#expect(notes.map(\.range) == [part("🚀 plan"), part("Use `x`\nand y\n"), nil])
 	#expect(
-		notes.feedback(on: "your reply") == """
+		notes.message() == """
 			# Feedback on your reply
 
 			## 1. Feedback on this part:
@@ -54,7 +54,7 @@ import Testing
 		Note(quote: "Fix it.\nNow.", text: "And test it.", source: "my message"),
 	]
 	#expect(
-		notes.feedback == """
+		notes.message(with: "Then go on.") == """
 			# Feedback
 
 			## 1. Feedback on this part of your reply:
@@ -75,8 +75,11 @@ import Testing
 			```
 
 			And test it.
+
+			## Overall
+
+			Then go on.
 			""")
-	// On one text, as on the iPhone's page.
-	let one = Array(notes.prefix(1))
-	#expect(one.feedback == one.feedback(on: "your reply"))
+	// A command goes alone, and they wait.
+	#expect(notes.message(with: "/reground") == nil && [Note]().message(with: "Go on.") == nil)
 }

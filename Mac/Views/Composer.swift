@@ -58,6 +58,15 @@ struct Composer: View {
 	private var isFocused: Bool { !yieldsKeyboard && kept?.hasFocus == true }
 	private var isWorking: Bool { session.status.working == true && session.isCurrent }
 	private var isEmpty: Bool { pictures.isEmpty && text.allSatisfy(\.isWhitespace) }
+	/// The comments that go with the next message.
+	private var remarks: Remarks { Remarks.of(key) }
+
+	private var invitation: String {
+		let count = remarks.all.count
+		if dictation.isOn { return dictation.isListening ? "Listening" : "Getting ready to listen" }
+		if count > 0 { return width < 420 ? "Add a reply" : "Add a reply, or press Return to send \(count == 1 ? "the comment" : "the \(count) comments")" }
+		return (isWorking ? "Steer" : "Message") + (width < 420 ? "" : " \(name)")
+	}
 
 	/// Commands that fit what is typed, while that is one word.
 	private var suggestions: [Wire.AvailableSlashCommand] {
@@ -82,6 +91,7 @@ struct Composer: View {
 			}
 			if let problem = dictation.problem { Text(problem).font(.system(size: 12)).foregroundStyle(Color.bad) }
 			if let note = drafts[key].note { Text(note).font(.system(size: 12)).foregroundStyle(Color.quiet) }
+			if !remarks.all.isEmpty { RemarksBar(remarks: remarks) }
 			if !pictures.isEmpty {
 				HStack(spacing: 8) {
 					ForEach(pictures) { picture in
@@ -95,7 +105,7 @@ struct Composer: View {
 			}
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
 				Text("›").font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(Color.accent)
-				TextField(dictation.isListening ? "Listening" : dictation.isOn ? "Getting ready to listen" : (isWorking ? "Steer" : "Message") + (width < 420 ? "" : " \(name)"), text: typed, axis: .vertical)
+				TextField(invitation, text: typed, axis: .vertical)
 					.textFieldStyle(.plain)
 					.font(.system(size: 14))
 					.lineLimit(1...12)
@@ -143,6 +153,12 @@ struct Composer: View {
 					.labelStyle(.iconOnly).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.bad).buttonStyle(.plain)
 					.disabled(stopping)
 					.help("Stop (⌘.)")
+				}
+				if !isEmpty || !remarks.all.isEmpty {
+					Button("Send", systemImage: "arrow.up") { send() }
+						.labelStyle(.iconOnly).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.inverse)
+						.frame(width: 22, height: 22).background(Color.accent, in: .circle).buttonStyle(.plain)
+						.help("Send (Return)")
 				}
 			}
 		}
@@ -240,9 +256,12 @@ struct Composer: View {
 	/// draft, for when that conversation is shown again.
 	private func send(_ origin: Origin) {
 		let draft = origin.draft
-		guard origin.isShown, draft.reading == 0, !draft.pictures.isEmpty || !draft.text.allSatisfy(\.isWhitespace) else { return }
+		guard origin.isShown, draft.reading == 0 else { return }
+		let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+		let commented = origin.remarks.message(with: text)
+		guard commented != nil || !draft.pictures.isEmpty || !text.isEmpty else { return }
 		// A draft of before a restart in it is handed over to the message durably by the session.
-		origin.session.send(draft.text.trimmingCharacters(in: .whitespacesAndNewlines), images: draft.pictures.map(\.data), isComposed: true)
+		origin.session.send(commented ?? text, images: draft.pictures.map(\.data), isComposed: true)
 		origin.draft = Drafts.Draft()
 	}
 
@@ -357,6 +376,9 @@ extension Data {
 		get { Drafts.shared[Drafts.shared.current(key)] }
 		nonmutating set { Drafts.shared[Drafts.shared.current(key)] = newValue }
 	}
+
+	/// The comments made in that conversation, which go with what is sent there.
+	var remarks: Remarks { Remarks.of(Drafts.shared.current(key)) }
 
 	/// The session shows the conversation it began in: only then does what began there go out.
 	var isShown: Bool { Drafts.key(computer: computer, session: session) == Drafts.shared.current(key) }

@@ -30,7 +30,14 @@ struct Composer: View {
 	}
 
 	private var isWorking: Bool { session.status.working == true && session.isCurrent }
-	private var isEmpty: Bool { photos.isEmpty && text.allSatisfy(\.isWhitespace) }
+	/// The comments that go with the next message.
+	private var comments: Comments { Comments.of(session.commented) }
+	private var isEmpty: Bool { photos.isEmpty && text.allSatisfy(\.isWhitespace) && comments.all.isEmpty }
+
+	private var invitation: String {
+		if dictation.isOn { return dictation.isListening ? "Listening" : "Getting ready to listen" }
+		return comments.all.isEmpty ? isWorking ? "Steer this session" : "Message" : "Add a reply"
+	}
 
 	/// Commands that fit what is typed, while that is still one word.
 	private var suggestions: [Wire.AvailableSlashCommand] {
@@ -55,6 +62,7 @@ struct Composer: View {
 				.buttonStyle(.plain)
 			}
 			if let problem = dictation.problem { Text(problem).font(.footnote).foregroundStyle(Color.bad).padding(.horizontal, 8) }
+			if !comments.all.isEmpty { CommentChips(comments: comments) }
 			if !photos.isEmpty {
 				HStack(spacing: 8) {
 					ForEach(photos) { photo in
@@ -72,7 +80,7 @@ struct Composer: View {
 			HStack(alignment: .bottom, spacing: 10) {
 				Button("Add photos", systemImage: "plus") { isPicking = true }.labelStyle(.iconOnly).font(.system(size: 18, weight: .medium))
 					.frame(width: 32, height: 38)
-				TextField(dictation.isListening ? "Listening" : dictation.isOn ? "Getting ready to listen" : isWorking ? "Steer this session" : "Message", text: $text, axis: .vertical)
+				TextField(invitation, text: $text, axis: .vertical)
 					.lineLimit(1...8)
 					.focused($isWriting)
 					// ↑ on a keyboard, in an empty field, changes the newest message that waits on the PC.
@@ -166,7 +174,11 @@ struct Composer: View {
 	private func endDictation() { Task { await dictation.stop() } }
 
 	private func send() {
-		session.send(text.trimmingCharacters(in: .whitespacesAndNewlines), images: photos.map(\.data), isComposed: true)
+		let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+		let commented = comments.message(with: said)
+		session.send(commented ?? said, images: photos.map(\.data), isComposed: true)
+		// The session keeps them from here on, until they have arrived.
+		if commented != nil { comments.remove(comments.all.map(\.id)) }
 		text = ""
 		photos = []
 		sent += 1

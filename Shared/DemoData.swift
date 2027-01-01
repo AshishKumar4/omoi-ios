@@ -12,7 +12,7 @@
 				Note(quote: "Before\tAfter\nmedia\t9 min\t2 min\nupload\t4 min\t50 s\nleaks\t40 s\t40 s\nbilling\t35 s\t35 s", text: "Two minutes for media is still long. What takes the rest?", source: "your reply"),
 				Note(quote: "Nothing outside the tests has to change", text: "Good. Keep the old behaviour for the **leak test**, and write down why.", source: "your reply"),
 			]
-			let message: [String: Any] = ["type": "message", "id": "comments", "timestamp": Date.now.ISO8601Format(), "message": ["role": "user", "content": [["type": "text", "text": notes.feedback]]]]
+			let message: [String: Any] = ["type": "message", "id": "comments", "timestamp": Date.now.ISO8601Format(), "message": ["role": "user", "content": [["type": "text", "text": notes.message(with: "The rest is fine. Go on with the upload tests once the leak test is green.")!]]]]
 			remote.demo(2, written: "[\(String(decoding: try! JSONSerialization.data(withJSONObject: message), as: UTF8.self))]")
 		}
 

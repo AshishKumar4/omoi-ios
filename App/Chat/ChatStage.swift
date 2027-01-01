@@ -49,7 +49,6 @@ struct ChatStage: View {
 		GeometryReader { space in
 			Conversation(session: session, clear: space.safeAreaInsets.bottom + footerHeight, isAtEnd: $isAtEnd, jump: jump, openAgent: { showing = .agents($0) })
 				.stands(freshness)
-				.readsTexts(in: session.sessionId ?? "\(session.pid)") { Recipient(source: "your reply", send: canWrite ? session.sendsHere : nil) }
 				.ignoresSafeArea()
 		}
 			.background { backdrop }
@@ -74,6 +73,8 @@ struct ChatStage: View {
 			.background { ReadsReplies(remote: remote, pid: session.pid, session: session, isShown: freshness.isLive) }
 			.overlay { if session.turns.isEmpty { if session.isCurrent, !session.isAsking { fresh } else { ProgressView() } } }
 			.overlay(alignment: .bottom) { footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 } }
+			// Around the message field as well: a comment that waits there opens its text again.
+			.readsTexts { Recipient(conversation: session.commented, source: "your reply", canWrite: canWrite) }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 			.environment(\.keepsInField, keepsHere)
 			// A change that did not take (the agent had it, the PC said no, or its entry came in other words): its words go into

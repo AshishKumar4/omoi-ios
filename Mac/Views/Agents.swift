@@ -122,7 +122,7 @@ private struct AgentTranscript: View {
 				.padding(14)
 			}
 		}
-		.readsTexts(in: "\(computer)/\(session.sessionId ?? "pid-\(session.pid)")/\(id)") { Recipient(source: "what \(id) wrote", send: session.sendsHere) }
+		.readsTexts { Recipient(conversation: "\(computer)/\(session.sessionId ?? "pid-\(session.pid)")/\(id)", source: "what \(id) wrote", canWrite: false) }
 		// Read from where it was left, every two seconds while it runs, and once more when that changes: the status can
 		// come after the page, and the end of the agent after its last read.
 		.task(id: "\(isRunning)/\(tries)") {

@@ -15,13 +15,15 @@ struct Passage: Identifiable {
 	let row: String?
 }
 
-/// Who gets the comments on a text. It is settled when the text opens: what a session or an agent does meanwhile must
+/// Where the comments on a text go. It is settled when the text opens: what a session or an agent does meanwhile must
 /// not send them to someone else.
 struct Recipient {
+	/// They wait beside the message field of this conversation, and go with the next message in it.
+	let conversation: String
 	/// How the text is called to them.
 	let source: String
-	/// Nil where nobody can be written to. It throws why the comments did not arrive.
-	let send: (@MainActor (String) async throws -> Void)?
+	/// False where nobody can be written to.
+	let canWrite: Bool
 }
 
 /// Opens a text as a page to select in, copy from and comment on.
@@ -47,10 +49,8 @@ extension View {
 		modifier(Held(text: text, isPlain: isPlain, block: block, source: source))
 	}
 
-	/// The texts in it can be held. Comments on them that were not sent stay with `conversation`.
-	func readsTexts(in conversation: String, recipient: @escaping () -> Recipient) -> some View {
-		modifier(Reading(conversation: conversation, recipient: recipient))
-	}
+	/// The texts in it can be held, and commented on for `recipient`.
+	func readsTexts(recipient: @escaping () -> Recipient) -> some View { modifier(Reading(recipient: recipient)) }
 }
 
 private struct Held: ViewModifier {
@@ -77,13 +77,11 @@ private struct Held: ViewModifier {
 }
 
 private struct Reading: ViewModifier {
-	let conversation: String
 	let recipient: () -> Recipient
 	@State private var opened: Opened?
 
 	private struct Opened: Identifiable {
 		let passage: Passage
-		let conversation: String
 		let recipient: Recipient
 		var id: UUID { passage.id }
 	}
@@ -91,54 +89,143 @@ private struct Reading: ViewModifier {
 	func body(content: Content) -> some View {
 		#if os(iOS)
 			content
-				.environment(\.read, Read(conversation: conversation) { opened = Opened(passage: $0, conversation: conversation, recipient: recipient()) })
-				.sheet(item: $opened) { ReaderSheet(passage: $0.passage, conversation: $0.conversation, recipient: $0.recipient) }
+				.environment(\.read, Read(conversation: recipient().conversation) { opened = Opened(passage: $0, recipient: recipient()) })
+				.sheet(item: $opened) { ReaderSheet(passage: $0.passage, recipient: $0.recipient) }
 				.sensoryFeedback(.impact(weight: .medium), trigger: opened?.id) { $1 != nil }
 		#else
-			content.environment(\.selecting, Selecting.of(conversation, source: recipient().source))
+			content.environment(\.selecting, Selecting.of(recipient().conversation, source: recipient().source))
 		#endif
 	}
 }
 
 #if os(iOS)
-/// Notes on a text that were not sent yet, for as long as the app runs. Every page of the text has the same ones.
-@Observable private final class Draft {
-	/// Nil while the reply it is on is still being written.
-	@ObservationIgnored private var row: String?
-	@ObservationIgnored private let text: String
-	@ObservationIgnored private let isPlain: Bool
-	@ObservationIgnored private let conversation: String
+extension Session {
+	/// The name its comments are kept under.
+	var commented: String { sessionId ?? "\(pid)" }
+}
+
+/// The comments of a conversation that were not sent yet, for as long as the app runs: they go with its next message.
+@MainActor @Observable final class Comments {
+	/// One of them, and the text it is on.
+	struct Waiting: Identifiable {
+		let note: Note
+		let passage: Passage
+		var id: Note.ID { note.id }
+	}
+
+	fileprivate var drafts: [Draft] = []
+	private static var conversations: [String: Comments] = [:]
+
+	static func of(_ conversation: String) -> Comments {
+		if let found = conversations[conversation] { return found }
+		let made = Comments()
+		conversations[conversation] = made
+		return made
+	}
+
+	var all: [Waiting] { drafts.flatMap { draft in draft.notes.map { Waiting(note: $0, passage: draft.passage) } } }
+
+	/// What goes out with `text`, as one message; nil where they stay, as beside a command.
+	func message(with text: String) -> String? { drafts.flatMap(\.said).message(with: text) }
+
+	/// They went out, or the user wants them no more.
+	func remove(_ ids: [Note.ID]) {
+		for draft in drafts where draft.notes.contains(where: { ids.contains($0.id) }) { draft.notes.removeAll { ids.contains($0.id) } }
+	}
+
+	/// The one they were for cannot be written to any more: they are for another now, to whom their texts are `source`.
+	func move(to other: Comments, as source: String) {
+		for draft in drafts {
+			draft.kind = source
+			other.adopt(draft)
+		}
+		drafts = []
+	}
+
+	#if DEBUG
+		/// A comment as if it were made in the text, for the pictures.
+		func add(_ text: String, on passage: Passage) {
+			let draft = on(passage, from: "your reply")
+			draft.open(passage, shown: passage.text)
+			draft.notes.append(Note(on: nil, of: passage.text, text: text))
+		}
+	#endif
+
+	private func adopt(_ draft: Draft) {
+		draft.comments = self
+		drafts.append(draft)
+	}
+
+	/// The notes on `passage`: a reply that was still being written may have grown since, and is a row now.
+	fileprivate func on(_ passage: Passage, from source: String) -> Draft {
+		let fitting = drafts.filter { $0.passage.isPlain == passage.isPlain && passage.text.hasPrefix($0.passage.text) }
+		return fitting.first { $0.passage.row == passage.row } ?? fitting.first { $0.passage.row == nil } ?? Draft(on: passage, kind: passage.source ?? source, in: self)
+	}
+}
+
+/// The notes on one text. Every page of the text has the same ones.
+@MainActor @Observable private final class Draft {
+	fileprivate(set) var passage: Passage
+	/// The text as it is read, by whose beginning it is called.
+	@ObservationIgnored private var shown = ""
+	/// How the text is called to the one who gets them.
+	@ObservationIgnored fileprivate var kind: String
+	@ObservationIgnored fileprivate weak var comments: Comments?
 	/// One with notes is found again when its text is opened again.
 	var notes: [Note] = [] {
 		didSet {
-			Self.all[conversation, default: []].removeAll { $0 === self }
-			if !notes.isEmpty { Self.all[conversation, default: []].append(self) }
+			guard let comments, notes.isEmpty == comments.drafts.contains(where: { $0 === self }) else { return }
+			if notes.isEmpty { comments.drafts.removeAll { $0 === self } } else { comments.drafts.append(self) }
 		}
 	}
 
-	/// They are on their way, whichever page sent them.
-	var isSending = false
+	init(on passage: Passage, kind: String, in comments: Comments) { (self.passage, self.kind, self.comments) = (passage, kind, comments) }
 
-	private static var all: [String: [Draft]] = [:]
-
-	private init(on passage: Passage, in conversation: String) {
-		(row, text, isPlain) = (passage.row, passage.text, passage.isPlain)
-		self.conversation = conversation
+	/// The text is open: a reply can have gone on since the notes were made.
+	func open(_ passage: Passage, shown: String) {
+		(self.passage, self.shown) = (passage, shown)
+		if !notes.isEmpty { notes = notes.map { $0.anchored(in: shown) } }
 	}
 
-	static func on(_ passage: Passage, in conversation: String) -> Draft {
-		let fitting = (all[conversation] ?? []).filter { $0.isPlain == passage.isPlain && passage.text.hasPrefix($0.text) }
-		let found = fitting.first { $0.row == passage.row } ?? fitting.first { $0.row == nil }
-		// The reply that was being written is a row now.
-		found?.row = passage.row
-		return found ?? Draft(on: passage, in: conversation)
+	/// As they go out, each naming the text it is on.
+	var said: [Note] {
+		let source = passageSource(kind: kind, passage: shown)
+		return notes.map { $0.on(source) }
+	}
+}
+
+/// The comments that go with the next message, in the box it is written in: a tap opens the text again, to change one.
+struct CommentChips: View {
+	let comments: Comments
+	@Environment(\.read) private var read
+
+	var body: some View {
+		ScrollView(.horizontal) {
+			HStack(spacing: 7) {
+				ForEach(comments.all) { waiting in
+					HStack(spacing: 6) {
+						Image(systemName: waiting.note.quote == nil ? "text.bubble" : "text.quote").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.attention)
+						Text(waiting.note.text).font(.text(13.5)).foregroundStyle(Color.ink).lineLimit(1).frame(maxWidth: 190, alignment: .leading).fixedSize()
+						Button("Remove comment", systemImage: "xmark") { withAnimation(.snappy) { comments.remove([waiting.id]) } }
+							.labelStyle(.iconOnly).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.faint).frame(width: 24, height: 34).contentShape(.rect)
+					}
+					.padding(.leading, 11)
+					.padding(.trailing, 4)
+					.frame(height: 34)
+					.background(Color.attention.opacity(0.16), in: .capsule)
+					.contentShape(.capsule)
+					.onTapGesture { read.open(waiting.passage) }
+				}
+			}
+			.buttonStyle(.plain)
+		}
+		.scrollIndicators(.hidden)
 	}
 }
 
 /// The page: the text above, and a line to comment on what is selected in it.
 private struct ReaderSheet: View {
 	let passage: Passage
-	let conversation: String
 	let recipient: Recipient
 	private let page: Manuscript
 	@State private var selection: NSRange
@@ -148,24 +235,21 @@ private struct ReaderSheet: View {
 	/// The note it changes.
 	@State private var editing: Note.ID?
 	@State private var copies = 0
-	@State private var problem: String?
 	@FocusState private var isWriting: Bool
 	@Environment(\.dismiss) private var dismiss
 
-	init(passage: Passage, conversation: String, recipient: Recipient) {
+	init(passage: Passage, recipient: Recipient) {
 		self.passage = passage
-		self.conversation = conversation
 		self.recipient = recipient
 		let page = Manuscript(passage)
 		self.page = page
 		_selection = State(initialValue: page.range(of: passage.block))
-		_draft = State(initialValue: Draft.on(passage, in: conversation))
+		_draft = State(initialValue: Comments.of(recipient.conversation).on(passage, from: recipient.source))
 	}
 
 	private var notes: [Note] { draft.notes }
 
 	private var isBlank: Bool { comment.allSatisfy(\.isWhitespace) }
-	private var feedback: String { notes.feedback(on: passageSource(kind: passage.source ?? recipient.source, passage: page.text.string)) }
 
 	var body: some View {
 		VStack(spacing: 0) {
@@ -178,9 +262,7 @@ private struct ReaderSheet: View {
 		.background(Color.page)
 		.sheetLook()
 		.sensoryFeedback(.success, trigger: copies)
-		.interactiveDismissDisabled(draft.isSending)
-		// A reply can have gone on since the notes were made.
-		.onAppear { if !notes.isEmpty { draft.notes = notes.map { $0.anchored(in: page.text.string) } } }
+		.onAppear { draft.open(passage, shown: page.text.string) }
 		// What is typed and not added yet counts as well.
 		.onDisappear { if !isBlank { add() } }
 	}
@@ -189,7 +271,7 @@ private struct ReaderSheet: View {
 		HStack(spacing: 10) {
 			round("Close", "xmark") { dismiss() }
 			Spacer()
-			ShareLink(item: notes.isEmpty ? page.text.string : feedback) { icon("square.and.arrow.up") }.buttonStyle(.plain).accessibilityLabel("Share")
+			ShareLink(item: draft.said.message() ?? page.text.string) { icon("square.and.arrow.up") }.buttonStyle(.plain).accessibilityLabel("Share")
 		}
 		.padding(.horizontal, 18)
 		.padding(.top, 22)
@@ -219,17 +301,12 @@ private struct ReaderSheet: View {
 			.padding(.vertical, 5)
 			.background(Color.raised, in: .rect(cornerRadius: 25))
 			.padding(.horizontal, 14)
-			if let problem { Text(problem).font(.meta).foregroundStyle(Color.bad).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20) }
-			if !notes.isEmpty, let send = recipient.send {
-				Button(notes.count == 1 ? "Send the comment" : "Send \(notes.count) comments") { deliver(send) }
-					.buttonStyle(ProminentButton())
-					.disabled(draft.isSending)
-					.padding(.horizontal, 14)
+			// They wait in the box of the message field, and go with what is sent from there.
+			if !notes.isEmpty, recipient.canWrite {
+				Button("Add to message") { dismiss() }.buttonStyle(ProminentButton()).padding(.horizontal, 14)
 			}
 		}
 		.padding(.vertical, 10)
-		// What is written now would not be in what is on its way.
-		.disabled(draft.isSending)
 		.overlay(alignment: .top) { Rectangle().fill(Color.hair).frame(height: 0.7) }
 		.animation(.snappy, value: notes)
 		.onChange(of: selection) { copies = 0 }
@@ -262,22 +339,6 @@ private struct ReaderSheet: View {
 	private func copy() {
 		Platform.copy(page.part(selection))
 		copies += 1
-	}
-
-	/// The notes stay until they have arrived.
-	private func deliver(_ send: @escaping @MainActor (String) async throws -> Void) {
-		if !isBlank { add() }
-		(draft.isSending, problem) = (true, nil)
-		let sent = notes
-		Task {
-			do {
-				try await send(feedback)
-				// The page can be closed and opened again meanwhile, and what was written there is not among them.
-				draft.notes.removeAll { note in sent.contains { $0.id == note.id && $0.text == note.text } }
-				dismiss()
-			} catch { problem = error.localizedDescription }
-			draft.isSending = false
-		}
 	}
 
 	private func edit(_ note: Note) {
