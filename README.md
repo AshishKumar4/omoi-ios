@@ -15,6 +15,7 @@ You can:
 - answer an agent's questions
 - start, resume and end sessions
 - type in the terminals of the PC, and start one in any folder
+- open the files the agents make with one tap or click, beside the conversation: PDFs, pictures, Markdown, code at the line it names, pages, tables, and what the system's preview shows; and go through the folders of the PC, read only
 - see what is left of your model accounts, add one or switch to another, and see statistics of what you used
 - change settings
 

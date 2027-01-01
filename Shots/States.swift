@@ -151,6 +151,12 @@ import SwiftUI
 			workspace.open(item(desk, 4))
 			return (desk, workspace)
 		}
+		// Files the conversation names, beside it: a PDF, a Markdown file, code at the lines a step read, and the folder of
+		// the session.
+		shoot("file-pdf") { besideChat { .file(computer: $0, path: "/home/a/media/timings.pdf", lines: nil) } }
+		shoot("file-markdown") { besideChat { .file(computer: $0, path: "/home/a/media/REPORT.md", lines: nil) } }
+		shoot("file-code") { besideChat { .file(computer: $0, path: "/home/a/media/packages/media/test/pool.ts", lines: 6...9) } }
+		shoot("files") { besideChat { .folder(computer: $0, path: "/home/a/media") } }
 		shoot("nothing") {
 			let desk = Desk(computers: [computer(.here, "chat")])
 			return (desk, Workspace())
@@ -215,6 +221,13 @@ import SwiftUI
 		let workspace = Workspace()
 		workspace.open(.terminal(computer: computer.id, id: id))
 		return (Desk(computers: [computer]), workspace)
+	}
+
+	/// The conversation of the media tests, and beside it a file or folder of its computer.
+	private static func besideChat(_ item: (String) -> Item) -> (Desk, Workspace) {
+		let (desk, workspace) = one()
+		workspace.openAside(item(desk.computers[0].id))
+		return (desk, workspace)
 	}
 
 	/// One computer, its conversation of the media tests open.

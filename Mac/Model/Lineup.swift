@@ -101,7 +101,7 @@ extension Computer {
 		switch item {
 		case .session(_, let conversation, let pid), .agent(_, let conversation, let pid, _):
 			return remote.sessions.first { conversation != nil && $0.sessionId == conversation } ?? remote.sessions.first { $0.pid == pid }
-		case .terminal: return nil
+		case .terminal, .file, .folder: return nil
 		}
 	}
 

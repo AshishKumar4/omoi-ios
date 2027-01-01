@@ -35,6 +35,18 @@ struct DeskCommands: Commands {
 			Button("Close Window") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w", modifiers: [.command, .shift])
 			Button("Reopen Closed Part") { workspace?.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(workspace?.canReopen != true)
 			Divider()
+			// What a file part shows: a copy of it, its path, the system's ways to open it elsewhere.
+			Button("Save a Copy…") { if let read = focus?.file { FileActions.save(read) } }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(focus?.file?.data == nil)
+			Button("Copy Path") { copy(focus?.file?.path ?? focus?.item?.path) }.disabled(focus?.item?.path == nil)
+			Menu("Open With") {
+				if let url = focus?.file?.url {
+					ForEach(FileActions.apps(for: url), id: \.self) { app in
+						Button(FileManager.default.displayName(atPath: app.path)) { FileActions.open(url, with: app) }
+					}
+				}
+			}
+			.disabled(focus?.file?.url == nil)
+			Divider()
 			// What the part with the keyboard shows ends on the computer, with Undo for a while.
 			Button(focus?.terminal != nil ? "Close Terminal" : "End Session") { closeShown() }.disabled(focus?.drawn == nil)
 		}
@@ -86,6 +98,8 @@ struct DeskCommands: Commands {
 			Divider()
 			Button("Copy Session ID") { copy(focus?.session?.sessionId) }.disabled(focus?.session?.sessionId == nil)
 			Button("Copy Folder") { copy(focus?.session?.project ?? focus?.terminal?.cwd) }.disabled(focus?.session == nil && focus?.terminal == nil)
+			Divider()
+			Button("Files of This Folder") { focus?.openFolder() }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(focus?.folder == nil)
 		}
 		CommandMenu("Go") {
 			Button("Back") { workspace?.back() }.keyboardShortcut("[").disabled(workspace?.canGoBack != true)
@@ -224,6 +238,7 @@ struct ShortcutsView: View {
 		("Back and forward", [("⌘[ ⌘]", "Back, forward in the part"), ("Two fingers sideways", "Back, forward"), ("Mouse buttons 4 and 5", "Back, forward")]),
 		("Parts", [("⌘D, ⇧⌘D", "Split right, down"), ("⌥⌘ arrows", "Go to a part"), ("⇧⌘↩", "Only this part"), ("⌘W", "Close the sheet, or the part"), ("⇧⌘T", "Reopen the closed part"), ("⇧⌘W", "Close the window")]),
 		("A session", [("⌘J", "Conversation or terminal"), ("⌘.", "Stop"), ("⌘I", "Controls"), ("⌥⌘I", "Inspector"), ("⌥⌘A, ⌥⌘T, ⌥⌘C", "Agents, to-dos, changes")]),
+		("Files", [("⇧⌘O", "The files of its folder, beside it"), ("⌘↑", "The enclosing folder"), ("⇧⌘.", "Hidden files"), ("⇧⌘S", "Save a copy"), ("↩, two clicks", "Open")]),
 		("Find and look", [("⌘F, ⌘G, ⇧⌘G", "Find, next, previous"), ("⌘B, ⌥⌘B", "Sidebar, slim sidebar"), ("⌘+ ⌘- ⌘0", "Text size")]),
 		("In a terminal", [("Your tmux prefix", "Your tmux keys, as in Home"), ("Any other key", "Goes to the program; ⌘ keys stay the app's")]),
 	]

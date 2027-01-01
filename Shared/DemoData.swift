@@ -1,4 +1,6 @@
 #if DEBUG
+	import CoreGraphics
+	import CoreText
 	import Foundation
 	import OmpKit
 
@@ -34,6 +36,109 @@
 			remote.demo(4, entries: asked, status: #"{"sessionId":"demo-4","title":"TOKYO: Compare the rail passes","model":{"provider":"google","id":"n","name":"Gemini 4 Neon"},"working":true}"#, reply: hours, tools: [:])
 		}
 
+		/// The files of the made-up computer, by their whole paths.
+		static let files: [String: Data] = {
+			let pool = """
+				import { createPool, type Pool } from "sharp-pool";
+
+				/** One pool for every test file: starting one took seven of the nine minutes. */
+				let shared: Pool | undefined;
+
+				export async function sharedPool(): Promise<Pool> {
+					shared ??= await createPool({ size: 8 });
+					return shared;
+				}
+
+				/** Between tests: what a test left in the pool goes, the workers stay. */
+				export async function resetPool(): Promise<void> {
+					await shared?.drain();
+				}
+
+				export async function closePool(): Promise<void> {
+					await shared?.close();
+					shared = undefined;
+				}
+
+				/** The leak test counts live workers: it keeps a pool of its own. */
+				export async function ownPool(size = 2): Promise<Pool> {
+					return createPool({ size });
+				}
+				"""
+			let report = """
+				# Faster media tests
+
+				The media tests took **9 minutes**. Every test file started its own `sharp` worker pool, and starting the pools took seven of them. One shared pool does the same work.
+
+				| Suite | Before | After |
+				|---|---:|---:|
+				| media | 9 min 2 s | 1 min 51 s |
+				| upload | 4 min | 50 s |
+				| leak | 40 s | 40 s |
+
+				## What changed
+
+				- `pool.ts` keeps one pool for every file, and resets it between tests
+				- The leak test keeps a pool of its own: it counts live workers
+
+				```ts
+				export async function sharedPool(): Promise<Pool> {
+				  shared ??= await createPool({ size: 8 });
+				  return shared;
+				}
+				```
+
+				> The timings are in [timings.csv](timings.csv), and as a PDF in [timings.pdf](timings.pdf).
+				"""
+			let timings = "suite,before (s),after (s),files\nmedia,542,111,38\nupload,240,50,12\nleak,40,40,1\nbilling,35,35,9\n"
+			return [
+				"/home/a/media/REPORT.md": Data(report.utf8),
+				"/home/a/media/pool.ts": Data(pool.utf8),
+				"/home/a/media/packages/media/test/pool.ts": Data(pool.utf8),
+				"/home/a/media/timings.csv": Data(timings.utf8),
+				"/home/a/media/timings.pdf": pdf([
+					["Faster media tests", "The media tests took nine minutes.", "Every test file started its own worker pool.", "One shared pool does the same work in 1 min 51 s.", "", "Suite        Before       After", "media        9 min 2 s    1 min 51 s", "upload       4 min        50 s", "leak         40 s         40 s"],
+					["What is left", "The upload suite still starts a browser for each file.", "A shared browser would save about half a minute more.", "Nothing else is slower than before."],
+				]),
+			]
+		}()
+
+		/// The folders of the made-up computer, by their whole paths.
+		static let folders: [String: [FileEntry]] = {
+			let day = Date.now.timeIntervalSince1970 * 1000 - 3_600_000
+			let file = { (name: String, size: UInt64, hoursAgo: Double) in FileEntry(name: name, kind: .file, size: size, mtime: day - hoursAgo * 3_600_000, link: false) }
+			let folder = { (name: String, hoursAgo: Double) in FileEntry(name: name, kind: .folder, size: 4096, mtime: day - hoursAgo * 3_600_000, link: false) }
+			return [
+				"/home/a/media": [
+					folder("packages", 2), folder("docs", 40), folder(".git", 0.2), file(".env", 212, 300), file("REPORT.md", 1204, 0.1), file("pool.ts", 702, 0.3),
+					file("timings.pdf", 18_330, 0.1), file("timings.csv", 96, 0.1), file("package.json", 1_812, 50), file("bun.lock", 284_112, 50), file("README.md", 3_905, 700),
+				],
+				"/home/a/media/packages": [folder("media", 2), folder("upload", 30)],
+				"/home/a/media/packages/media": [folder("src", 5), folder("test", 2), file("package.json", 640, 90)],
+				"/home/a/media/packages/media/test": [file("pool.ts", 702, 0.3), file("resize.test.ts", 4_210, 2), file("leak.test.ts", 1_980, 2)],
+			]
+		}()
+
+		/// A PDF of these pages, each a title and its lines, as the system writes one.
+		static func pdf(_ pages: [[String]]) -> Data {
+			let data = NSMutableData()
+			var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+			guard let consumer = CGDataConsumer(data: data as CFMutableData), let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
+			for lines in pages {
+				context.beginPDFPage(nil)
+				var y = 720.0
+				for (index, line) in lines.enumerated() {
+					let font = CTFontCreateWithName("Helvetica" as CFString, index == 0 ? 24 : 14, nil)
+					let text = CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
+					context.textPosition = CGPoint(x: 72, y: y)
+					CTLineDraw(text, context)
+					y -= index == 0 ? 44 : 24
+				}
+				context.endPDFPage()
+			}
+			context.closePDF()
+			return data as Data
+		}
+
 		static func remote(_ name: String) -> Remote {
 			let now = Date.now.timeIntervalSince1970 * 1000
 			let ago = { (minutes: Double) in now - minutes * 60_000 }
@@ -61,7 +166,10 @@
 			let turns = ProcessInfo.processInfo.environment["OMP_TURNS"].flatMap(Double.init)
 			let remote = Remote(
 				demo: try! JSONDecoder().decode([HubSession].self, from: Data(list.utf8)).filter { !name.hasPrefix("/") && turns == nil || $0.pid == 2 }, usage: try! JSONDecoder().decode(Usage.self, from: Data(usage.utf8)))
-			remote.demo(features: ["folders", "supervise", "agents"], home: "/home/a")
+			remote.demo(features: ["folders", "supervise", "agents", "files"], home: "/home/a")
+			// The files of the media project, as its conversation names them.
+			remote.demoFile = { path in (path: path, data: files[path], isFolder: folders[path] != nil) }
+			remote.demoFolder = { folders[$0] }
 			// What the computer has under its home, for the panel of what is new.
 			let folders = ["/home/a/media", "/home/a/mist", "/home/a/storefront", "/home/a/trips", "/home/a/headset", "/home/a/dotfiles", "/home/a/src", "/home/a/src/omoi", "/home/a/src/omoi-ios", "/home/a/src/omp-sync", "/home/a/src/office"]
 			let recent = #"{"projects":[{"cwd":"/home/a/media","at":\#(ago(4)),"uses":18.4,"sessionId":"demo-2","title":"🏎️ media: Speed up image pipeline"},{"cwd":"/home/a/storefront","at":\#(ago(18)),"uses":11.2,"sessionId":"demo-5","title":"🧾 storefront: Rename the billing module"},{"cwd":"/home/a/src/omoi","at":\#(ago(40)),"uses":6.3,"sessionId":"s3","title":"🧭 lists: One order for every client"},{"cwd":"/home/a/mist","at":\#(ago(68)),"uses":9.5,"sessionId":"demo-3","title":"🌫️ mist: Noise schedule sweep"},{"cwd":"/home/a/trips","at":\#(ago(130)),"uses":4.1,"sessionId":"s2","title":"💶 BUDGET: Move the trip sheet to euros"}],"sessions":[{"sessionId":"s1","title":"Rename the billing module","cwd":"/home/a/storefront","at":\#(ago(18))},{"sessionId":"s2","title":"Move the trip sheet to euros","cwd":"/home/a/trips","at":\#(ago(130))}]}"#
@@ -81,7 +189,12 @@
 				case "providers": Data(Scripted.providers.utf8)
 				case "add": Scripted.started(on: remote)
 				case "signInReply": Scripted.answered(on: remote)
-				case "use", "hold", "unblock", "signOut", "signInCancel": Data("{}".utf8)
+				case "use", "hold", "unblock", "signOut", "signInCancel", "watch", "unwatch": Data("{}".utf8)
+				case "stat":
+					request.paths.map { paths in
+						let found = paths.map { path in files[path] != nil || folders[path] != nil ? #"{"path":"\#(path)","kind":"\#(folders[path] != nil ? "folder" : "file")","size":1,"mtime":0}"# : "null" }
+						return Data((#"{"files":["# + found.joined(separator: ",") + "]}").utf8)
+					}
 				default: nil
 				}
 			}

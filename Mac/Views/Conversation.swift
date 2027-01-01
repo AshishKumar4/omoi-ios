@@ -60,6 +60,9 @@ struct ConversationPane: View {
 			}
 		}
 		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
+		// A file the conversation names opens beside it.
+		.onAppear { Selecting.of(conversation, source: "your reply").opensFile = { open($0) } }
+		.onChange(of: conversation) { _, now in Selecting.of(now, source: "your reply").opensFile = { open($0) } }
 		// Pictures dropped anywhere on the conversation, the message field too, go with the message being written: read
 		// from the drag's own pasteboard, as a paste is, also as files and promises of files.
 		.overlay {
@@ -75,6 +78,18 @@ struct ConversationPane: View {
 					}
 					.allowsHitTesting(false)
 			}
+		}
+	}
+
+	/// A file the conversation names opens beside it: at once where a link or a step names it, and where code does, once
+	/// the computer says it is there, as a folder where it is one. A path is read in the session's folder.
+	private func open(_ file: FileLink) {
+		guard computer.remote.features.contains("files"), let path = computer.remote.whole(file.path, in: row?.cwd ?? row?.project) else { return NSSound.beep() }
+		let id = computer.id
+		guard file.isFound else { return workspace.openAside(.file(computer: id, path: path, lines: file.lines)) }
+		Task {
+			guard let found = (try? await computer.remote.stat([path]))?.first ?? nil else { return NSSound.beep() }
+			workspace.openAside(found.isFolder ? .folder(computer: id, path: found.path) : .file(computer: id, path: found.path, lines: file.lines))
 		}
 	}
 

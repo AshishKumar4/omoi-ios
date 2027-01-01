@@ -109,11 +109,19 @@ public final class Remote {
 	#if DEBUG
 		/// What a made-up PC answers.
 		@ObservationIgnored public var demoAnswer: @MainActor (HubRequest) -> Data? = { _ in nil }
+		/// The files of a made-up PC, by their paths: where each is, its bytes, or that it is a folder.
+		@ObservationIgnored public var demoFile: (@MainActor (String) -> (path: String, data: Data?, isFolder: Bool)?)?
+		/// The folders of a made-up PC.
+		@ObservationIgnored public var demoFolder: (@MainActor (String) -> [FileEntry]?)?
 	#endif
 	/// Where a session went on that was resumed in another process, and its conversation: only while no other
 	/// conversation runs under the old number.
 	@ObservationIgnored private var successors: [Int: (pid: Int, conversation: String)] = [:]
-	@ObservationIgnored private let connection: Connection
+	@ObservationIgnored let connection: Connection
+	/// Where the files read of this computer are kept.
+	@ObservationIgnored public let fileCache: FileCache
+	/// Who hears of the files and folders shown, by the path the computer resolved, each by its token.
+	@ObservationIgnored var watchers: [String: [UUID: @MainActor (FileChange) -> Void]] = [:]
 	@ObservationIgnored private let copy: LocalCopy
 	/// How long the app took to come back, in seconds, the last times.
 	public private(set) var returns: [Double]
@@ -141,6 +149,7 @@ public final class Remote {
 		self.pc = pc
 		self.connection = connection
 		copy = LocalCopy(id: id)
+		fileCache = FileCache(computer: id)
 		seen = copy.seen()
 		returns = copy.returns()
 		let was = copy.asOf()
@@ -781,6 +790,8 @@ public final class Remote {
 			features = Set(ready.features ?? [])
 			home = ready.home
 			askTerminals()
+			watchAgain()
+		case .changed(let change): tell(change)
 		case .problem(let reason): problem = reason
 		case .terminals(let change):
 			change.apply(to: &terminalList)

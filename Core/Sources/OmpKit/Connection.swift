@@ -80,6 +80,8 @@ public actor Connection {
 		/// The answer to a request that is state, such as a follow's snapshot: applied where the events are handled,
 		/// after every frame that came before it and before every one after it.
 		case answered(Answered)
+		/// A file or folder the app watches changed, or is gone.
+		case changed(FileChange)
 	}
 
 	/// An answer to apply in its place among the events, and the request that waits until it is applied.
@@ -144,6 +146,8 @@ public actor Connection {
 		var finish: @Sendable (Result<Data, any Error>) -> Void
 	}
 	private var waiting: [String: Waiting] = [:]
+	/// Lists and reads that go on, by the id of their request: their frames go there as they come.
+	private var streams: [String: AsyncThrowingStream<Data, any Error>.Continuation] = [:]
 	/// The sessions this app opened, and whether each still is: the hub hears a session's commands only between its
 	/// opening and its closing on this link, and drops all else unanswered. One closed since is asked nothing until it
 	/// is opened again.
@@ -530,6 +534,34 @@ public actor Connection {
 		let unanswered = waiting.values
 		waiting = [:]
 		for request in unanswered { request.finish(.failure(LinkError.disconnected)) }
+		let cut = streams.values
+		streams = [:]
+		for stream in cut { stream.finish(throwing: LinkError.disconnected) }
+	}
+
+	/// Asks for a list or a file, whose frames come in pieces under the request's id: each as it comes, the last one
+	/// last. The computer sends them at the pace of the line, beside all else; `stop(reading:)` gives them up.
+	public func pieces(_ request: HubRequest) -> (id: String, frames: AsyncThrowingStream<Data, any Error>) {
+		calls += 1
+		let id = "c\(calls)"
+		let (frames, stream) = AsyncThrowingStream.makeStream(of: Data.self)
+		guard let link else {
+			stream.finish(throwing: LinkError.disconnected)
+			return (id, frames)
+		}
+		streams[id] = stream
+		let frame = Numbered(id: id, command: request)
+		Task {
+			do { try await link.send(JSONEncoder().encode(frame)) } catch { streams.removeValue(forKey: id)?.finish(throwing: LinkError.disconnected) }
+		}
+		return (id, frames)
+	}
+
+	/// Gives up a list or read: nothing more of it comes, and the computer sends no more.
+	public func stop(reading id: String) async {
+		guard let stream = streams.removeValue(forKey: id) else { return }
+		stream.finish()
+		_ = try? await ask(.stop(reading: id))
 	}
 
 	// MARK: Requests
@@ -731,7 +763,19 @@ public actor Connection {
 			return
 		}
 		switch head.t {
-		case "ready": emit.yield(.ready(try JSONDecoder().decode(Ready.self, from: data)))
+		case "ready":
+			emit.yield(.ready(try JSONDecoder().decode(Ready.self, from: data)))
+			// The computer paces what it sends by the pongs: a word never waits behind a file or a page. A hub of the paired
+			// transport pings by itself, and takes this for nothing.
+			try? await link.send(JSONEncoder().encode(Pong(n: 0)))
+		case "ping": if let n = head.n { try? await link.send(JSONEncoder().encode(Pong(n: n))) }
+		case "read", "list":
+			guard let id = head.id, let stream = streams[id] else { break }
+			stream.yield(data)
+			if head.end == true || head.error != nil || (head.t == "list" && head.more != true) {
+				streams.removeValue(forKey: id)?.finish()
+			}
+		case "changed": emit.yield(.changed(try JSONDecoder().decode(FileChange.self, from: data)))
 		case "sessions": emit.yield(.sessions(try JSONDecoder().decode(SessionListChange.self, from: data)))
 		case "terminals": emit.yield(.terminals(try JSONDecoder().decode(TerminalListChange.self, from: data)))
 		case "signIn": emit.yield(.signIn(try JSONDecoder().decode(SignInFrame.self, from: data)))
@@ -757,8 +801,18 @@ public actor Connection {
 		var id: String?
 		var pid: Int?
 		var message: String?
-		/// The number of a step of a screen. Its view `v` is a name, where the `v` of `ready` is a version.
+		/// The number of a step of a screen, or of a ping. Its view `v` is a name, where the `v` of `ready` is a version.
 		var n: Int?
+		/// Of a list or read: its last piece, one of more to come, or why it failed.
+		var end: Bool?
+		var more: Bool?
+		var error: String?
+	}
+
+	/// The answer to a ping of the computer.
+	private struct Pong: Encodable, Sendable {
+		var op = "pong"
+		var n: Int
 	}
 
 	/// `success` is there on a session's answers only.

@@ -217,6 +217,12 @@ public struct HubRequest: Encodable, Sendable {
 	public var at: Double?
 	/// Of `open`: the session is followed ahead of need, not looked at; on a slow line it gets what is left.
 	public var later: Bool?
+	/// Of `read`: the size and time of the copy the app keeps; while they hold, no bytes come again.
+	public var have: FileFacts?
+	/// Of `stat`: the paths asked about.
+	public var paths: [String]?
+	/// Of `stop`: the request whose list or read is given up.
+	public var read: String?
 
 	public static let usage = HubRequest(op: "usage")
 	/// The computer's folders for what is typed: those that begin so, or, after a `/`, that folder and those in it.
@@ -236,6 +242,17 @@ public struct HubRequest: Encodable, Sendable {
 	/// One tmux command on that pane, while it runs that process; the PC puts in the target.
 	public static func command(_ command: String, on pane: Terminal.Pane) -> Self { .init(op: "terminal", do: "command", pane: pane.named, command: command) }
 	public static func lines(of view: String, from: Int, to: Int) -> Self { .init(op: "lines", v: view, from: from, to: to) }
+	/// A folder's entries, in pieces (`Connection.pieces`).
+	public static func list(_ path: String) -> Self { .init(op: "list", path: path) }
+	/// A file's bytes, in pieces; none while `have` still holds.
+	public static func read(_ path: String, have: FileFacts?) -> Self { .init(op: "read", path: path, have: have) }
+	/// Gives up the list or read of that request.
+	public static func stop(reading id: String) -> Self { .init(op: "stop", read: id) }
+	/// What is at these paths.
+	public static func stat(_ paths: [String]) -> Self { .init(op: "stat", paths: paths) }
+	/// Tells of the file or folder as it changes, until unwatched by the path it answered.
+	public static func watch(_ path: String) -> Self { .init(op: "watch", path: path) }
+	public static func unwatch(_ path: String) -> Self { .init(op: "unwatch", path: path) }
 
 	public static func answer(_ pid: Int, _ response: JSONValue) -> Self { .init(op: "answer", pid: pid, response: response) }
 	public static func start(in cwd: String, resuming sessionId: String? = nil, as agent: AgentOffer? = nil) -> Self {

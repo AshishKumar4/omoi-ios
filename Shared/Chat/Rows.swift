@@ -398,6 +398,9 @@ private struct StepDetail: View {
 	@State private var tries = 0
 	@State private var showsAll = false
 	@Environment(\.openURL) private var openURL
+	#if os(macOS)
+		@Environment(\.selecting) private var selecting
+	#endif
 
 	var body: some View {
 		let step = whole ?? step
@@ -424,6 +427,12 @@ private struct StepDetail: View {
 				if isLoading { ProgressView().controlSize(.small) }
 				if step.result != nil, step.kind != .agent, step.kind != .todo { Button("Full screen") { showsAll = true } }
 				if let body = step.body { Button("Copy") { Platform.copy(body) } }
+				// The files it read or changed open beside the conversation, at their lines.
+				if step.result != nil {
+					ForEach(Array(step.targets.prefix(3).enumerated()), id: \.offset) { _, target in
+						Button("Open \(fileNameOf(path: target.path))") { open(FileLink(target, isFound: false)) }.foregroundStyle(Color.accent)
+					}
+				}
 			}
 			.font(.text(13, .semibold)).foregroundStyle(Color.faint).buttonStyle(.plain)
 		}
@@ -607,5 +616,17 @@ private struct LivePieces: View, Equatable {
 			Spacer(minLength: 0)
 		}
 		.font(.text(14, .medium)).lineLimit(1).frame(minHeight: 26)
+	}
+}
+
+extension StepDetail {
+	/// A file a step read or changed opens beside the conversation: on the Mac through what the conversation's texts open
+	/// with, on the iPhone as a page.
+	fileprivate func open(_ file: FileLink) {
+		#if os(macOS)
+			selecting?.opensFile?(file)
+		#else
+			if let url = file.url { openURL(url) }
+		#endif
 	}
 }

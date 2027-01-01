@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -1579,6 +1579,58 @@ import UniformTypeIdentifiers
 		selecting.letGo()
 		guard failed.isEmpty else { return fail("select", failed.joined(separator: "; ")) }
 		print("check select: ok")
+		return true
+	}
+
+	/// A click on a file the conversation names, written as code, opens it beside the conversation, once the computer
+	/// said it is there: the conversation stays in its part, and the file shows its text in a part of its own. A click on
+	/// another then takes the same part.
+	private static func aFileLinkOpensBeside() -> Bool {
+		let remote = Demo.remote("chat")
+		let computer = Computer(.here, remote: remote)
+		let desk = Desk(computers: [computer])
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: "demo-2", pid: 2))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.contentView = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
+		defer { window.close() }
+		settle(window)
+		settle(window)
+		// The piece whose text names the file, and where the name stands.
+		let linked = (window.contentView?.descendants(PieceView.self) ?? []).lazy.compactMap { piece -> (PieceView, NSRange, FileLink)? in
+			var found: (NSRange, FileLink)?
+			piece.text.enumerateAttribute(.link, in: NSRange(location: 0, length: piece.text.length)) { value, range, stop in
+				if let url = value as? URL, let link = FileLink(url) {
+					found = (range, link)
+					stop.pointee = true
+				}
+			}
+			return found.map { (piece, $0.0, $0.1) }
+		}.first
+		guard let (piece, range, link) = linked, let rect = piece.rects(of: range).first else { return fail("file link", "no text of the conversation names a file") }
+		let point = piece.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+		// The window hands a press to the view under it only when it is key, which none is here: the view gets it itself.
+		let pressed = window.contentView?.superview?.hitTest(point)
+		mouse(.leftMouseUp, at: point, in: window).map { NSApp.postEvent($0, atStart: false) }
+		mouse(.leftMouseDown, at: point, in: window).map { pressed?.mouseDown(with: $0) }
+		let wanted = remote.whole(link.path, in: "/home/a/media")
+		guard waits(window, until: { workspace.parts.contains { $0.item?.path == wanted } }) else {
+			return fail("file link", "a click on \(link.path) opened nothing: the parts show \(workspace.parts.map { String(describing: $0.item) })")
+		}
+		guard workspace.parts.count == 2, workspace.parts.contains(where: { if case .session = $0.item { true } else { false } }) else {
+			return fail("file link", "the conversation is not beside the file: \(workspace.parts.map { String(describing: $0.item) })")
+		}
+		guard waits(window, until: { (window.contentView?.descendants(NSTextView.self) ?? []).contains { $0.string.contains("sharedPool") } }) else {
+			return fail("file link", "the file's text does not show")
+		}
+		picture(window, "check-file-link")
+		// Another file takes the part that shows files.
+		workspace.openAside(.file(computer: computer.id, path: "/home/a/media/REPORT.md", lines: nil))
+		settle(window)
+		guard workspace.parts.count == 2, workspace.parts.contains(where: { $0.item?.path == "/home/a/media/REPORT.md" }) else {
+			return fail("file link", "a second file did not take the part of the first: \(workspace.parts.map { String(describing: $0.item) })")
+		}
+		print("check file link: ok")
 		return true
 	}
 

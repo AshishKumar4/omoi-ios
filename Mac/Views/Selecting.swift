@@ -35,6 +35,8 @@ extension EnvironmentValues {
 
 	private(set) var bubble: Bubble?
 	let remarks: Remarks
+	/// Opens a file the conversation names, beside it: its view says where the conversation's folder is.
+	@ObservationIgnored var opensFile: (@MainActor (FileLink) -> Void)?
 	/// Whose texts these are, when a piece does not say.
 	@ObservationIgnored let source: String
 
@@ -189,7 +191,12 @@ extension EnvironmentValues {
 	private func click(at spot: Spot, in piece: PieceView) {
 		if let remark = remarks.all.first(where: { $0.marks[spot.piece].map { NSLocationInRange(spot.index, $0) } == true }) { return open(remark) }
 		letGo()
-		if let link = piece.link(at: spot.index) { NSWorkspace.shared.open(link) } else { piece.clicked?() }
+		if let link = piece.link(at: spot.index) {
+			// A file is on the computer: it opens beside the conversation, and never in this Mac's own apps.
+			if let file = FileLink(link) { opensFile?(file) } else { NSWorkspace.shared.open(link) }
+		} else {
+			piece.clicked?()
+		}
 	}
 
 	/// The letter at a point of the window: in the text there or nearest beside it, on the line at that height; between

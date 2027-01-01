@@ -122,7 +122,7 @@ struct PartPane: View {
 
 	private var name: String? {
 		guard let item, let computer else { return nil }
-		return item.agent ?? computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title
+		return item.agent ?? computer.session(for: item)?.label.name ?? computer.terminal(for: item)?.title ?? item.path.map { fileNameOf(path: $0) }
 	}
 
 	/// The terminal the session it shows runs in, where that shows instead of its conversation.
@@ -179,6 +179,11 @@ struct PartPane: View {
 				} else {
 					Gone(computer: computer, what: "\(computer.name) is away. The terminal shows again once it is back.", canGoBack: workspace.canGoBack(in: part.id)) { leave(item) }
 				}
+			case .file(_, let path, let lines):
+				// Another file, or other lines of it, is read anew and scrolled there.
+				FilePane(computer: computer, path: path, lines: lines, part: part.id, workspace: workspace).id("\(computer.id)/\(path)/\(lines.map { "\($0.lowerBound)-\($0.upperBound)" } ?? "")")
+			case .folder(_, let path):
+				FolderPane(computer: computer, path: path, part: part.id, workspace: workspace).id("\(computer.id)/\(path)")
 			}
 		} else {
 			Nothing(desk: desk, workspace: workspace)

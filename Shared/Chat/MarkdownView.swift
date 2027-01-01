@@ -85,20 +85,25 @@ struct MarkdownView: View, Equatable {
 	/// As in OMP's terminal: a hue for each depth.
 	static func heading(_ level: UInt32) -> Color { .of(level < 2 ? .magenta : level == 2 ? .yellow : .blue2) }
 
-	/// Emphasis, code and links in the colors OMP's terminal gives them.
+	/// Emphasis, code and links in the colors OMP's terminal gives them. A file of the computer that a link names, or
+	/// code written as a file's name, is a link of its own (`FileLink`): a click opens it beside the conversation.
 	static func inline(_ text: String, codeSize: CGFloat = 14) -> AttributedString {
 		let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
 		var styled = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
 		for run in styled.runs {
+			let opens = run.link.map { $0.scheme?.hasPrefix("http") == true || $0.scheme == "mailto" } ?? false
+			// What a link names on the computer, or code written as a file's name, which may name none.
+			let file = opens ? nil : run.link.flatMap { fileLinkTarget(address: $0.absoluteString) }.map { FileLink($0, isFound: false) }
+				?? (run.inlinePresentationIntent?.contains(.code) == true ? fileCodeTarget(code: String(styled[run.range].characters)).map { FileLink($0, isFound: true) } : nil)
 			if run.inlinePresentationIntent?.contains(.code) == true {
 				styled[run.range].font = .mono(codeSize)
 				styled[run.range].foregroundColor = .of(.green)
-			} else if let link = run.link {
-				// A file is on the PC: its name says which, and a tap could not open it.
-				let opens = link.scheme?.hasPrefix("http") == true || link.scheme == "mailto"
-				if !opens { styled[run.range].link = nil }
+				if !opens { styled[run.range].link = file?.url }
+				if file != nil { styled[run.range].underlineStyle = .single }
+			} else if run.link != nil {
+				if !opens { styled[run.range].link = file?.url }
 				styled[run.range].foregroundColor = .of(opens ? .link : .green)
-				styled[run.range].underlineStyle = opens ? .single : nil
+				styled[run.range].underlineStyle = opens || file != nil ? .single : nil
 			} else if let intent = run.inlinePresentationIntent, intent.contains(.stronglyEmphasized) || intent.contains(.emphasized) {
 				styled[run.range].foregroundColor = .of(.magenta)
 			}

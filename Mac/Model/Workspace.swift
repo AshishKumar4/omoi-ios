@@ -14,10 +14,22 @@ enum Item: Codable, Hashable {
 	case terminal(computer: String, id: String)
 	/// An agent of a session: what it wrote and did, as a session's conversation shows.
 	case agent(computer: String, conversation: String?, pid: Int, agent: String)
+	/// A file of a computer, by its whole path, at the lines a link pointed at.
+	case file(computer: String, path: String, lines: ClosedRange<Int>?)
+	/// A folder of a computer, as the file manager shows it.
+	case folder(computer: String, path: String)
 
 	var computer: String {
 		switch self {
-		case .session(let computer, _, _), .terminal(let computer, _), .agent(let computer, _, _, _): computer
+		case .session(let computer, _, _), .terminal(let computer, _), .agent(let computer, _, _, _), .file(let computer, _, _), .folder(let computer, _): computer
+		}
+	}
+
+	/// The file or folder it shows, if it is one.
+	var path: String? {
+		switch self {
+		case .file(_, let path, _), .folder(_, let path): path
+		default: nil
 		}
 	}
 
@@ -179,6 +191,8 @@ indirect enum Arrangement: Codable, Hashable {
 	var asking: Asking?
 	/// The session's facts show at the right, until they are hidden again.
 	var inspects = false
+	/// The files the parts show, as they read them, by part: the menus and the toolbar save, share and open them.
+	var reads: [UUID: FileRead] = [:]
 	/// The computer whose sessions and terminals the sidebar shows; none shows all of them.
 	var sidebarComputer: String?
 
@@ -353,6 +367,24 @@ indirect enum Arrangement: Codable, Hashable {
 	func open(_ item: Item, in part: UUID, replacing old: Item?) {
 		guard let target = parts.first(where: { $0.id == part }), target.item == old else { return }
 		show(Visit(item: item), in: part)
+	}
+
+	/// A file or folder opens beside what the user reads: in the part that shows this computer's files already, which
+	/// keeps what it showed for Back, or else in a new part to the right.
+	func openAside(_ item: Item) {
+		preview = nil
+		if let shown = parts.first(where: { $0.item?.path != nil && $0.item?.computer == item.computer }) {
+			focus = shown.id
+			if zoomed != nil { zoomed = shown.id }
+			show(Visit(item: item), in: shown.id)
+			return
+		}
+		if focused?.item == nil {
+			show(Visit(item: item), in: focus)
+			return
+		}
+		split(.across)
+		show(Visit(item: item), in: focus)
 	}
 
 	/// In a new part beside the one with the keyboard; one that shows it already only takes the keyboard.
@@ -542,6 +574,18 @@ indirect enum Arrangement: Codable, Hashable {
 		open(all[here.map { ($0 + by + all.count) % all.count } ?? (by > 0 ? 0 : all.count - 1)].item)
 	}
 	func toggleSlimSidebar() { sidebar = sidebar == .slim ? .full : .slim }
+
+	/// What a part shows turned out to be another, as a file that is a folder: it shows that in its place, with no step
+	/// for Back.
+	func becomes(_ old: Item, _ new: Item) {
+		for part in parts where part.item == old {
+			change(part.id) { part in
+				var part = part
+				part.item = new
+				return .part(part)
+			}
+		}
+	}
 
 	/// The item is gone: a part that showed it shows nothing.
 	func forget(_ item: Item) {

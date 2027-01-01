@@ -16,6 +16,8 @@ import SwiftUI
 		var showsTerminal = false
 		var canGoBack = false
 		var canGoForward = false
+		/// Its computer shows its files: the folder of what the part shows opens beside it.
+		var hasFiles = false
 	}
 
 	private(set) var title = ""
@@ -26,6 +28,7 @@ import SwiftUI
 	private(set) var showsTerminal = false
 	private(set) var canGoBack = false
 	private(set) var canGoForward = false
+	private(set) var hasFiles = false
 	/// The room for the title: a share of the window's, in steps.
 	private(set) var titleWidth: CGFloat = 380
 
@@ -45,6 +48,7 @@ import SwiftUI
 		set(\.showsTerminal, facts.showsTerminal)
 		set(\.canGoBack, facts.canGoBack)
 		set(\.canGoForward, facts.canGoForward)
+		set(\.hasFiles, facts.hasFiles)
 	}
 }
 
@@ -67,7 +71,8 @@ struct BarTeller: View {
 			title: focus.title, detail: focus.detail, session: row.map { SessionFacts.Told(of: $0, window: focus.computer?.remote.known($0.pid)?.status.contextWindow.map { Int($0) }) } ?? .init(),
 			hasSession: row != nil,
 			hasTerminal: row.map { focus.item?.agent == nil && focus.computer?.terminal(of: $0) != nil } ?? false,
-			showsTerminal: workspace.showing?.showsTerminal == true, canGoBack: workspace.canGoBack, canGoForward: workspace.canGoForward)
+			showsTerminal: workspace.showing?.showsTerminal == true, canGoBack: workspace.canGoBack, canGoForward: workspace.canGoForward,
+			hasFiles: focus.folder != nil)
 	}
 
 }
@@ -116,6 +121,7 @@ struct DeskToolbar: ToolbarContent {
 			.sharedBackgroundVisibility(.hidden)
 		ToolbarItem(placement: .primaryAction) { ShownPicker(workspace: workspace, bar: bar) }
 			.sharedBackgroundVisibility(.hidden)
+		ToolbarItem(placement: .primaryAction) { FilesButton(desk: desk, workspace: workspace, bar: bar) }
 		ToolbarItem(placement: .primaryAction) { SplitMenu(workspace: workspace) }
 		ToolbarItem(placement: .primaryAction) {
 			Button { workspace.isFinding = true } label: { Label("Go to", systemImage: "magnifyingglass") }
@@ -169,6 +175,20 @@ private struct ShownPicker: View {
 	}
 }
 
+/// The folder of the session, the terminal or the file the part shows, beside it, where its computer shows files.
+private struct FilesButton: View {
+	let desk: Desk
+	let workspace: Workspace
+	let bar: WindowFacts
+
+	var body: some View {
+		if bar.hasFiles {
+			Button { Focus(desk: desk, workspace: workspace).openFolder() } label: { Label("Files", systemImage: "folder") }
+				.help("The files of this folder, beside it (⇧⌘O)")
+		}
+	}
+}
+
 private struct SplitMenu: View {
 	let workspace: Workspace
 
@@ -217,13 +237,13 @@ private struct InspectorButton: View {
 		switch item {
 		case .session: return drawn.session?.what
 		case .terminal: return drawn.terminal?.what
-		// An agent's page ends nothing: its session is ended from the session.
-		case .agent: return nil
+		// An agent's page ends nothing: its session is ended from the session. Nor does a file, which is only read.
+		case .agent, .file, .folder: return nil
 		}
 	}
 
-	/// The window's title: the session, its agent, or the terminal; the system's own for an empty part.
-	var title: String { item?.agent ?? session?.label.name ?? terminal?.title ?? "Omoi" }
+	/// The window's title: the session, its agent, the terminal, or the file; the system's own for an empty part.
+	var title: String { item?.agent ?? session?.label.name ?? terminal?.title ?? item?.path.map { fileNameOf(path: $0) } ?? "Omoi" }
 
 	/// Quietly beside the title: the project, the computer when there are several, and a computer that is not reached.
 	/// How a session stands shows in the sidebar.
@@ -236,6 +256,8 @@ private struct InspectorButton: View {
 			if session.folder != session.label.name { parts.append(session.folder) }
 		} else if let terminal {
 			parts.append(computer.remote.short(terminal.cwd))
+		} else if let path = item?.path, let folder = fileParent(path: path) {
+			parts.append(computer.remote.short(folder))
 		}
 		if desk.computers.count > 1 { parts.append(computer.name) }
 		if case .away = computer.condition { parts.append("away") } else if computer.condition == .reconnecting { parts.append("connecting") }
@@ -245,6 +267,25 @@ private struct InspectorButton: View {
 	func stop() {
 		guard let session, let computer else { return }
 		Task { try? await computer.remote.interrupt(session.pid) }
+	}
+
+	/// The file the part shows, as it reads it.
+	var file: FileRead? { item?.path == nil ? nil : workspace.reads[workspace.focus] }
+
+	/// The folder of what the part shows, where its computer shows files: a session's, a terminal's, where a file is.
+	var folder: String? {
+		guard let computer, computer.remote.features.contains("files") else { return nil }
+		switch item {
+		case .folder(_, let path)?: return path
+		case .file(_, let path, _)?: return fileParent(path: path)
+		default: return session.map { $0.cwd ?? $0.project } ?? terminal?.cwd
+		}
+	}
+
+	/// That folder opens beside what the part shows.
+	func openFolder() {
+		guard let computer, let folder else { return }
+		workspace.openAside(.folder(computer: computer.id, path: folder))
 	}
 }
 
