@@ -115,7 +115,7 @@ private struct PictureView: View {
 	@State private var cannot = false
 
 	/// The most pixels of its longer side that are drawn.
-	private static let pixels = 4096
+	nonisolated private static let pixels = 4096
 
 	var body: some View {
 		Group {
