@@ -2,15 +2,16 @@ import OmpKit
 import SwiftUI
 
 /// What the user pinned for the agent and all its subagents (`/keep`), in order: each by its first line and when, whole
-/// on a tap, with a way to unpin it. An unpin goes by place: until the pins change, or the session answered without
-/// changing them, no other goes, so that two quick taps never drop a second pin.
+/// on a tap, with a way to unpin it where the computer drops pins. A pin is dropped by when it was pinned: two taps, or
+/// two devices, that drop the same one drop that one.
 struct PinList: View {
+	let remote: Remote
 	let session: Session
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 4) {
-			ForEach(Array(session.pins.enumerated()), id: \.element) { index, pin in
-				PinRow(pin: pin, canUnpin: session.isCurrent && !session.hasEnded && !session.isUnpinning) { session.unpin(index) }
+			ForEach(session.pins, id: \.self) { pin in
+				PinRow(pin: pin, unpin: remote.features.contains("pins") && session.isCurrent && !session.hasEnded ? { try await remote.unpin(pin, of: session.pid) } : nil)
 			}
 		}
 	}
@@ -18,9 +19,12 @@ struct PinList: View {
 
 private struct PinRow: View {
 	let pin: FollowPin
-	let canUnpin: Bool
-	let unpin: () -> Void
+	/// None where the computer drops no pins.
+	let unpin: (() async throws -> Void)?
 	@State private var isOpen = false
+	/// It was asked to go, and has not yet: the next pins tell.
+	@State private var goes = false
+	@State private var problem: String?
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 8) {
@@ -39,7 +43,20 @@ private struct PinRow: View {
 				HStack {
 					Button("Copy", systemImage: "square.on.square") { Platform.copy(pin.text) }
 					Spacer(minLength: 0)
-					Button("Unpin", systemImage: "pin.slash", role: .destructive, action: unpin).disabled(!canUnpin)
+					if let problem { Text(problem).foregroundStyle(Color.bad).lineLimit(2) }
+					if let unpin {
+						Button("Unpin", systemImage: "pin.slash", role: .destructive) {
+							goes = true
+							problem = nil
+							Task {
+								do { try await unpin() } catch {
+									goes = false
+									problem = error.localizedDescription
+								}
+							}
+						}
+						.disabled(goes)
+					}
 				}
 				.font(.text(12.5, .semibold))
 				.buttonStyle(.borderless)

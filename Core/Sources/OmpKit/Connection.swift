@@ -59,6 +59,9 @@ public actor Connection {
 		public var features: [String]?
 		/// The user's home folder on that computer.
 		public var home: String?
+		/// The same for the same computer and user, whatever name it is reached by: what the app keeps of its files is
+		/// kept by it.
+		public var machine: String?
 	}
 
 	public enum Event: Sendable {
@@ -540,28 +543,50 @@ public actor Connection {
 	}
 
 	/// Asks for a list or a file, whose frames come in pieces under the request's id: each as it comes, the last one
-	/// last. The computer sends them at the pace of the line, beside all else; `stop(reading:)` gives them up.
-	public func pieces(_ request: HubRequest) -> (id: String, frames: AsyncThrowingStream<Data, any Error>) {
+	/// last. The computer sends them at the pace of the line, beside all else. Who reads them gives them up by letting
+	/// them go, as a task that ends or is cancelled does: the computer sends no more then, nor does the app keep any.
+	public func pieces(_ request: HubRequest) -> Pieces {
 		calls += 1
 		let id = "c\(calls)"
 		let (frames, stream) = AsyncThrowingStream.makeStream(of: Data.self)
+		let pieces = Pieces(frames) { [weak self] in Task { await self?.stop(reading: id) } }
 		guard let link else {
 			stream.finish(throwing: LinkError.disconnected)
-			return (id, frames)
+			return pieces
 		}
 		streams[id] = stream
 		let frame = Numbered(id: id, command: request)
 		Task {
 			do { try await link.send(JSONEncoder().encode(frame)) } catch { streams.removeValue(forKey: id)?.finish(throwing: LinkError.disconnected) }
 		}
-		return (id, frames)
+		return pieces
 	}
 
 	/// Gives up a list or read: nothing more of it comes, and the computer sends no more.
-	public func stop(reading id: String) async {
+	private func stop(reading id: String) async {
 		guard let stream = streams.removeValue(forKey: id) else { return }
 		stream.finish()
 		_ = try? await ask(.stop(reading: id))
+	}
+
+	/// The frames of a list or read on their way. Let go, it gives them up: the computer sends no more of them.
+	public final class Pieces: AsyncSequence, Sendable {
+		public typealias Element = Data
+		private let frames: AsyncThrowingStream<Data, any Error>
+		private let stop: @Sendable () -> Void
+
+		init(_ frames: AsyncThrowingStream<Data, any Error>, stop: @escaping @Sendable () -> Void) { (self.frames, self.stop) = (frames, stop) }
+
+		deinit { stop() }
+
+		/// Holds them while they are read.
+		public struct Iterator: AsyncIteratorProtocol {
+			let pieces: Pieces
+			var frames: AsyncThrowingStream<Data, any Error>.Iterator
+			public mutating func next() async throws -> Data? { try await frames.next() }
+		}
+
+		public func makeAsyncIterator() -> Iterator { Iterator(pieces: self, frames: frames.makeAsyncIterator()) }
 	}
 
 	// MARK: Requests

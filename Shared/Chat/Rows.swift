@@ -398,9 +398,6 @@ private struct StepDetail: View {
 	@State private var tries = 0
 	@State private var showsAll = false
 	@Environment(\.openURL) private var openURL
-	#if os(macOS)
-		@Environment(\.selecting) private var selecting
-	#endif
 
 	var body: some View {
 		let step = whole ?? step
@@ -620,13 +617,9 @@ private struct LivePieces: View, Equatable {
 }
 
 extension StepDetail {
-	/// A file a step read or changed opens beside the conversation: on the Mac through what the conversation's texts open
-	/// with, on the iPhone as a page.
+	/// A file a step read or changed opens as the conversation's view opens it: beside it on the Mac, as a page on the
+	/// iPhone.
 	fileprivate func open(_ file: FileLink) {
-		#if os(macOS)
-			selecting?.opensFile?(file)
-		#else
-			if let url = file.url { openURL(url) }
-		#endif
+		if let url = file.url { openURL(url) }
 	}
 }

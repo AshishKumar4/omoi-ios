@@ -36,12 +36,12 @@ struct DeskCommands: Commands {
 			Button("Reopen Closed Part") { workspace?.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(workspace?.canReopen != true)
 			Divider()
 			// What a file part shows: a copy of it, its path, the system's ways to open it elsewhere.
-			Button("Save a Copy…") { if let read = focus?.file { FileActions.save(read) } }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(focus?.file?.data == nil)
+			Button("Save a Copy…") { if let read = focus?.file { FileActions.save(read) } }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(focus?.file?.url == nil)
 			Button("Copy Path") { copy(focus?.file?.path ?? focus?.item?.path) }.disabled(focus?.item?.path == nil)
 			Menu("Open With") {
-				if let url = focus?.file?.url {
+				if let read = focus?.file, let url = read.url {
 					ForEach(FileActions.apps(for: url), id: \.self) { app in
-						Button(FileManager.default.displayName(atPath: app.path)) { FileActions.open(url, with: app) }
+						Button(FileManager.default.displayName(atPath: app.path)) { FileActions.open(read, with: app) }
 					}
 				}
 			}

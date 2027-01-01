@@ -63,14 +63,14 @@ struct FilePage: View {
 	}
 
 	@ToolbarContentBuilder private func toolbar(_ read: FileRead) -> some ToolbarContent {
-		let kind = read.data == nil ? FileKind.unknown : FileView.kind(of: read)
+		let kind = read.head == nil ? FileKind.unknown : FileView.kind(of: read)
 		if kind == .markdown || kind == .html {
 			ToolbarItem(placement: .topBarTrailing) {
 				Button(showsSource ? "Page" : "Source", systemImage: showsSource ? "doc.richtext" : "chevron.left.forwardslash.chevron.right") { showsSource.toggle() }
 			}
 		}
-		if let url = read.url {
-			ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
+		if let copy = FileCopy(read) {
+			ToolbarItem(placement: .topBarTrailing) { ShareLink(item: copy, preview: SharePreview(copy.name)) }
 		}
 		ToolbarItem(placement: .topBarTrailing) {
 			Menu {

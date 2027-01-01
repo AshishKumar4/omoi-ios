@@ -67,7 +67,7 @@ private struct FactList: View {
 				if !session.pins.isEmpty || session.canPin {
 					section("Pinned", count: session.pins.isEmpty ? nil : "\(session.pins.count)") {
 						if session.pins.isEmpty { quiet("Nothing. Select text and choose Pin for the Agents: it stays word for word before every agent.") }
-						PinList(session: session)
+						PinList(remote: computer.remote, session: session)
 					}
 				}
 				section("Agents", count: agents.isEmpty ? nil : "\(agents.count { $0.isRunning }) of \(agents.count) working") {

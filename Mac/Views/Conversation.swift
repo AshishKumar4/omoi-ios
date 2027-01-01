@@ -60,9 +60,12 @@ struct ConversationPane: View {
 			}
 		}
 		.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
-		// A file the conversation names opens beside it.
-		.onAppear { Selecting.of(conversation, source: "your reply").opensFile = { open($0) } }
-		.onChange(of: conversation) { _, now in Selecting.of(now, source: "your reply").opensFile = { open($0) } }
+		// A file the conversation names opens beside it; the web as before.
+		.environment(\.openURL, OpenURLAction { url in
+			guard let link = FileLink(url) else { return .systemAction }
+			open(link)
+			return .handled
+		})
 		// Pictures dropped anywhere on the conversation, the message field too, go with the message being written: read
 		// from the drag's own pasteboard, as a paste is, also as files and promises of files.
 		.overlay {

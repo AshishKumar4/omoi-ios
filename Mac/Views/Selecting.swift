@@ -33,10 +33,11 @@ extension EnvironmentValues {
 		var source: String
 	}
 
-	private(set) var bubble: Bubble?
+	/// With none, nothing of the views it stood at is kept.
+	private(set) var bubble: Bubble? {
+		didSet { if bubble == nil { stopFollowing() } }
+	}
 	let remarks: Remarks
-	/// Opens a file the conversation names, beside it: its view says where the conversation's folder is.
-	@ObservationIgnored var opensFile: (@MainActor (FileLink) -> Void)?
 	/// The session a selection is pinned for (`/keep`), where its texts are read.
 	@ObservationIgnored weak var pinsTo: Session?
 	/// What is selected can go to the agents as a pin: the session has `/keep`.
@@ -123,7 +124,14 @@ extension EnvironmentValues {
 	}
 
 	func know(_ piece: PieceView) { known[ObjectIdentifier(piece)] = Weak(piece) }
-	func forget(_ piece: PieceView) { known[ObjectIdentifier(piece)] = nil }
+
+	/// A text left the conversation. Once none of it shows anywhere, what was selected goes: this lives as long as the
+	/// app, and keeps no view, text or window of a conversation closed.
+	func forget(_ piece: PieceView) {
+		known[ObjectIdentifier(piece)] = nil
+		known = known.filter { $0.value.piece != nil }
+		if known.isEmpty { (anchor, focus, bubble, isOverBubble, whole, texts, selection, order, anchored) = (nil, nil, nil, false, [:], [:], [:], [], [:]) }
+	}
 
 	var hasSelection: Bool { selection.values.contains { $0.length > 0 } }
 
@@ -196,8 +204,8 @@ extension EnvironmentValues {
 		if let remark = remarks.all.first(where: { $0.marks[spot.piece].map { NSLocationInRange(spot.index, $0) } == true }) { return open(remark) }
 		letGo()
 		if let link = piece.link(at: spot.index) {
-			// A file is on the computer: it opens beside the conversation, and never in this Mac's own apps.
-			if let file = FileLink(link) { opensFile?(file) } else { NSWorkspace.shared.open(link) }
+			// As the conversation's view opens links: a file of the computer beside it, the web in the browser.
+			piece.opens(link)
 		} else {
 			piece.clicked?()
 		}
@@ -353,7 +361,7 @@ extension EnvironmentValues {
 	/// The bubble goes where its text went.
 	private func follow(_ clip: NSView?) {
 		guard let clip, moving?.0 !== clip else { return }
-		for watching in moving?.1 ?? [] { NotificationCenter.default.removeObserver(watching) }
+		stopFollowing()
 		clip.postsBoundsChangedNotifications = true
 		var watched = [NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
 			MainActor.assumeIsolated { self?.moveBubble() }
@@ -366,6 +374,11 @@ extension EnvironmentValues {
 			})
 		}
 		moving = (clip, watched)
+	}
+
+	private func stopFollowing() {
+		for watching in moving?.1 ?? [] { NotificationCenter.default.removeObserver(watching) }
+		moving = nil
 	}
 
 	private func moveBubble() {

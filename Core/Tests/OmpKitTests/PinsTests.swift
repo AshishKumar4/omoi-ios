@@ -6,7 +6,7 @@ import Testing
 @testable import OmpKit
 
 /// What is pinned for the agents of a session (`/keep`): offered only where the session lists the command, sent as a
-/// typed command goes, shown from its status, and unpinned by place, one at a time.
+/// typed command goes, and shown from its status. Unpinning goes through the computer (`FilesTests`).
 @MainActor struct PinsTests {
 	/// A session of an omp that pins: it answers its follow with two pins, lists `/keep`, and takes each command.
 	private static func session(keeps: Bool) -> @Sendable (Data) -> [String] {
@@ -27,7 +27,7 @@ import Testing
 		}
 	}
 
-	@Test func aSelectionIsPinnedOnlyWhereTheSessionKeepsAndUnpinnedOneAtATime() async throws {
+	@Test func aSelectionIsPinnedOnlyWhereTheSessionKeeps() async throws {
 		for keeps in [false, true] {
 			let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","project":"/a","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#], respond: Self.session(keeps: keeps))
 			let remote = computer(link)
@@ -45,15 +45,6 @@ import Testing
 
 			session.pin("Pool per file.\nNot shared.")
 			try await until("the pin") { link.prompts.contains("/keep Pool per file.\nNot shared.") }
-			// Two quick taps drop one: the second waits for the pins the first changes.
-			session.unpin(1)
-			#expect(session.isUnpinning)
-			session.unpin(0)
-			#expect(session.outbox.count { $0.text.hasPrefix("/kept") } == 1)
-			try await until("the unpin") { link.prompts.contains("/kept drop 2") }
-			link.give([#"{"s":7,"f":{"type":"status","status":{"pins":[{"text":"Never push.\nAsk first.","at":1}]}}}"#])
-			try await until("the new pins") { session.pins.count == 1 && !session.isUnpinning && session.outbox.isEmpty }
-			#expect(link.prompts.filter { $0.hasPrefix("/kept") } == ["/kept drop 2"])
 			await remote.forget()
 		}
 	}

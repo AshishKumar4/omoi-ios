@@ -1,7 +1,9 @@
+import ImageIO
 import OmpKit
 import PDFKit
 import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 #if os(macOS)
@@ -14,7 +16,7 @@ import WebKit
 /// A file of a computer as it is best read: Markdown as a reply is drawn, with its source on demand; code and text
 /// colored by the core, with their lines numbered, at the lines a link names; a PDF, a picture, a page, a table; and all
 /// else as the system's preview shows it (office files, sound, film). What nothing shows says so, and can be saved.
-/// While its bytes come, how much came, and a way to give it up.
+/// While its bytes come, how much came, and a way to give it up. A text shows its first bytes alone, and says so.
 struct FileView: View {
 	let read: FileRead
 	/// The lines a link named, marked and scrolled to.
@@ -24,17 +26,17 @@ struct FileView: View {
 
 	var body: some View {
 		switch read.state {
-		case .reading(let have, let size) where read.data == nil: FileProgress(name: fileNameOf(path: read.path), have: have, size: size) { read.giveUp() }
-		case .failed(let why) where read.data == nil: FileProblem(name: fileNameOf(path: read.path), why: why) { read.reload() }
-		case .givenUp where read.data == nil: FileProblem(name: fileNameOf(path: read.path), why: "Given up. It was not read.") { read.reload() }
+		case .reading(let have, let size) where read.url == nil: FileProgress(name: fileNameOf(path: read.path), have: have, size: size) { read.giveUp() }
+		case .failed(let why) where read.url == nil: FileProblem(name: fileNameOf(path: read.path), why: why) { read.reload() }
+		case .givenUp where read.url == nil: FileProblem(name: fileNameOf(path: read.path), why: "Given up. It was not read.") { read.reload() }
 		default:
-			if let data = read.data {
+			if let url = read.url, let head = read.head {
 				VStack(spacing: 0) {
 					if read.isGone {
 						Label("This file is gone from the computer. What shows is what it was.", systemImage: "exclamationmark.triangle")
 							.font(.system(size: 12.5)).foregroundStyle(Color.attention).frame(maxWidth: .infinity).padding(8).background(Color.attention.opacity(0.1))
 					}
-					FileBody(data: data, name: fileNameOf(path: read.path), url: read.url, version: read.version, lines: lines, showsSource: showsSource)
+					FileBody(head: head, size: read.size, name: fileNameOf(path: read.path), url: url, version: read.version, lines: lines, showsSource: showsSource)
 				}
 			} else {
 				ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -44,65 +46,103 @@ struct FileView: View {
 
 	/// What kind a file is, as the core says, by its name and its first bytes.
 	static func kind(of read: FileRead) -> FileKind {
-		fileKind(name: fileNameOf(path: read.path), head: read.data.map { Data($0.prefix(4096)) })
+		fileKind(name: fileNameOf(path: read.path), head: read.head.map { Data($0.prefix(4096)) })
 	}
 }
 
-/// The bytes of a file, drawn as their kind asks.
+/// A file, drawn as its kind asks: a text from its first bytes, all else from the app's copy of it on disk.
 private struct FileBody: View {
-	let data: Data
+	/// Its first bytes, at most `FileRead.previewBytes`.
+	let head: Data
+	let size: Int64
 	let name: String
-	let url: URL?
+	let url: URL
 	let version: Int
 	let lines: ClosedRange<Int>?
 	let showsSource: Bool
 
 	var body: some View {
-		let kind = fileKind(name: name, head: Data(data.prefix(4096)))
+		let kind = fileKind(name: name, head: Data(head.prefix(4096)))
 		switch kind {
 		case .markdown where !showsSource && lines == nil:
-			ScrollView {
-				MarkdownView(text: text, size: 15.5)
-					.frame(maxWidth: 760, alignment: .leading)
-					.padding(.horizontal, 28)
-					.padding(.vertical, 22)
-					.frame(maxWidth: .infinity)
+			cut {
+				ScrollView {
+					MarkdownView(text: text, size: 15.5)
+						.frame(maxWidth: 760, alignment: .leading)
+						.padding(.horizontal, 28)
+						.padding(.vertical, 22)
+						.frame(maxWidth: .infinity)
+				}
 			}
-		case .html where !showsSource: HTMLPage(html: text, version: version)
+		case .html where !showsSource: HTMLPage(url: url, version: version)
 		case .markdown, .html, .code, .text:
-			CodeText(text: text, language: kind == .text ? .prose : CodeLanguage(name), lines: lines, version: version)
-		case .table: ValuesTable(rows: fileTable(text: text, name: name))
-		case .pdf: PDFPages(data: data, version: version)
-		case .image:
-			if let picture = Picture(data: data) {
-				ScrollView([.horizontal, .vertical]) { picture.image.resizable().scaledToFit().frame(maxWidth: picture.size.width, maxHeight: picture.size.height).padding(16) }
-					.frame(maxWidth: .infinity, maxHeight: .infinity)
-			} else if let url {
-				SystemPreview(url: url, version: version)
-			} else {
-				FileCannotShow(name: name)
-			}
-		case .media, .document, .unknown:
-			if let url { SystemPreview(url: url, version: version) } else { FileCannotShow(name: name) }
+			cut { CodeText(text: text, language: kind == .text ? .prose : CodeLanguage(name), lines: lines, version: version) }
+		case .table: cut { ValuesTable(rows: fileTable(text: text, name: name)) }
+		case .pdf: PDFPages(url: url, version: version)
+		case .image: PictureView(url: url, size: size, name: name, version: version)
+		case .media, .document, .unknown: SystemPreview(url: url, version: version)
 		}
 	}
 
-	private var text: String { String(decoding: data, as: UTF8.self) }
+	/// The text of its first bytes: a letter cut at their end is left out.
+	private var text: String {
+		let text = String(decoding: head, as: UTF8.self)
+		return isCut && text.hasSuffix("\u{FFFD}") ? String(text.dropLast()) : text
+	}
+
+	private var isCut: Bool { Int64(head.count) < size }
+
+	/// A text that shows only the first bytes of its file says so above them.
+	@ViewBuilder private func cut(@ViewBuilder _ content: () -> some View) -> some View {
+		VStack(spacing: 0) {
+			if isCut {
+				Label("Shows the first \(fileSizeText(bytes: UInt64(head.count))) of \(fileSizeText(bytes: UInt64(size))). Save a copy or open it with another app for all of it.", systemImage: "scissors")
+					.font(.system(size: 12)).foregroundStyle(Color.quiet).frame(maxWidth: .infinity).padding(7).background(Color.card.opacity(0.6))
+			}
+			content()
+		}
+	}
 }
 
-/// A picture, as the platform draws it.
-private struct Picture {
-	let image: Image
-	let size: CGSize
+/// A picture, drawn from the app's copy at the size a screen shows, off the main actor: a large one never comes into
+/// memory whole.
+private struct PictureView: View {
+	let url: URL
+	let size: Int64
+	let name: String
+	let version: Int
+	@State private var picture: CGImage?
+	@State private var cannot = false
 
-	init?(data: Data) {
-		#if os(macOS)
-			guard let picture = NSImage(data: data) else { return nil }
-			(image, size) = (Image(nsImage: picture), picture.size)
-		#else
-			guard let picture = UIImage(data: data) else { return nil }
-			(image, size) = (Image(uiImage: picture), picture.size)
-		#endif
+	/// The most pixels of its longer side that are drawn.
+	private static let pixels = 4096
+
+	var body: some View {
+		Group {
+			if let picture {
+				ScrollView([.horizontal, .vertical]) {
+					Image(decorative: picture, scale: 1).resizable().scaledToFit()
+						.frame(maxWidth: CGFloat(picture.width), maxHeight: CGFloat(picture.height)).padding(16)
+				}
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
+			} else if cannot {
+				SystemPreview(url: url, version: version)
+			} else {
+				ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+			}
+		}
+		.task(id: version) {
+			picture = await Self.drawn(url)
+			cannot = picture == nil
+		}
+	}
+
+	@concurrent nonisolated private static func drawn(_ url: URL) async -> CGImage? {
+		guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+		let options: [CFString: Any] = [
+			kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: pixels,
+		]
+		return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
 	}
 }
 
@@ -381,10 +421,10 @@ struct CodeText: View {
 
 /// A PDF, page after page, as the system draws it; a new state keeps the page.
 private struct PDFPages: View {
-	let data: Data
+	let url: URL
 	let version: Int
 
-	var body: some View { Pages(data: data, version: version) }
+	var body: some View { Pages(url: url, version: version) }
 
 	/// The version it shows.
 	final class Shown {
@@ -398,67 +438,69 @@ private struct PDFPages: View {
 		return view
 	}
 
-	/// The document anew only for a new state of the file, at the page the reader was on.
-	@MainActor static func show(_ data: Data, version: Int, in view: PDFView, shown: Shown) {
+	/// The document anew only for a new state of the file, at the page the reader was on. The system reads its pages
+	/// from the copy as they show.
+	@MainActor static func show(_ url: URL, version: Int, in view: PDFView, shown: Shown) {
 		guard shown.version != version else { return }
 		shown.version = version
 		let page = view.currentPage.flatMap { view.document?.index(for: $0) }
-		view.document = PDFDocument(data: data)
+		view.document = PDFDocument(url: url)
 		if let page, let document = view.document, page < document.pageCount, let at = document.page(at: page) { view.go(to: at) }
 	}
 
 	#if os(macOS)
 		private struct Pages: NSViewRepresentable {
-			let data: Data
+			let url: URL
 			let version: Int
 			func makeCoordinator() -> Shown { Shown() }
 			func makeNSView(context _: Context) -> PDFView { PDFPages.made() }
-			func updateNSView(_ view: PDFView, context: Context) { PDFPages.show(data, version: version, in: view, shown: context.coordinator) }
+			func updateNSView(_ view: PDFView, context: Context) { PDFPages.show(url, version: version, in: view, shown: context.coordinator) }
 		}
 	#else
 		private struct Pages: UIViewRepresentable {
-			let data: Data
+			let url: URL
 			let version: Int
 			func makeCoordinator() -> Shown { Shown() }
 			func makeUIView(context _: Context) -> PDFView { PDFPages.made() }
-			func updateUIView(_ view: PDFView, context: Context) { PDFPages.show(data, version: version, in: view, shown: context.coordinator) }
+			func updateUIView(_ view: PDFView, context: Context) { PDFPages.show(url, version: version, in: view, shown: context.coordinator) }
 		}
 	#endif
 }
 
 /// A page of HTML as a browser shows it; scripts run, as in a browser.
 private struct HTMLPage: View {
-	let html: String
+	let url: URL
 	let version: Int
 
-	var body: some View { Page(html: html, version: version) }
+	var body: some View { Page(url: url, version: version) }
 
 	/// The version it shows.
 	final class Shown {
 		var version = -1
 	}
 
-	@MainActor static func load(_ html: String, version: Int, in view: WKWebView, shown: Shown) {
+	/// From the app's copy, which the page alone may read: the browser reads it, however large.
+	@MainActor static func load(_ url: URL, version: Int, in view: WKWebView, shown: Shown) {
 		guard shown.version != version else { return }
 		shown.version = version
-		view.loadHTMLString(html, baseURL: nil)
+		view.loadFileURL(url, allowingReadAccessTo: url)
 	}
 
 	#if os(macOS)
 		private struct Page: NSViewRepresentable {
-			let html: String
+			let url: URL
 			let version: Int
 			func makeCoordinator() -> Shown { Shown() }
 			func makeNSView(context _: Context) -> WKWebView { WKWebView() }
-			func updateNSView(_ view: WKWebView, context: Context) { HTMLPage.load(html, version: version, in: view, shown: context.coordinator) }
+			func updateNSView(_ view: WKWebView, context: Context) { HTMLPage.load(url, version: version, in: view, shown: context.coordinator) }
 		}
 	#else
 		private struct Page: UIViewRepresentable {
-			let html: String
+			let url: URL
 			let version: Int
 			func makeCoordinator() -> Shown { Shown() }
 			func makeUIView(context _: Context) -> WKWebView { WKWebView() }
-			func updateUIView(_ view: WKWebView, context: Context) { HTMLPage.load(html, version: version, in: view, shown: context.coordinator) }
+			func updateUIView(_ view: WKWebView, context: Context) { HTMLPage.load(url, version: version, in: view, shown: context.coordinator) }
 		}
 	#endif
 }
@@ -518,4 +560,21 @@ struct SystemPreview: View {
 			}
 		}
 	#endif
+}
+
+/// A file of the computer as it leaves the app, shared or saved elsewhere: a copy of its own, made as it goes, so that
+/// what another app does with it is never shown as the computer's.
+nonisolated struct FileCopy: Transferable {
+	let url: URL
+	let name: String
+
+	/// Once the app has the whole file.
+	@MainActor init?(_ read: FileRead) {
+		guard let url = read.url else { return nil }
+		(self.url, name) = (url, fileNameOf(path: read.path))
+	}
+
+	static var transferRepresentation: some TransferRepresentation {
+		FileRepresentation(exportedContentType: .data) { copy in SentTransferredFile(try await FileCache.export(copy.url, as: copy.name), allowAccessingOriginalFile: false) }
+	}
 }

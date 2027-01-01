@@ -28,11 +28,13 @@ struct TextPiece: NSViewRepresentable {
 	/// A click that selects nothing, opens no link and no comment.
 	var clicked: (@MainActor () -> Void)?
 	@Environment(\.selecting) private var selecting
+	@Environment(\.openURL) private var openURL
 
 	func makeNSView(context: Context) -> PieceView { PieceView() }
 
 	func updateNSView(_ view: PieceView, context: Context) {
 		view.clicked = clicked
+		view.opens = openURL
 		view.show(key: key, text: text, source: source, wraps: wraps, lineLimit: lineLimit, in: selecting)
 	}
 
@@ -106,6 +108,8 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	private(set) var text = NSAttributedString()
 	private(set) var source: String?
 	var clicked: (@MainActor () -> Void)?
+	/// How its links open: as the view it is in opens them.
+	var opens = OpenURLAction { _ in .systemAction }
 	private var wraps = true
 	private var lineLimit: Int?
 	private(set) weak var selecting: Selecting?

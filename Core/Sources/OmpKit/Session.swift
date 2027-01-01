@@ -95,14 +95,10 @@ public final class Session {
 	public var canPin: Bool { !hasEnded && commands.contains { $0.name == "keep" } }
 	/// What the user pinned for the agent and all its subagents, in order; none in a session of an older omp.
 	public var pins: [FollowPin] { status.pins ?? [] }
-	/// An unpin went out and neither the pins changed nor the session answered it: no other goes meanwhile, as places
-	/// move once it is gone.
-	public var isUnpinning: Bool { conversation.state.isUnpinning }
 
-	/// Pins `text` word for word for the agent and all its subagents, as `/keep` typed in the message field goes.
+	/// Pins `text` word for word for the agent and all its subagents, as `/keep` typed in the message field goes. A pin
+	/// is dropped through the computer (`Remote.unpin`).
 	public func pin(_ text: String) { conversation.pin(text) }
-	/// Unpins the pin at `index` of `pins`, by its place (`/kept drop`).
-	public func unpin(_ index: Int) { conversation.unpin(index) }
 
 	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
 		platform = SessionPlatform(connection: connection, copy: copy)

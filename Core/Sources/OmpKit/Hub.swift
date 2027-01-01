@@ -250,9 +250,12 @@ public struct HubRequest: Encodable, Sendable {
 	public static func stop(reading id: String) -> Self { .init(op: "stop", read: id) }
 	/// What is at these paths.
 	public static func stat(_ paths: [String]) -> Self { .init(op: "stat", paths: paths) }
-	/// Tells of the file or folder as it changes, until unwatched by the path it answered.
+	/// Tells of the file or folder as it changes, until unwatched by the path asked or answered; answers its facts now.
 	public static func watch(_ path: String) -> Self { .init(op: "watch", path: path) }
 	public static func unwatch(_ path: String) -> Self { .init(op: "unwatch", path: path) }
+	/// Drops what the user pinned for the agents of a session, by when it was pinned: a pin dropped already is dropped
+	/// once, whoever asked first. Where the features have `pins`.
+	public static func unpin(_ pid: Int, at: Double) -> Self { .init(op: "unpin", pid: pid, at: at) }
 
 	public static func answer(_ pid: Int, _ response: JSONValue) -> Self { .init(op: "answer", pid: pid, response: response) }
 	public static func start(in cwd: String, resuming sessionId: String? = nil, as agent: AgentOffer? = nil) -> Self {

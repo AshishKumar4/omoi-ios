@@ -118,10 +118,12 @@ public final class Remote {
 	/// conversation runs under the old number.
 	@ObservationIgnored private var successors: [Int: (pid: Int, conversation: String)] = [:]
 	@ObservationIgnored let connection: Connection
-	/// Where the files read of this computer are kept.
-	@ObservationIgnored public let fileCache: FileCache
-	/// Who hears of the files and folders shown, by the path the computer resolved, each by its token.
-	@ObservationIgnored var watchers: [String: [UUID: @MainActor (FileChange) -> Void]] = [:]
+	/// Where the files read of this computer are kept: by the machine it says it is, else for this connection alone.
+	@ObservationIgnored public private(set) var fileCache: FileCache
+	/// Who watches the files and folders shown, each by its token.
+	@ObservationIgnored var watchers: [UUID: FileWatcher] = [:]
+	/// The name this device keeps what it knows of the computer under.
+	@ObservationIgnored private let copyName: String
 	@ObservationIgnored private let copy: LocalCopy
 	/// How long the app took to come back, in seconds, the last times.
 	public private(set) var returns: [Double]
@@ -149,7 +151,8 @@ public final class Remote {
 		self.pc = pc
 		self.connection = connection
 		copy = LocalCopy(id: id)
-		fileCache = FileCache(computer: id)
+		copyName = id
+		fileCache = FileCache(copy: id, machine: nil)
 		seen = copy.seen()
 		returns = copy.returns()
 		let was = copy.asOf()
@@ -163,6 +166,8 @@ public final class Remote {
 			for await event in events { self?.receive(event) }
 		}
 		findWaiting()
+		// What was kept of single connections before goes: a file shown of one may still be open until then.
+		Task { [fileCache] in await FileCache.removeOnce(of: id, but: fileCache) }
 	}
 
 	public convenience init(_ pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { _ in .ephemeral }) {
@@ -614,11 +619,18 @@ public final class Remote {
 		return inOpen + kept + notes.reduce(0) { $0 + Int($1.messages) }
 	}
 
-	/// Removes everything this phone kept of the PC.
+	/// Removes everything this phone kept of the PC, its files too.
 	public func forget() async {
 		await connection.stop()
 		rested = []
 		copy.remove()
+		await FileCache.remove(of: copyName)
+	}
+
+	/// Drops what the user pinned for the agents of the session of `pid`, by when it was pinned: a pin another device
+	/// dropped already is dropped once. Where the computer has the feature `pins`.
+	public func unpin(_ pin: FollowPin, of pid: Int) async throws {
+		_ = try await ask(.unpin(pid, at: pin.at))
 	}
 
 	/// The sessions anew, and `list`, their index by process, with them: the rows of the list are looked up there.
@@ -789,6 +801,8 @@ public final class Remote {
 			if let name = ready.name { self.name = name }
 			features = Set(ready.features ?? [])
 			home = ready.home
+			// Another machine may answer to the same name: what was kept of one is never shown as the other's.
+			fileCache = FileCache(copy: copyName, machine: ready.machine)
 			askTerminals()
 			watchAgain()
 		case .changed(let change): tell(change)

@@ -54,7 +54,7 @@ private struct FileBar: View {
 	let workspace: Workspace
 
 	var body: some View {
-		let kind = read.data == nil ? FileKind.unknown : FileView.kind(of: read)
+		let kind = read.head == nil ? FileKind.unknown : FileView.kind(of: read)
 		HStack(spacing: 8) {
 			Image(systemName: FileIcons.symbol(of: kind)).foregroundStyle(Color.faint)
 			let folder = Text(computer.remote.short(fileParent(path: read.path) ?? "") + "/").foregroundStyle(Color.faint)
@@ -66,15 +66,15 @@ private struct FileBar: View {
 				.truncationMode(.head)
 				.help("\(computer.remote.short(read.path)) on \(computer.name)")
 			Spacer(minLength: 8)
-			if case .reading(let have, let size?) = read.state, read.isAgain || read.data != nil {
+			if case .reading(let have, let size?) = read.state, read.isAgain || read.url != nil {
 				ProgressView(value: Double(have), total: Double(max(size, 1))).frame(width: 80).controlSize(.small)
 			}
 			if kind == .markdown || kind == .html {
 				Toggle(isOn: $showsSource) { Label("Source", systemImage: "chevron.left.forwardslash.chevron.right") }
 					.toggleStyle(.button).labelStyle(.iconOnly).help(showsSource ? "Show it as it reads" : "Show its source")
 			}
-			if let url = read.url {
-				ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }.labelStyle(.iconOnly).help("Share a copy")
+			if let copy = FileCopy(read) {
+				ShareLink(item: copy, preview: SharePreview(copy.name)) { Label("Share", systemImage: "square.and.arrow.up") }.labelStyle(.iconOnly).help("Share a copy")
 			}
 			Menu {
 				FileMenu(read: read, computer: computer, workspace: workspace)
@@ -101,15 +101,15 @@ struct FileMenu: View {
 	let workspace: Workspace
 
 	var body: some View {
-		Button("Save a Copy…") { FileActions.save(read) }.disabled(read.data == nil)
+		Button("Save a Copy…") { FileActions.save(read) }.disabled(read.url == nil)
 		Button("Copy Path") { FileActions.copy(read.path) }
 		if let url = read.url {
 			Menu("Open With") {
 				ForEach(FileActions.apps(for: url), id: \.self) { app in
-					Button(FileManager.default.displayName(atPath: app.path)) { FileActions.open(url, with: app) }
+					Button(FileManager.default.displayName(atPath: app.path)) { FileActions.open(read, with: app) }
 				}
 				Divider()
-				Button("Default App") { NSWorkspace.shared.open(url) }
+				Button("Default App") { FileActions.open(read, with: nil) }
 			}
 		}
 		Divider()
@@ -120,17 +120,26 @@ struct FileMenu: View {
 	}
 }
 
-/// The system's ways with a file the app keeps a copy of.
+/// The system's ways with a file the app keeps a copy of. What leaves the app is a copy of its own, made off the main
+/// actor: what another program changes is never shown as the computer's.
 @MainActor enum FileActions {
 	static func save(_ read: FileRead) {
-		guard let data = read.data else { return }
+		guard let url = read.url else { return }
 		let panel = NSSavePanel()
 		panel.nameFieldStringValue = fileNameOf(path: read.path)
 		panel.canCreateDirectories = true
 		panel.begin { answer in
 			guard answer == .OK, let place = panel.url else { return }
-			do { try data.write(to: place, options: .atomic) } catch { NSAlert(error: error).runModal() }
+			Task {
+				do { try await copy(url, to: place) } catch { NSAlert(error: error).runModal() }
+			}
 		}
+	}
+
+	/// The copy goes where the user chose, in place of what was there: the panel asked.
+	@concurrent nonisolated private static func copy(_ url: URL, to place: URL) async throws {
+		try? FileManager.default.removeItem(at: place)
+		try FileManager.default.copyItem(at: url, to: place)
 	}
 
 	static func copy(_ text: String) {
@@ -145,8 +154,20 @@ struct FileMenu: View {
 		return (first.map { [$0] } ?? []) + all.filter { $0 != first }.prefix(12)
 	}
 
-	static func open(_ url: URL, with app: URL) {
-		NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+	/// A copy of its own opens in `app`, or in the one the system opens such files with.
+	static func open(_ read: FileRead, with app: URL?) {
+		Task {
+			do {
+				let copy = try await read.export()
+				if let app {
+					_ = try await NSWorkspace.shared.open([copy], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+				} else {
+					NSWorkspace.shared.open(copy)
+				}
+			} catch {
+				NSAlert(error: error).runModal()
+			}
+		}
 	}
 }
 

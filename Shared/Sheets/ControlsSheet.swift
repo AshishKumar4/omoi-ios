@@ -95,7 +95,7 @@ struct ControlsSheet: View {
 			if !session.pins.isEmpty {
 				VStack(alignment: .leading, spacing: 6) {
 					Heading("Pinned for the agents")
-					PinList(session: session)
+					PinList(remote: remote, session: session)
 				}
 			}
 			LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
