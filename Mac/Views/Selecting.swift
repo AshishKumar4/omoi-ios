@@ -56,7 +56,7 @@ extension EnvironmentValues {
 	@ObservationIgnored private var whole: [PieceKey: NSRange] = [:]
 	/// What the bubble stands at, to find it again when the conversation scrolls.
 	@ObservationIgnored private var anchored: [PieceKey: NSRange] = [:]
-	@ObservationIgnored private var scrolling: (NSView, NSObjectProtocol)?
+	@ObservationIgnored private var moving: (NSView, [NSObjectProtocol])?
 
 	private enum Unit { case letter, word, line }
 
@@ -329,7 +329,7 @@ extension EnvironmentValues {
 	}
 
 	/// Below the last line of `ranges`, in the window from its top left. The bubble moves with it while the conversation
-	/// scrolls.
+	/// scrolls, grows or takes another width.
 	private func end(of ranges: [PieceKey: NSRange]) -> CGPoint? {
 		guard let key = order.last(where: { (ranges[$0]?.length ?? 0) > 0 && piece($0) != nil }), let range = ranges[key], let piece = piece(key),
 			let line = piece.rects(of: range).last, let root = sequence(first: piece as NSView, next: \.superview).first(where: { $0 is ConversationHost })
@@ -341,16 +341,25 @@ extension EnvironmentValues {
 
 	/// The bubble goes where its text went.
 	private func follow(_ clip: NSView?) {
-		guard let clip, scrolling?.0 !== clip else { return }
-		if let (_, watching) = scrolling { NotificationCenter.default.removeObserver(watching) }
+		guard let clip, moving?.0 !== clip else { return }
+		for watching in moving?.1 ?? [] { NotificationCenter.default.removeObserver(watching) }
 		clip.postsBoundsChangedNotifications = true
-		let watching = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
-			MainActor.assumeIsolated {
-				guard let self, self.bubble != nil, let place = self.end(of: self.anchored) else { return }
-				self.bubble?.place = place
-			}
+		var watched = [NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+			MainActor.assumeIsolated { self?.moveBubble() }
+		}]
+		for view in [clip, (clip as? NSClipView)?.documentView].compactMap(\.self) {
+			view.postsFrameChangedNotifications = true
+			watched.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main) { [weak self] _ in
+				// The rows take their places after the paper took its size.
+				Task { @MainActor in self?.moveBubble() }
+			})
 		}
-		scrolling = (clip, watching)
+		moving = (clip, watched)
+	}
+
+	private func moveBubble() {
+		guard bubble != nil, let place = end(of: anchored), place != bubble?.place else { return }
+		bubble?.place = place
 	}
 
 	/// The comment begins with what was typed.

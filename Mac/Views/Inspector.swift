@@ -56,7 +56,7 @@ private struct FactList: View {
 			VStack(alignment: .leading, spacing: 18) {
 				section("Model") {
 					fact(status.model?.name ?? "–", detail: status.thinkingLevel.map { "thinks \($0.wire.rawValue)" })
-					if let percent = status.contextPercent { gauge("Context", Int(percent), detail: status.contextWindow.map { "of \(Int($0 / 1000))k" }) }
+					if let percent = status.contextPercent { gauge("Context", Int(percent), detail: status.contextWindow.map { "of \($0.formatted(.number.notation(.compactName)))" }) }
 					if let cost = status.cost { fact(cost.formatted(.currency(code: "USD").precision(.fractionLength(2))), detail: "so far") }
 					// As the terminal's status line tells it.
 					if let cache = status.cacheHitPercent { fact("\(cache.formatted(.number.precision(.fractionLength(0...1))))%", detail: "of the prompt from the cache") }
