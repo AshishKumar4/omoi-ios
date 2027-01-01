@@ -59,6 +59,12 @@ struct DeskWindow: View {
 			Asked(asking: asking, desk: desk, workspace: workspace).frame(width: size.width, height: size.height)
 		}
 		.overlay(alignment: .bottom) { ClosingBar(closing: desk.closing) }
+		// Said here: the terminal it was typed in is left.
+		.onChange(of: desk.computers.map(\.remote.typingLost)) { before, _ in
+			for computer in desk.computers {
+				if let lost = computer.remote.typingLost, !before.contains(lost) { desk.closing.problem = computer.remote.sentence(lost) }
+			}
+		}
 		.toolbar { DeskToolbar(desk: desk, workspace: workspace, bar: bar) }
 		.background { NavigationInput(workspace: workspace) }
 		.focusedSceneValue(\.workspace, workspace)

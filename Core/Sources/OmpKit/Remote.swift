@@ -118,6 +118,19 @@ public final class Remote {
 	/// The user's tmux keys as they were read last, by tmux server; under no name those of an earlier start, of whichever
 	/// server. They stand in until they are read again.
 	@ObservationIgnored private var tmuxKeys: [String?: Bindings] = [:]
+	/// Something typed in a terminal was left before the connection came back, and was not sent.
+	public struct TypingLost: Identifiable, Hashable, Sendable {
+		public let id = UUID()
+		public var pane: Terminal.Pane
+	}
+
+	/// What the user is told of it.
+	public func sentence(_ lost: TypingLost) -> String {
+		let title = terminals.first { $0.panes.contains { $0.id == lost.pane.id } }?.title ?? "a terminal"
+		return "Not sent: what you typed in \(title) while \(name) was away."
+	}
+
+	public internal(set) var typingLost: TypingLost?
 	/// How long the app took to come back, in seconds, the last times.
 	public private(set) var returns: [Double]
 	@ObservationIgnored private var startedAt: ContinuousClock.Instant?

@@ -126,6 +126,9 @@ struct HomeStage: View {
 			}
 			.sheet(item: $question) { QuestionSheet(remote: remote, pid: $0.id) }
 			.asks(for: closing)
+			// Said here: the terminal it was typed in is left.
+			.overlay(alignment: .bottom) { if let notice = closing.keys.notice { Notice(text: notice) { closing.keys.say(nil) }.padding(.bottom, 12) } }
+			.onChange(of: remote.typingLost) { _, lost in closing.keys.say(lost.map(remote.sentence)) }
 			.alert("A terminal in", isPresented: Binding(get: { typedFolder != nil }, set: { if !$0 { typedFolder = nil } })) {
 				TextField("/home/you/project", text: Binding(get: { typedFolder ?? "" }, set: { typedFolder = $0 })).plainInput()
 				Button("Start") { start(in: typedFolder.map(expanded)) }

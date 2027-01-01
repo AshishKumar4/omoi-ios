@@ -41,7 +41,11 @@ import OmoiCore
 	public func load(for terminal: Terminal, from remote: Remote) async {
 		// A prefix typed before the connection changed is not one for what shows after it.
 		cancel()
-		if server != terminal.server { (server, bindings, isWithout) = (terminal.server, remote.knownKeys(of: terminal.server), false) }
+		if server != terminal.server {
+			(server, bindings, isWithout) = (terminal.server, remote.knownKeys(of: terminal.server), false)
+			// What waited for the keys goes before what is typed from now on.
+			if bindings != nil { release() }
+		}
 		guard remote.isCurrent else { return }
 		let read = try? await remote.readKeys(of: terminal)
 		// Another server's terminal came meanwhile: these keys are not its keys.
