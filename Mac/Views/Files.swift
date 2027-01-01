@@ -253,7 +253,7 @@ struct FolderPane: View {
 		return Table(shown, selection: $selection, sortOrder: Binding(get: { [sorted] }, set: { choose($0.first) })) {
 			TableColumn("Name", sortUsing: SortBy(by: .name)) { entry in
 				Label { Text(entry.name).lineLimit(1).truncationMode(.middle).opacity(entry.name.hasPrefix(".") ? 0.6 : 1) } icon: {
-					Image(systemName: FileIcons.symbol(of: entry)).foregroundStyle(entry.kind == .folder ? Color.accent : Color.faint)
+					Image(systemName: FileIcons.symbol(of: entry)).foregroundStyle(entry.kind == .folder ? Color.accent : Color.faint).frame(width: 18)
 				}
 			}
 			TableColumn("Size", sortUsing: SortBy(by: .size)) { entry in
