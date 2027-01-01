@@ -67,6 +67,12 @@ public final class Session {
 
 	/// Opened again after it was let go, in the process that has its conversation now: what the last one refused is over.
 	func goesOn(in pid: Int) { conversation.goesOn(in: Int64(pid)) }
+	/// The agent was asked and has not begun to answer.
+	public var isThinking: Bool { conversation.state.isThinking }
+	/// The messages of `outbox` it has, though the conversation does not show them yet, by their numbers: it thinks about
+	/// these, and the others wait until it is done.
+	public var withAgent: [String] { conversation.state.withAgent }
+
 
 	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
 		platform = SessionPlatform(connection: connection, copy: copy)
