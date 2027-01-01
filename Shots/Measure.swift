@@ -416,7 +416,9 @@ import SwiftUI
 				RunLoop.main.run(until: .now + 0.25)
 			}
 			guard let list = window.contentView?.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first, session.turns.count == 11 else { return print("measure send: FAILED: the conversation did not open") }
-			let sample = isSampled ? sampling("send", seconds: 4) : nil
+			let sample = isSampled ? sampling("send", seconds: 8) : nil
+			// A busy Mac takes seconds to attach: sent before that, the profile shows an app at rest.
+			if isSampled { RunLoop.main.run(until: .now + 3) }
 			var frames: [Double] = []
 			var inSight: Double?
 			var isRow: Double?
