@@ -401,8 +401,9 @@ import SwiftUI
 	}
 
 	/// A message sent at the end of a long turn of work, as the owner sends it: every frame from Return until the list is
-	/// still again, and when the message stands in sight. The turn before it folds then: one of 30 steps and one of 300
-	/// show whether that grows with the turn. Then once more while the system samples.
+	/// still again, when the message stands below the last answer, on its way, and when it is a row of the conversation.
+	/// The turn before it folds then: one of 30 steps and one of 300 show whether that grows with the turn. Then once
+	/// more while the system samples.
 	private static func sending() {
 		let words = "Run the payment tests again"
 		for (steps, isSampled) in [(30, false), (300, false), (300, true)] {
@@ -418,6 +419,9 @@ import SwiftUI
 			let sample = isSampled ? sampling("send", seconds: 4) : nil
 			var frames: [Double] = []
 			var inSight: Double?
+			var isRow: Double?
+			var height: CGFloat { list.documentView?.frame.height ?? 0 }
+			let was = height
 			let start = CACurrentMediaTime()
 			session.send(words)
 			while CACurrentMediaTime() - start < 3 {
@@ -427,15 +431,19 @@ import SwiftUI
 				CATransaction.flush()
 				let now = CACurrentMediaTime()
 				frames.append((now - frame) * 1000)
-				if inSight == nil, let turn = session.turns.last, turn.prompt?.text == words, let top = list.offset(of: turn.id), top >= 0, top < list.contentView.bounds.height {
-					inSight = (now - start) * 1000
+				// The list grew by it, and its end is in sight.
+				let isLaidOut = height > was && height - list.contentView.bounds.maxY < 12
+				if inSight == nil, isLaidOut, session.outbox.contains(where: { $0.text == words }) || session.turns.last?.prompt?.text == words { inSight = (now - start) * 1000 }
+				if isRow == nil, let turn = session.turns.last, turn.prompt?.text == words, let top = list.offset(of: turn.id), top >= 0, top < list.contentView.bounds.height {
+					isRow = (now - start) * 1000
 				}
 			}
 			if let sample { while sample.isRunning { RunLoop.main.run(until: .now + 0.1) } }
 			guard !isSampled else { continue }
 			let (longest, slow) = (frames.max() ?? 0, frames.filter { $0 > 16 })
-			let failed = (inSight ?? .infinity) > 50 || longest > 50
-			print(String(format: "measure send after %d steps: %@message in sight after %@; longest frame %.1f ms, %d frames over 50 ms, %d over 16 ms, %.0f ms in those", steps, failed ? "FAILED: " : "", inSight.map { String(format: "%.1f ms", $0) } ?? "never", longest, frames.count { $0 > 50 }, slow.count, slow.reduce(0, +)))
+			let failed = (inSight ?? .infinity) > 50 || isRow == nil || longest > 50
+			let after = { (time: Double?) in time.map { String(format: "%.1f ms", $0) } ?? "never" }
+			print(String(format: "measure send after %d steps: %@message in sight after %@, a row after %@; longest frame %.1f ms, %d frames over 50 ms, %d over 16 ms, %.0f ms in those", steps, failed ? "FAILED: " : "", after(inSight), after(isRow), longest, frames.count { $0 > 50 }, slow.count, slow.reduce(0, +)))
 		}
 	}
 
