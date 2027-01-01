@@ -300,7 +300,7 @@ final class ScreenView: NSView, NSTextInputClient {
 	}
 
 	override func mouseDown(with event: NSEvent) {
-		guard takesInput else { return }
+		guard takesInput else { return clicked?() ?? () }
 		window?.makeFirstResponder(self)
 		clicked?()
 		if event.modifierFlags.contains(.command), let screen, let link = screen.link(at: spot(at: event.locationInWindow)) {

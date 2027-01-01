@@ -57,7 +57,11 @@ struct TerminalPane: View {
 		.overlay(alignment: .top) { if host.onlyLooks, !looks { looking } }
 		// Read again at each connection: the user can change them meanwhile.
 		.task(id: [computer.remote.isCurrent ? "on" : "off", terminal.server ?? ""]) { await keys.load(for: terminal, from: computer.remote) }
-		.onAppear { host.tookKeyboard = { if !looks { takesKeyboard() } } }
+		.onAppear {
+			host.tookKeyboard = { if !looks { takesKeyboard() } }
+			// Its own click: SwiftUI's gesture around it does not hear of one an AppKit view takes.
+			host.wokeByClick = { workspace.click(in: part) }
+		}
 		.onChange(of: isFocused) { if isFocused, !looks { host.takeSize() } }
 		.onChange(of: workspace.findsInTerminal) { if isFocused { finding = finding ?? "" } }
 		.onChange(of: host.findAsked) { finding = finding ?? "" }
