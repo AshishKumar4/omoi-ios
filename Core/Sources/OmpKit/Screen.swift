@@ -115,7 +115,10 @@ public final class Screen {
 	struct Aim {
 		fileprivate var view: String
 		fileprivate var pane: Terminal.Pane.Named
+		/// None before anything of the pane showed: the user typed ahead.
 		fileprivate var place: Place?
+		/// The picture of that opening was there, and not the one before.
+		fileprivate var isOfThis: Bool
 	}
 
 	/// The line of the cursor as it reads, and the cursor in it.
@@ -251,13 +254,13 @@ public final class Screen {
 	}
 
 	/// What something typed now is for; none when nothing takes it.
-	var aim: Aim? { isOpen ? view.map { Aim(view: $0, pane: pane.named, place: left ?? place) } : nil }
+	var aim: Aim? { isOpen ? view.map { Aim(view: $0, pane: pane.named, place: left ?? (hasShown ? place : nil), isOfThis: hasShown) } : nil }
 
-	/// Whether something typed then, and held since, may still go: to the same process, and, if the view was opened anew
-	/// meanwhile, only where the cursor reads as it did. Before the picture of that opening it may: it waits for it here.
+	/// Whether something typed then, and held since, may still go: to the same process, and, if another picture came since
+	/// than the one it was typed at, only where the cursor reads as it did. Before that picture it may: it waits for it here.
 	func stillMeets(_ aim: Aim) -> Bool {
 		guard isOpen, pane.named == aim.pane else { return false }
-		return view == aim.view || !hasShown || place == aim.place
+		return !hasShown || aim.place == nil || (view == aim.view && aim.isOfThis) || place == aim.place
 	}
 
 	private func sendKept() {
