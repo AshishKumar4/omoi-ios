@@ -257,7 +257,7 @@ private struct Gone: View {
 }
 
 /// What the user should know, for a moment.
-private struct Notice: View {
+struct Notice: View {
 	let text: String
 	let close: () -> Void
 

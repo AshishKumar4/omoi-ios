@@ -107,7 +107,16 @@ public final class Screen {
 	/// When the first of it was typed.
 	private var keptSince = ContinuousClock.now
 	/// What waited longer is not sent: the user has long given up on it.
-	static let patience = Duration.seconds(60)
+	static let patience = Duration.seconds(20)
+	/// Where the user saw the cursor when the connection went away: what they type then is for what stands there.
+	private var left: Place?
+
+	/// The line of the cursor as it reads, and the cursor in it.
+	private struct Place: Equatable {
+		var text: String
+		var column: Int
+		var isAlternate: Bool
+	}
 	/// What is typed, shown at the cursor before the computer's answer has it: the shared core's rule.
 	private let echo = TypedAhead()
 	/// Looks again once a guess the computer never answered is over.
@@ -125,6 +134,7 @@ public final class Screen {
 
 	/// Shows the pane at this size; with `sizes`, the window takes it.
 	public func open(columns: Int, rows: Int) {
+		if hasShown { left = place }
 		wanted = (columns, rows)
 		shut()
 		Self.made += 1
@@ -139,7 +149,10 @@ public final class Screen {
 	/// window can have become another screen's, and it takes this size again only when the user asks (`takeSize`).
 	public func reopen(_ pane: Terminal.Pane? = nil) {
 		if let pane {
-			if pane.named != self.pane.named { dropKept() }
+			if pane.named != self.pane.named {
+				dropKept()
+				(left, hasShown) = (nil, false)
+			}
 			self.pane = pane
 		}
 		guard let wanted else { return }
@@ -202,7 +215,7 @@ public final class Screen {
 	private var seen: SeenLine? {
 		guard let cursor, columns > 0 else { return nil }
 		let line = top + cursor.y
-		return SeenLine(line: Int64(line), column: UInt32(max(0, cursor.x)), isVisible: cursor.visible, columns: UInt32(columns), cells: cells(echo.line().map(Int.init) ?? line))
+		return SeenLine(line: Int64(line), column: UInt32(max(0, cursor.x)), isVisible: cursor.visible, columns: UInt32(columns), cells: cells(echo.line().map(Int.init) ?? line, concealed: "\u{FFFC}"))
 	}
 
 	private func guess(_ input: [ScreenInput]) {
@@ -217,27 +230,40 @@ public final class Screen {
 			}
 		}
 		if ahead != before { onChange?(Change()) }
-		guard echo.line() != nil, looksAgain == nil else { return }
+		guard looksAgain == nil else { return }
 		looksAgain = Task { [weak self] in
-			try? await Task.sleep(for: .seconds(9))
-			guard let self else { return }
-			looksAgain = nil
-			onChange?(Change())
+			while self?.echo.line() != nil {
+				try? await Task.sleep(for: .seconds(1))
+				guard let self else { return }
+				let before = ahead
+				echo.expire(nowMs: Self.now)
+				if ahead != before || before == nil { onChange?(Change()) }
+			}
+			self?.looksAgain = nil
 		}
 	}
 
 	private func sendKept() {
 		guard !kept.isEmpty, takesInput else { return }
-		guard keptSince.duration(to: .now) < Self.patience else { return dropKept() }
+		// A question that is gone, a program that ended or wrote on: what was typed was not for this. A password, sent to
+		// the shell its prompt left behind, would stand in its history.
+		guard keptSince.duration(to: .now) < Self.patience, left == nil || left == place else { return dropKept() }
+		// Where the cursor is after all of it, only the screen tells.
+		echo.other(nowMs: Self.now)
 		go(kept)
 		kept = []
 	}
 
-	/// What waited was for another process, or waited too long.
+	/// What waited was for something else, or waited too long.
 	private func dropKept() {
 		guard !kept.isEmpty else { return }
 		kept = []
 		lost += 1
+	}
+
+	private var place: Place? {
+		guard let cursor else { return nil }
+		return Place(text: cells(top + cursor.y).joined().replacing(/\s+$/, with: ""), column: cursor.x, isAlternate: modes.alternate == true)
 	}
 
 	private func go(_ input: [ScreenInput]) {
@@ -253,10 +279,15 @@ public final class Screen {
 		try await remote.ask(.command(command, on: pane), for: Commanded.self)
 	}
 
+	/// Closes it. What was typed and still waits is not sent, and the computer's news says so: nobody looks here any more.
 	public func close() {
+		if !kept.isEmpty { remote.typingLost = .init(pane: pane) }
 		kept = []
 		shut()
 	}
+
+	/// Gives the size back while the app is in the background; what waits goes once it is open again.
+	public func rest() { shut() }
 
 	private func shut() {
 		guard let view else { return }
@@ -340,6 +371,7 @@ public final class Screen {
 		} else if let view {
 			send(Acknowledged(v: view, ack: step.n))
 			sendKept()
+			left = nil
 		}
 		onChange?(change)
 	}
@@ -351,6 +383,7 @@ public final class Screen {
 
 	/// The connection is gone: what shows is the last known screen, and what is typed waits until it is back.
 	func disconnected() {
+		if hasShown { left = place }
 		hasShown = false
 		// What the program does with letters meanwhile, nobody here knows: what waits shows once it is there.
 		echo.clear()
@@ -449,16 +482,18 @@ extension Screen {
 	}
 
 	/// What each column of a line shows; a wide cell takes two columns, the second empty.
-	public func cells(_ number: Int) -> [String] {
+	/// - Parameter concealed: stands for what the program hides.
+	public func cells(_ number: Int, concealed: String? = nil) -> [String] {
 		guard let line = line(number) else { return [] }
 		var columns: [String] = []
 		for run in line.runs {
 			let width = styles[run.style]?.width ?? 1
+			let hides = concealed != nil && styles[run.style]?.traits.contains(.hidden) == true
 			var scalars = run.text.unicodeScalars.makeIterator()
 			for count in run.clusters ?? Array(repeating: 1, count: run.text.unicodeScalars.count) {
 				var cell = ""
 				for _ in 0..<count { if let scalar = scalars.next() { cell.unicodeScalars.append(scalar) } }
-				columns.append(cell)
+				columns.append(hides ? concealed ?? cell : cell)
 				if width > 1 { columns += Array(repeating: "", count: width - 1) }
 			}
 		}

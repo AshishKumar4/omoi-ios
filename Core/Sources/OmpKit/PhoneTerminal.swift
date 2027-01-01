@@ -94,7 +94,7 @@ import Observation
 	}
 
 	/// The app went to the background: the size goes back, as when leaving; it shows again when the app is back.
-	public func background() { screen?.close() }
+	public func background() { screen?.rest() }
 
 	/// The app is back in front: the screen opens again, looking, since the window can be another screen's by now.
 	public func active() {

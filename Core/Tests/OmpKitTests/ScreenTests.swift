@@ -97,7 +97,8 @@ import Testing
 }
 
 /// What is typed while the connection is away goes once the pane shows the same process again, in its order; for another
-/// process, or after the pane ended, it goes nowhere, and the user hears it. What is closed keeps nothing.
+/// process, after the pane ended, where the cursor stands at something else by then, or from a view closed meanwhile, it goes
+/// nowhere, and the user hears it.
 @Test @MainActor func typingWaitsForThePaneItWasFor() async throws {
 	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
 	let remote = computer(link)
@@ -134,6 +135,30 @@ import Testing
 	#expect(screen.send([.text("rm")]))
 	try picture(#","end":"closed""#)
 	#expect(screen.lost == 2 && !screen.send([.text("rm")]))
+
+	// A password typed as the prompt ran out: the shell it left behind never gets it.
+	for (now, isSent) in [("Password: ", true), ("$ ", false)] {
+		let asks = Screen(pane, in: remote, sizes: false)
+		func shows(_ text: String) throws {
+			let view = try #require(asks.view)
+			asks.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,20],"lines":[0,0],"rows":[[0,["\#(text)"]]],"cursor":[0,\#(text.count),0,true]}"#.utf8)))
+		}
+		asks.open(columns: 40, rows: 20)
+		try shows("Password: ")
+		asks.disconnected()
+		#expect(asks.send([.text("hunter2 \(now)"), .key("Enter")]))
+		asks.connected()
+		try shows(now)
+		#expect(asks.lost == (isSent ? 0 : 1))
+		asks.close()
+	}
+	try await until("the answer to what still asked") { typed().last == "hunter2 Password: " }
+
+	let closed = Screen(pane, in: remote, sizes: false)
+	closed.open(columns: 40, rows: 20)
+	#expect(remote.typingLost == nil && closed.send([.text("make")]))
+	closed.close()
+	#expect(remote.typingLost?.pane == pane && !typed().contains("make"))
 	await remote.forget()
 }
 
@@ -163,13 +188,15 @@ import Testing
 	screen.send([.text("x"), .key("BSpace"), .text("t")])
 	screen.send([.text(" l")])
 	#expect(screen.ahead == AheadText(line: 5, column: 4, text: "t l", cursor: 7) && screen.shownCursor?.x == 7)
+	try await Task.sleep(for: .milliseconds(80))
 	try shows("$ git")
 	#expect(screen.ahead?.text == " l" && screen.shownCursor?.x == 7)
+	try await Task.sleep(for: .milliseconds(80))
 	try shows("$ git l")
 	#expect(screen.ahead == nil && screen.shownCursor?.x == 7)
 
 	screen.send([.text("o"), .key("Enter"), .text("secret")])
-	#expect(screen.ahead == nil)
+	#expect(screen.ahead?.text == "o")
 	try await Task.sleep(for: .milliseconds(200))
 	try shows("$ ")
 	for letter in ["l", "s"] { screen.send([.text(letter)]) }
@@ -180,6 +207,32 @@ import Testing
 	screen.disconnected()
 	screen.send([.text("secret")])
 	#expect(screen.ahead == nil)
+
+	await remote.forget()
+}
+
+/// What a program conceals is in the cells all the same, for copying: it is no letter the program shows, and what is typed
+/// there never shows.
+@Test @MainActor func whatAProgramConcealsNeverShows() async throws {
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
+	for (style, shows) in [(0, true), (9, false)] {
+		let screen = Screen(pane, in: remote, sizes: false)
+		screen.open(columns: 40, rows: 2)
+		let view = try #require(screen.view)
+		func step(_ json: String) throws { screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)",\#(json)}"#.utf8))) }
+		try step(#""n":1,"size":[40,2],"styles":{"9":{"a":"h"}},"rows":[[0,["$ "]]],"cursor":[0,2,0,true],"lines":[0,0]"#)
+		for letter in ["a", "b"] { screen.send([.text(letter)]) }
+		try await Task.sleep(for: .milliseconds(80))
+		try step(#""n":2,"rows":[[0,["$ ",0,"ab",\#(style)]]],"cursor":[0,4,0,true]"#)
+		#expect(screen.cells(0).joined() == "$ ab")
+		screen.send([.text("c")])
+		#expect((screen.ahead?.text == "c") == shows)
+		screen.close()
+	}
 	await remote.forget()
 }
 
