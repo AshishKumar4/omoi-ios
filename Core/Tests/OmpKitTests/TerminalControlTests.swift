@@ -132,6 +132,27 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 	#expect(acts == [.pane(.side(.right))] && early.keys.notice == "Not sent: what you typed after that key, before your tmux keys were read.")
 	#expect(changed.keys.notice == "Not sent: the pane changed before your tmux keys were read.")
 	#expect(!typed().contains { $0.hasSuffix(" x") })
+
+	// Opened anew meanwhile, at another prompt: what waited for the keys was not for that one.
+	for (now, isSent) in [("Password: ", true), ("$ ", false)] {
+		let asks = Screen(terminal.panes[0], in: remote, sizes: false)
+		func shows(_ text: String) throws {
+			let view = try #require(asks.view)
+			asks.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,10],"lines":[0,0],"rows":[[0,["\#(text)"]]],"cursor":[0,\#(text.count),0,true]}"#.utf8)))
+		}
+		asks.open(columns: 40, rows: 10)
+		try shows("Password: ")
+		let slow = TerminalControl(remote: remote)
+		type([.key("C-u"), .text("hunter2")], in: asks, with: slow)
+		asks.disconnected()
+		asks.connected()
+		try shows(now)
+		await slow.keys.load(for: terminal, from: remote)
+		let view = try #require(asks.view)
+		if isSent { try await until("what waited") { typed().contains("\(view) hunter2") } } else { #expect(slow.keys.notice == "Not sent: the pane changed before your tmux keys were read.") }
+		#expect(typed().contains("\(view) hunter2") == isSent)
+		asks.close()
+	}
 	await remote.forget()
 }
 
