@@ -55,13 +55,10 @@ struct AgentChoice: View {
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 8) {
-			ScrollView(.horizontal) {
-				HStack(spacing: 7) {
-					chip(nil)
-					ForEach(offers) { chip($0) }
-				}
+			Flow(spacing: 7) {
+				chip(nil)
+				ForEach(offers) { chip($0) }
 			}
-			.scrollIndicators(.hidden)
 			if let problem = chosen?.problem { Text(problem).font(.text(13)).foregroundStyle(Color.attention).fixedSize(horizontal: false, vertical: true) }
 		}
 	}

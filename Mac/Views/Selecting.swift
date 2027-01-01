@@ -595,7 +595,7 @@ struct RemarksBar: View {
 				}
 			}
 		}
-		.scrollIndicators(.hidden)
+		.scrollIndicators(.never)
 	}
 }
 
