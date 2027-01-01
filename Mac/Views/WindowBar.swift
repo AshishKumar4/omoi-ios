@@ -9,9 +9,7 @@ import SwiftUI
 	struct Facts: Equatable {
 		var title = ""
 		var detail = ""
-		/// Agents, context and cost, and all of it in words.
-		var line: String?
-		var help = ""
+		var session = SessionFacts.Told()
 		var hasSession = false
 		/// It shows a session that runs in a terminal.
 		var hasTerminal = false
@@ -22,8 +20,7 @@ import SwiftUI
 
 	private(set) var title = ""
 	private(set) var detail = ""
-	private(set) var line: String?
-	private(set) var help = ""
+	private(set) var session = SessionFacts.Told()
 	private(set) var hasSession = false
 	private(set) var hasTerminal = false
 	private(set) var showsTerminal = false
@@ -42,8 +39,7 @@ import SwiftUI
 		func set<Fact: Equatable>(_ mine: ReferenceWritableKeyPath<WindowFacts, Fact>, _ fact: Fact) { if self[keyPath: mine] != fact { self[keyPath: mine] = fact } }
 		set(\.title, facts.title)
 		set(\.detail, facts.detail)
-		set(\.line, facts.line)
-		set(\.help, facts.help)
+		set(\.session, facts.session)
 		set(\.hasSession, facts.hasSession)
 		set(\.hasTerminal, facts.hasTerminal)
 		set(\.showsTerminal, facts.showsTerminal)
@@ -68,7 +64,7 @@ struct BarTeller: View {
 		let focus = Focus(desk: desk, workspace: workspace)
 		let row = focus.session
 		return WindowFacts.Facts(
-			title: focus.title, detail: focus.detail, line: row.flatMap(SessionFacts.line(of:)), help: row.map(SessionFacts.help(of:)) ?? "",
+			title: focus.title, detail: focus.detail, session: row.map { SessionFacts.Told(of: $0, window: focus.computer?.remote.known($0.pid)?.status.contextWindow.map { Int($0) }) } ?? .init(),
 			hasSession: row != nil,
 			hasTerminal: row.map { focus.item?.agent == nil && focus.computer?.terminal(of: $0) != nil } ?? false,
 			showsTerminal: workspace.showing?.showsTerminal == true, canGoBack: workspace.canGoBack, canGoForward: workspace.canGoForward)
@@ -270,28 +266,61 @@ private struct TitleLine: View {
 	}
 }
 
-/// A session's facts that fit a toolbar, as one line of text: its agents, the context it uses, what it cost. The
+/// A session's facts that fit a toolbar, on one line: its agents, what is left of its context, what it cost. The
 /// inspector beside it shows them all.
-private struct SessionFacts: View {
+struct SessionFacts: View {
+	struct Told: Equatable {
+		var agents = 0
+		/// How much of the context is used, in percent, and the size of it in tokens, where the session told it.
+		var used: Int?
+		var window: Int?
+		var cost: String?
+	}
+
 	let bar: WindowFacts
 
 	var body: some View {
-		if let line = bar.line { Text(line).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize().help(bar.help) }
+		let told = bar.session
+		HStack(spacing: 7) {
+			if told.agents > 0 { Text(told.agents == 1 ? "1 agent" : "\(told.agents) agents") }
+			if let used = told.used {
+				Ring(left: Double(100 - used), width: 2.5).frame(width: 14, height: 14)
+				Text(told.left ?? "\(100 - used)% left")
+			}
+			if let cost = told.cost { Text(cost) }
+		}
+		.font(.system(size: 12).monospacedDigit())
+		.foregroundStyle(.secondary)
+		.lineLimit(1)
+		.fixedSize()
+		.help(told.help)
+		.accessibilityElement(children: .ignore)
+		.accessibilityLabel(told.help)
+	}
+}
+
+extension SessionFacts.Told {
+	init(of row: HubSession, window: Int?) {
+		agents = row.runningAgents
+		// More than all of it is no fill: a session of an older version adds up the calls of a reply that took hours.
+		used = row.contextPercent.flatMap { (0...100).contains($0) ? $0 : nil }
+		self.window = window
+		cost = row.cost.flatMap { $0 > 0 ? $0.formatted(.currency(code: "USD").precision(.fractionLength(2))) : nil }
 	}
 
-	/// None where there is nothing to say.
-	static func line(of row: HubSession) -> String? {
-		var parts: [String] = []
-		if row.runningAgents > 0 { parts.append(row.runningAgents == 1 ? "1 agent" : "\(row.runningAgents) agents") }
-		if let context = row.contextPercent { parts.append("\(context)%") }
-		if let cost = row.cost, cost > 0 { parts.append(cost.formatted(.currency(code: "USD").precision(.fractionLength(2)))) }
-		return parts.isEmpty ? nil : parts.joined(separator: " · ")
+	private func tokens(_ percent: Int, of window: Int) -> String { (window * percent / 100).formatted(.number.notation(.compactName)) }
+
+	/// What is left in tokens: "430K of 1M left".
+	var left: String? {
+		guard let used, let window, window > 0 else { return nil }
+		return "\(tokens(100 - used, of: window)) of \(tokens(100, of: window)) left"
 	}
 
-	static func help(of row: HubSession) -> String {
+	var help: String {
 		var parts: [String] = []
-		if row.runningAgents > 0 { parts.append("\(row.runningAgents) agents working") }
-		if let context = row.contextPercent { parts.append("\(context)% of the context used") }
+		if agents > 0 { parts.append(agents == 1 ? "1 agent working" : "\(agents) agents working") }
+		if let used { parts.append("\(used)% of the context used" + (window.map { ", \(tokens(used, of: $0)) of \(tokens(100, of: $0)) tokens" } ?? "")) }
+		if let cost { parts.append("\(cost) spent") }
 		return (parts + ["all of it in the inspector (⌥⌘I)"]).joined(separator: ", ")
 	}
 }
