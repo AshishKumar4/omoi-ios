@@ -547,7 +547,7 @@ struct TightLabel: LabelStyle {
 struct LiveReply: View {
 	let reply: Reply
 
-	private enum Piece: Identifiable {
+	fileprivate enum Piece: Identifiable, Equatable {
 		case words(ReplyBlock)
 		case calls([ReplyBlock])
 		var id: UInt32 {
@@ -566,13 +566,31 @@ struct LiveReply: View {
 		return pieces
 	}
 
+	/// A reply of hours has hundreds of pieces, and a word changes the last one: those before go in one view by the
+	/// dozen, which is neither made nor laid out anew with it.
+	private static let dozen = 12
+
 	var body: some View {
-		let last = reply.blocks.last?.id
-		ForEach(pieces) { piece in
-			switch piece {
-			case .words(let block):
-				if block.kind == .thinking { ThoughtRow(text: block.text, isLive: block.id == last) } else { MarkdownView(text: block.text, isWet: block.id == last).equatable() }
-			case .calls(let blocks): calls(blocks, isLast: blocks.last?.id == last)
+		let pieces = pieces
+		let settled = max(0, pieces.count - 1) / Self.dozen * Self.dozen
+		ForEach(Array(stride(from: 0, to: settled, by: Self.dozen)), id: \.self) { LivePieces(pieces: Array(pieces[$0..<$0 + Self.dozen]), last: nil).equatable() }
+		LivePieces(pieces: Array(pieces[settled...]), last: reply.blocks.last?.id)
+	}
+}
+
+private struct LivePieces: View, Equatable {
+	let pieces: [LiveReply.Piece]
+	/// The block being written, where it is among them.
+	let last: UInt32?
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 13) {
+			ForEach(pieces) { piece in
+				switch piece {
+				case .words(let block):
+					if block.kind == .thinking { ThoughtRow(text: block.text, isLive: block.id == last) } else { MarkdownView(text: block.text, isWet: block.id == last).equatable() }
+				case .calls(let blocks): calls(blocks, isLast: blocks.last?.id == last)
+				}
 			}
 		}
 	}
