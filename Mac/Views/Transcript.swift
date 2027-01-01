@@ -625,6 +625,8 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 			let anchor = holds
 			still { table.noteHeightOfRows(withIndexesChanged: batch) }
 			settle(anchor)
+			// Rows above that turn out lower than guessed let others into sight.
+			measureSight(anchor)
 		}
 		if above >= 0 || below < items.count { refineSoon() }
 	}
