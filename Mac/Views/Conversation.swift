@@ -34,7 +34,7 @@ struct ConversationPane: View {
 			Transcript(session: session, kept: conversation, isAtEnd: $isAtEnd, jump: jump) { workspace.open(.agent(computer: computer.id, conversation: session.sessionId, pid: session.pid, agent: $0)) }
 				// At what is selected, wherever it is scrolled to.
 				.overlay { SelectionBubble() }
-				.readsTexts { Recipient(conversation: conversation, source: "your reply", canWrite: canWrite) }
+				.readsTexts { Recipient(conversation: conversation, source: "your reply", canWrite: canWrite, session: session) }
 				.overlay(alignment: .bottom) { toTheEnd }
 				.stands(freshness)
 				.overlay(alignment: .top) { Standing(remote: computer.remote, freshness: freshness).padding(.top, 12) }

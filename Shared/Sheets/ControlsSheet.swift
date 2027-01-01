@@ -91,6 +91,13 @@ struct ControlsSheet: View {
 					Button("Drop the goal") { session.send("/goal drop") }.font(.meta).foregroundStyle(Color.bad).buttonStyle(.plain)
 				}
 			}
+			// What binds the agent and all its subagents, word for word.
+			if !session.pins.isEmpty {
+				VStack(alignment: .leading, spacing: 6) {
+					Heading("Pinned for the agents")
+					PinList(session: session)
+				}
+			}
 			LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
 				if status.isOmoiAgent {
 					tile("Fast mode", "bolt.fill", .warning, isOn: status.fastMode == true) { try await run(Wire.Command.SetFastMode(enabled: status.fastMode != true)) }

@@ -63,6 +63,13 @@ private struct FactList: View {
 					if session.isAsking { quiet("Asking the session; this is its file until it answers.") }
 					Button("Controls…") { workspace.asking = .controls(computer: computer.id, pid: session.pid) }.controlSize(.small)
 				}
+				// What binds the agent and all its subagents, word for word; where the session pins, how to.
+				if !session.pins.isEmpty || session.canPin {
+					section("Pinned", count: session.pins.isEmpty ? nil : "\(session.pins.count)") {
+						if session.pins.isEmpty { quiet("Nothing. Select text and choose Pin for the Agents: it stays word for word before every agent.") }
+						PinList(session: session)
+					}
+				}
 				section("Agents", count: agents.isEmpty ? nil : "\(agents.count { $0.isRunning }) of \(agents.count) working") {
 					if agents.isEmpty { quiet("None yet.") }
 					// Working ones first, the newest first among each.

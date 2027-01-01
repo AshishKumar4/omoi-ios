@@ -28,7 +28,6 @@ struct Composer: View {
 	let yieldsKeyboard: Bool
 	let controls: () -> Void
 	private let drafts = Drafts.shared
-	@State private var commands: [Wire.AvailableSlashCommand] = []
 	@State private var stopping = false
 	/// How wide the field's box is: a narrow one shows less beside the text.
 	@State private var width: CGFloat = 600
@@ -72,7 +71,7 @@ struct Composer: View {
 	private var suggestions: [Wire.AvailableSlashCommand] {
 		guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return [] }
 		let word = text.dropFirst().lowercased()
-		return Array(commands.filter { $0.name.lowercased().hasPrefix(word) && $0.name.lowercased() != word }.prefix(6))
+		return Array(session.commands.filter { $0.name.lowercased().hasPrefix(word) && $0.name.lowercased() != word }.prefix(6))
 	}
 
 	var body: some View {
@@ -190,9 +189,7 @@ struct Composer: View {
 		.onChange(of: isFocused) { hasKeyboard = isFocused }
 		.onChange(of: hasKeyboard) { if hasKeyboard { takesKeyboard() } }
 		.onChange(of: keyboardAsked) { if isFocused { hasKeyboard = true } }
-		.task(id: session.isCurrent) {
-			if session.isCurrent, commands.isEmpty { commands = (try? await session.run(Wire.Command.GetAvailableCommands()).commands) ?? [] }
-		}
+		.task(id: session.isCurrent) { await session.learnCommands() }
 	}
 
 	/// What was written here before the app ended, while the session was starting, is a draft again. Its note stays on disk

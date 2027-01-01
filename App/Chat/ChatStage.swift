@@ -76,7 +76,7 @@ struct ChatStage: View {
 			.overlay { if session.turns.isEmpty { if session.isCurrent, !session.isAsking { fresh } else { ProgressView() } } }
 			.overlay(alignment: .bottom) { footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 } }
 			// Around the message field as well: a comment that waits there opens its text again.
-			.readsTexts { Recipient(conversation: session.commented, source: "your reply", canWrite: canWrite) }
+			.readsTexts { Recipient(conversation: session.commented, source: "your reply", canWrite: canWrite, session: session) }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 			.environment(\.keepsInField, keepsHere)
 			// A file the conversation names opens as a page; the web as before.

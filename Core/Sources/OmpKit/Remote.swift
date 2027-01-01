@@ -724,7 +724,7 @@ public final class Remote {
 			open[pid] = nil
 			successors[pid] = (next, id)
 			successors[next] = nil
-			session.conversation.moved(to: Int64(next))
+			session.moved(to: next)
 			session.conversation.setEnded(false)
 			begin(session)
 		} else {

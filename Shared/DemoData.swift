@@ -217,8 +217,11 @@
 				{"type":"message","id":"r5","timestamp":"\(time(-180))","message":{"role":"toolResult","toolCallId":"f","toolName":"edit","content":[],"details":{"diff":" beforeAll(async () => {\\n-  pool = await createPool(8);\\n+  pool = await sharedPool();\\n });\\n+afterEach(() => pool.reset());","added":18,"removed":6}}},
 				{"type":"message","id":"r6","timestamp":"\(time(-60))","message":{"role":"assistant","content":[{"type":"toolCall","id":"g","name":"bash","arguments":{"command":"bun test packages/media"}}]}}
 				"""
+			// What the user pinned for the agents of the media session (`/keep`).
+			let pinned = Date.now.timeIntervalSince1970 * 1000
+			let pins = #","pins":[{"text":"Never push to main: open a pull request and wait for the checks.","at":\#(pinned - 26 * 3_600_000)},{"text":"The leak test keeps a pool of its own. It counts live workers,\nso a shared pool would make it fail.","at":\#(pinned - 40 * 60_000)}]"#
 			let status = { (working: Bool) in
-				#"{"title":"Speed up image pipeline","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"thinkingLevel":"high","thinkingLevels":["low","medium","high","xhigh"],"contextWindow":1000000,"fastMode":true,"working":\#(working),"contextPercent":41,"todos":[{"name":"Work","tasks":[{"content":"Time each test file","status":"completed"},{"content":"Find what starts the pools","status":"completed"},{"content":"Move the suite to one shared pool","status":"in_progress"},{"content":"Run the whole suite twice","status":"pending"},{"content":"Compare the timings","status":"pending"}]}],"cost":3.42,"agents":[{"id":"PoolFinder","name":"scout","status":"running","task":"Find tests that start a pool","doing":"Search for createPool in every test","tool":"grep","tools":14,"startedAt":\#(now - 95_000),"model":"anthropic/haiku-5.5","contextPercent":12},{"id":"CiTimings","name":"scout","status":"running","task":"Read the CI timings","doing":"Reading the last 20 runs","tool":"web_search","tools":6,"startedAt":\#(now - 61_000),"model":"google/gemini-4-neon","contextPercent":31},{"id":"FixtureShrinker","name":"task","status":"completed","task":"Shrink the fixtures","seconds":212,"tools":41,"cost":0.38,"model":"anthropic/sonnet-5.6"}]}"#
+				#"{"title":"Speed up image pipeline","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"thinkingLevel":"high","thinkingLevels":["low","medium","high","xhigh"],"contextWindow":1000000,"fastMode":true,"working":\#(working),"contextPercent":41,"todos":[{"name":"Work","tasks":[{"content":"Time each test file","status":"completed"},{"content":"Find what starts the pools","status":"completed"},{"content":"Move the suite to one shared pool","status":"in_progress"},{"content":"Run the whole suite twice","status":"pending"},{"content":"Compare the timings","status":"pending"}]}],"cost":3.42,"agents":[{"id":"PoolFinder","name":"scout","status":"running","task":"Find tests that start a pool","doing":"Search for createPool in every test","tool":"grep","tools":14,"startedAt":\#(now - 95_000),"model":"anthropic/haiku-5.5","contextPercent":12},{"id":"CiTimings","name":"scout","status":"running","task":"Read the CI timings","doing":"Reading the last 20 runs","tool":"web_search","tools":6,"startedAt":\#(now - 61_000),"model":"google/gemini-4-neon","contextPercent":31},{"id":"FixtureShrinker","name":"task","status":"completed","task":"Shrink the fixtures","seconds":212,"tools":41,"cost":0.38,"model":"anthropic/sonnet-5.6"}]\#(pins)}"#
 			}
 			if name.hasPrefix("/") {
 				// A real session, exported on the PC.
@@ -274,6 +277,8 @@
 			default:
 				remote.demo(2, entries: "[\(past)\(running)]", status: status(true), reply: nil, tools: ["g": "✓ resize keeps the aspect ratio\n✓ strips metadata\n212 of 340 passed"])
 			}
+			// An omp that pins texts for the agents.
+			remote.demo(2, commands: ["compact", "goal", "keep", "kept", "plan", "reground"])
 			return remote
 		}
 	}

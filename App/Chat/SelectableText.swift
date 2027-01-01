@@ -10,6 +10,8 @@ struct SelectableText: UIViewRepresentable {
 	let shows: NSRange?
 	@Binding var selection: NSRange
 	let comment: () -> Void
+	/// Pins what is selected for the agents, where the session has `/keep`.
+	var pin: (() -> Void)?
 	let open: (Note.ID) -> Void
 
 	func makeUIView(context: Context) -> Paper {
@@ -77,7 +79,8 @@ struct SelectableText: UIViewRepresentable {
 		}
 
 		func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-			UIMenu(children: [UIAction(title: "Comment") { [weak self] _ in self?.parent.comment() }] + suggestedActions)
+			let pin = parent.pin.map { pin in UIAction(title: "Pin for the Agents", image: UIImage(systemName: "pin")) { _ in pin() } }
+			return UIMenu(children: [UIAction(title: "Comment") { [weak self] _ in self?.parent.comment() }] + (pin.map { [$0] } ?? []) + suggestedActions)
 		}
 
 		func textView(_ view: UITextView, primaryActionFor item: UITextItem, defaultAction: UIAction) -> UIAction? {

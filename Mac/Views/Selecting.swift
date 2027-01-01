@@ -37,6 +37,10 @@ extension EnvironmentValues {
 	let remarks: Remarks
 	/// Opens a file the conversation names, beside it: its view says where the conversation's folder is.
 	@ObservationIgnored var opensFile: (@MainActor (FileLink) -> Void)?
+	/// The session a selection is pinned for (`/keep`), where its texts are read.
+	@ObservationIgnored weak var pinsTo: Session?
+	/// What is selected can go to the agents as a pin: the session has `/keep`.
+	var canPin: Bool { pinsTo?.canPin == true }
 	/// Whose texts these are, when a piece does not say.
 	@ObservationIgnored let source: String
 
@@ -403,6 +407,14 @@ extension EnvironmentValues {
 		return Held(quote: text(of: marks), marks: marks, source: source)
 	}
 
+	/// What is selected goes to the agents as a pin (`/keep`), word for word, at once, and the selection goes.
+	func pin() {
+		let text = selected
+		guard canPin, !text.allSatisfy(\.isWhitespace) else { return }
+		pinsTo?.pin(text)
+		letGo()
+	}
+
 	/// A click elsewhere while a comment is written keeps it, as Return does.
 	private func keepWriting() { if bubble?.writing?.isEmpty == false { keep() } }
 
@@ -442,6 +454,7 @@ extension EnvironmentValues {
 		guard hasSelection else { return nil }
 		let menu = NSMenu()
 		menu.addItem(withTitle: "Comment", action: #selector(Actions.comment), keyEquivalent: "").target = actions
+		if canPin { menu.addItem(withTitle: "Pin for the Agents", action: #selector(Actions.pin), keyEquivalent: "").target = actions }
 		menu.addItem(withTitle: "Copy", action: #selector(PieceView.copy(_:)), keyEquivalent: "")
 		menu.addItem(.separator())
 		let words = selected.count > 24 ? selected.prefix(21) + "…" : Substring(selected)
@@ -458,6 +471,7 @@ extension EnvironmentValues {
 		init(_ selecting: Selecting) { self.selecting = selecting }
 
 		@MainActor @objc func comment() { selecting.write() }
+		@MainActor @objc func pin() { selecting.pin() }
 
 		/// The dictionary's panel, at the first selected words.
 		@MainActor @objc func lookUp() {
@@ -550,6 +564,11 @@ struct SelectionBubble: View {
 				HStack(spacing: 0) {
 					Button { selecting.write() } label: { Label("Comment", systemImage: "text.bubble").padding(.horizontal, 11).frame(height: 28) }
 					Rectangle().fill(Color.hair).frame(width: 0.7, height: 16)
+					if selecting.canPin {
+						Button(action: selecting.pin) { Label("Pin", systemImage: "pin").padding(.horizontal, 11).frame(height: 28) }
+							.help("Pin for the agents: it stays word for word before the agent and all its subagents")
+						Rectangle().fill(Color.hair).frame(width: 0.7, height: 16)
+					}
 					Button(action: selecting.copy) { Label("Copy", systemImage: "square.on.square").padding(.horizontal, 11).frame(height: 28) }
 				}
 				.buttonStyle(.plain)

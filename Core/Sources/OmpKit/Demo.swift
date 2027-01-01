@@ -74,6 +74,11 @@
 			}
 		}
 
+		/// The commands of an open session, by name, as it lists them.
+		public func demo(_ pid: Int, commands names: [String]) {
+			open[pid]?.commands = names.map { Wire.AvailableSlashCommand(name: $0, source: .builtin) }
+		}
+
 		/// What the computer tells of an open session later.
 		public func demo(_ pid: Int, status: String) {
 			demo(pid, #"{"type":"status","status":\#(status)}"#)

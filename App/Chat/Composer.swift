@@ -17,7 +17,6 @@ struct Composer: View {
 	@State private var photos: [Photo] = []
 	@State private var picked: [PhotosPickerItem] = []
 	@State private var isPicking = false
-	@State private var commands: [Wire.AvailableSlashCommand] = []
 	@State private var stopping = false
 	@State private var sent = 0
 	@State private var dictation = Dictation()
@@ -43,7 +42,7 @@ struct Composer: View {
 	private var suggestions: [Wire.AvailableSlashCommand] {
 		guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return [] }
 		let word = text.dropFirst().lowercased()
-		return Array(commands.filter { $0.name.lowercased().hasPrefix(word) && $0.name.lowercased() != word }.prefix(5))
+		return Array(session.commands.filter { $0.name.lowercased().hasPrefix(word) && $0.name.lowercased() != word }.prefix(5))
 	}
 
 	var body: some View {
@@ -121,11 +120,7 @@ struct Composer: View {
 		.onDisappear(perform: endDictation)
 		.photosPicker(isPresented: $isPicking, selection: $picked, maxSelectionCount: 6, matching: .images)
 		.onChange(of: picked) { _, items in Task { await add(items) } }
-		.task(id: session.isCurrent) {
-			if session.isCurrent, commands.isEmpty {
-				commands = (try? await session.run(Wire.Command.GetAvailableCommands()).commands) ?? []
-			}
-		}
+		.task(id: session.isCurrent) { await session.learnCommands() }
 		.onAppear {
 			text = Self.drafts[session.sessionId ?? ""] ?? ""
 			// What was written here before the app ended, while the session was starting: a draft again.

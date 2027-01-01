@@ -13,6 +13,7 @@ You can:
 - read a conversation as it is written, with thinking, commands, edits and subagents
 - send, steer, queue and stop, attach photos, or dictate
 - answer an agent's questions
+- pin a text you select for the agents: it stays word for word before the agent and all its subagents, and the session's controls list what is pinned, each to unpin
 - start, resume and end sessions
 - type in the terminals of the PC, and start one in any folder
 - open the files the agents make with one tap or click, beside the conversation: PDFs, pictures, Markdown, code at the line it names, pages, tables, and what the system's preview shows; and go through the folders of the PC, read only

@@ -66,7 +66,43 @@ public final class Session {
 	public var shownNumbers: Set<String> { Set(conversation.outbox.map(\.id)).union(conversation.numbersHad) }
 
 	/// Opened again after it was let go, in the process that has its conversation now: what the last one refused is over.
-	func goesOn(in pid: Int) { conversation.goesOn(in: Int64(pid)) }
+	func goesOn(in pid: Int) {
+		conversation.goesOn(in: Int64(pid))
+		commands = []
+	}
+
+	/// The conversation goes on in another process, which its session was resumed in: perhaps of another omp.
+	func moved(to pid: Int) {
+		conversation.moved(to: Int64(pid))
+		commands = []
+	}
+
+	// MARK: Its own commands, and what it pins
+
+	/// The session's own commands, as it lists them once it is current (`learnCommands`); none until then.
+	public internal(set) var commands: [Wire.AvailableSlashCommand] = []
+	@ObservationIgnored private var asksCommands = false
+
+	/// Asks the session for its commands, once, while it is current.
+	public func learnCommands() async {
+		guard isCurrent, commands.isEmpty, !asksCommands else { return }
+		asksCommands = true
+		defer { asksCommands = false }
+		if let listed = try? await run(Wire.Command.GetAvailableCommands()).commands { commands = listed }
+	}
+
+	/// It pins texts for its agents (`/keep`): a running omp that has the command.
+	public var canPin: Bool { !hasEnded && commands.contains { $0.name == "keep" } }
+	/// What the user pinned for the agent and all its subagents, in order; none in a session of an older omp.
+	public var pins: [FollowPin] { status.pins ?? [] }
+	/// An unpin went out and neither the pins changed nor the session answered it: no other goes meanwhile, as places
+	/// move once it is gone.
+	public var isUnpinning: Bool { conversation.state.isUnpinning }
+
+	/// Pins `text` word for word for the agent and all its subagents, as `/keep` typed in the message field goes.
+	public func pin(_ text: String) { conversation.pin(text) }
+	/// Unpins the pin at `index` of `pins`, by its place (`/kept drop`).
+	public func unpin(_ index: Int) { conversation.unpin(index) }
 
 	init(pid: Int, sessionId: String?, connection: Connection, copy: LocalCopy) {
 		platform = SessionPlatform(connection: connection, copy: copy)

@@ -24,6 +24,8 @@ struct Recipient {
 	let source: String
 	/// False where nobody can be written to.
 	let canWrite: Bool
+	/// Where a pin goes: the session whose agents it binds (`/keep`); none where nothing is pinned from these texts.
+	var session: Session?
 }
 
 /// Opens a text as a page to select in, copy from and comment on.
@@ -93,9 +95,19 @@ private struct Reading: ViewModifier {
 				.sheet(item: $opened) { ReaderSheet(passage: $0.passage, recipient: $0.recipient) }
 				.sensoryFeedback(.impact(weight: .medium), trigger: opened?.id) { $1 != nil }
 		#else
-			content.environment(\.selecting, Selecting.of(recipient().conversation, source: recipient().source))
+			content.environment(\.selecting, selecting())
 		#endif
 	}
+
+	#if os(macOS)
+		/// That of the conversation, which pins go from to the recipient's session.
+		private func selecting() -> Selecting {
+			let recipient = recipient()
+			let selecting = Selecting.of(recipient.conversation, source: recipient.source)
+			selecting.pinsTo = recipient.session
+			return selecting
+		}
+	#endif
 }
 
 #if os(iOS)
@@ -235,6 +247,7 @@ private struct ReaderSheet: View {
 	/// The note it changes.
 	@State private var editing: Note.ID?
 	@State private var copies = 0
+	@State private var pins = 0
 	@FocusState private var isWriting: Bool
 	@Environment(\.dismiss) private var dismiss
 
@@ -249,12 +262,22 @@ private struct ReaderSheet: View {
 
 	private var notes: [Note] { draft.notes }
 
+	/// What is selected goes to the agents as a pin (`/keep`), word for word, at once, and the selection goes.
+	private func pin() {
+		guard let session = recipient.session, selection.length > 0, NSMaxRange(selection) <= page.text.length else { return }
+		let text = (page.text.string as NSString).substring(with: selection)
+		guard !text.allSatisfy(\.isWhitespace) else { return }
+		session.pin(text)
+		pins += 1
+		selection = NSRange(location: selection.location, length: 0)
+	}
+
 	private var isBlank: Bool { comment.allSatisfy(\.isWhitespace) }
 
 	var body: some View {
 		VStack(spacing: 0) {
 			head
-			SelectableText(text: page.text, notes: notes, shows: isWriting ? selection : nil, selection: $selection, comment: { isWriting = true }) { id in
+			SelectableText(text: page.text, notes: notes, shows: isWriting ? selection : nil, selection: $selection, comment: { isWriting = true }, pin: recipient.session?.canPin == true ? pin : nil) { id in
 				if let note = notes.first(where: { $0.id == id }) { edit(note) }
 			}
 			bar
@@ -262,6 +285,7 @@ private struct ReaderSheet: View {
 		.background(Color.page)
 		.sheetLook()
 		.sensoryFeedback(.success, trigger: copies)
+		.sensoryFeedback(.success, trigger: pins)
 		.onAppear { draft.open(passage, shown: page.text.string) }
 		// What is typed and not added yet counts as well.
 		.onDisappear { if !isBlank { add() } }

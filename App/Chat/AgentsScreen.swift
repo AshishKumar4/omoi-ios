@@ -142,8 +142,8 @@ private struct AgentTranscript: View {
 		.overlay(alignment: .bottom) { if isSteered { steer } }
 		// An agent that has finished reads nothing more; its session does.
 		.readsTexts {
-			isWritten ? Recipient(conversation: "\(session.commented)/\(id)", source: "your reply", canWrite: true)
-				: Recipient(conversation: session.commented, source: "what \(id) wrote", canWrite: !session.hasEnded)
+			isWritten ? Recipient(conversation: "\(session.commented)/\(id)", source: "your reply", canWrite: true, session: session)
+				: Recipient(conversation: session.commented, source: "what \(id) wrote", canWrite: !session.hasEnded, session: session)
 		}
 		.onChange(of: isWritten, initial: true) { if !isWritten { comments.move(to: .of(session.commented), as: "what \(id) wrote") } }
 		.onChange(of: isRunning) { rows = Row.rows(of: entries, isWorking: isRunning) }
