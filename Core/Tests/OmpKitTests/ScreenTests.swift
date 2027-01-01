@@ -67,13 +67,12 @@ import Testing
 	#expect(screen.find("shop") == [.init(line: 0, column: 10): 4, .init(line: 1, column: 6): 4])
 	#expect(screen.find("界b") == [.init(line: 1, column: 2): 3])
 	#expect(screen.shownText == "ls ~/work/shop\na 界b Shop\ngoes on")
-	// Nothing is taken without a connection, and the caller hears it.
-	#expect(!screen.takesInput && !screen.send([.text("x")]))
+	// Without a connection what is typed waits, and a click is for what shows: it does not.
+	#expect(!screen.takesInput && screen.send([.text("x")]) && !screen.send([.mouse("press", "left", 0, 0, "")]))
 }
 
 /// A window the phone only looks at gets the phone's size only when asked, and gives it back at the next opening: a
-/// lost connection or the background give it back. Nothing is taken before the first picture; then what is typed goes
-/// out in its order.
+/// lost connection or the background give it back. What is typed before the first picture goes out with it, in its order.
 @Test @MainActor func aSizeTakenIsGivenBackAtTheNextOpening() async throws {
 	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
 	let remote = computer(link)
@@ -84,7 +83,7 @@ import Testing
 	screen.open(columns: 40, rows: 20)
 	screen.takeSize()
 	#expect(screen.sizes)
-	#expect(!screen.takesInput && !screen.send([.text("unseen")]))
+	#expect(!screen.takesInput && screen.send([.text("early")]))
 	let view = try #require(screen.view)
 	screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,20],"lines":[0,0]}"#.utf8)))
 	for text in ["a", "b", "c"] { #expect(screen.send([.text(text)])) }
@@ -93,7 +92,94 @@ import Testing
 	try await until("the frames") { link.sent(op: "view").count == 2 }
 	#expect(link.sent(op: "view").map { $0["sizes"] as? Bool } == [false, false])
 	let typed = link.frames.compactMap { (($0["input"] as? [[String: Any]])?.first?["t"] as? String) }
-	#expect(typed == ["a", "b", "c"])
+	#expect(typed == ["early", "a", "b", "c"])
+	await remote.forget()
+}
+
+/// What is typed while the connection is away goes once the pane shows the same process again, in its order; for another
+/// process, or after the pane ended, it goes nowhere, and the user hears it. What is closed keeps nothing.
+@Test @MainActor func typingWaitsForThePaneItWasFor() async throws {
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
+	let screen = Screen(pane, in: remote, sizes: false)
+	func picture(_ more: String = "") throws {
+		let view = try #require(screen.view)
+		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,20],"lines":[0,0]\#(more)}"#.utf8)))
+	}
+	func typed() -> [String] { link.frames.compactMap { ($0["input"] as? [[String: Any]])?.compactMap { $0["t"] as? String }.joined() } }
+	screen.open(columns: 40, rows: 20)
+	try picture()
+
+	screen.disconnected()
+	for text in ["l", "s"] { #expect(screen.send([.text(text)])) }
+	screen.connected()
+	#expect(screen.send([.text(" -a")]))
+	try picture()
+	try await until("what waited") { typed() == ["ls -a"] }
+
+	var other = pane
+	other.pid = 11
+	screen.disconnected()
+	#expect(screen.send([.text("rm")]))
+	screen.reopen(other)
+	try picture()
+	#expect(screen.lost == 1)
+	#expect(screen.send([.text("x")]))
+	try await until("what is typed now") { typed() == ["ls -a", "x"] }
+
+	screen.disconnected()
+	#expect(screen.send([.text("rm")]))
+	try picture(#","end":"closed""#)
+	#expect(screen.lost == 2 && !screen.send([.text("rm")]))
+	await remote.forget()
+}
+
+/// On a line far away what is typed shows at once, with the cursor behind it, as soon as the program showed two
+/// letters. After Enter, and once the connection is away, nothing does: it can be for a password.
+@Test @MainActor func typedTextShowsBeforeTheComputerHasIt() async throws {
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
+	let screen = Screen(pane, in: remote, sizes: false)
+	screen.open(columns: 40, rows: 2)
+	var n = 0
+	func shows(_ text: String, _ more: String = "") throws {
+		n += 1
+		let view = try #require(screen.view)
+		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":\#(n),"rows":[[0,["\#(text)"]]],"cursor":[0,\#(text.count),0,true],"lines":[0,5]\#(more)}"#.utf8)))
+	}
+	try shows("$ ", #","size":[40,2]"#)
+	for letter in ["g", "i"] { screen.send([.text(letter)]) }
+	#expect(screen.ahead == nil && screen.shownCursor?.x == 2)
+	try await Task.sleep(for: .milliseconds(80))
+	try shows("$ g")
+	#expect(screen.ahead == nil && screen.shownCursor?.x == 3)
+	try shows("$ gi")
+	screen.send([.text("x"), .key("BSpace"), .text("t")])
+	screen.send([.text(" l")])
+	#expect(screen.ahead == AheadText(line: 5, column: 4, text: "t l", cursor: 7) && screen.shownCursor?.x == 7)
+	try shows("$ git")
+	#expect(screen.ahead?.text == " l" && screen.shownCursor?.x == 7)
+	try shows("$ git l")
+	#expect(screen.ahead == nil && screen.shownCursor?.x == 7)
+
+	screen.send([.text("o"), .key("Enter"), .text("secret")])
+	#expect(screen.ahead == nil)
+	try await Task.sleep(for: .milliseconds(200))
+	try shows("$ ")
+	for letter in ["l", "s"] { screen.send([.text(letter)]) }
+	try await Task.sleep(for: .milliseconds(80))
+	try shows("$ ls")
+	screen.send([.text("x")])
+	#expect(screen.ahead?.text == "x")
+	screen.disconnected()
+	screen.send([.text("secret")])
+	#expect(screen.ahead == nil)
 	await remote.forget()
 }
 

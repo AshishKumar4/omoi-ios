@@ -37,16 +37,17 @@ import Observation
 		remote.features.contains("input-stream") ? "Your tmux keys work here after the next update of this app." : "Your tmux keys work here after the next omp update on the PC."
 	}
 
-	/// Takes what was typed in a pane: the user's tmux keys first, then the program. It goes only to the opening of the
-	/// pane and the process it was typed in. False when the pane cannot take it now, before its first picture or while the
-	/// computer is not reached: the user is to see that.
+	/// Takes what was typed in a pane: the user's tmux keys first, then the program. It goes only to the pane and the
+	/// process it was typed in, and waits while that opens or the computer is not reached. False when the pane takes
+	/// nothing any more: the user is to see that.
 	/// - Parameter act: does an action of the user's keys on the screen it was typed in.
 	public func type(_ input: ScreenInput, in screen: Screen, act: @escaping (TmuxKeys.Action, Screen) -> Void) -> Bool {
-		guard let bound = screen.bound, screen.takesInput else { return false }
+		guard screen.isOpen else { return false }
+		let pane = screen.pane.named
 		let taken = keys.take(input) { [weak self] action in
-			self?.decided(in: screen, as: bound) { act(action, screen) }
+			self?.decided(in: screen, on: pane) { act(action, screen) }
 		} otherwise: { [weak self] input in
-			self?.decided(in: screen, as: bound) { screen.send([input]) }
+			self?.decided(in: screen, on: pane) { screen.send([input]) }
 		}
 		return taken || screen.send([input])
 	}
@@ -110,8 +111,8 @@ import Observation
 	}
 
 	/// What the keys decided, at once or once they were read, goes where it was typed while that is as it was.
-	private func decided(in screen: Screen, as bound: Screen.Bound, _ go: () -> Void) {
-		guard screen.bound == bound, screen.takesInput else { return keys.say("Not sent: the pane changed before your tmux keys were read.") }
+	private func decided(in screen: Screen, on pane: Terminal.Pane.Named, _ go: () -> Void) {
+		guard screen.pane.named == pane, screen.isOpen else { return keys.say("Not sent: the pane changed before your tmux keys were read.") }
 		go()
 	}
 }

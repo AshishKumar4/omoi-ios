@@ -112,7 +112,7 @@ import Observation
 	public func condition(fitting columns: Int?) -> Condition? {
 		if terminal == nil, remote.isCurrent { return .closed }
 		if let ended = screen?.ended { return .ended(ended == "closed" ? "This pane is closed." : ended == "changed" ? "It runs something else now." : ended, canShowAgain: ended != "closed") }
-		if !remote.isCurrent { return .unreached("\(remote.name) is not reached. Nothing typed is sent until it is back.") }
+		if !remote.isCurrent { return .unreached("\(remote.name) is not reached. What you type goes once it is back.") }
 		guard let screen else { return nil }
 		if !screen.hasShown { return .opening }
 		if let columns, !screen.sizes, screen.columns > columns { return .atOtherSize }

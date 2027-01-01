@@ -250,7 +250,8 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 			}
 			if let selection { painter.select(number, from: selection.from, to: selection.to, width: screen.columns, at: top, in: context) }
 		}
-		if let cursor = screen.cursor, cursor.visible, screen.ended == nil {
+		if let ahead = screen.ahead { painter.draw(ahead, at: y(of: Int(ahead.line)), in: context) }
+		if let cursor = screen.shownCursor, cursor.visible, screen.ended == nil {
 			let column = min(cursor.x, max(0, screen.columns - 1))
 			let rect = CGRect(x: CGFloat(column) * cell.width, y: y(of: screen.top + cursor.y), width: cell.width, height: cell.height)
 			painter.cursor(cursor, in: rect, isActive: isFirstResponder, composing: "", in: context)

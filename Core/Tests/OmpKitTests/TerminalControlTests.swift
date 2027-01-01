@@ -63,9 +63,9 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 	await remote.forget()
 }
 
-/// What is typed goes only to the opening of the pane and the process it was typed in, never before its first picture.
-/// Keys typed before the user's keys were read go in their order as far as the first key the app acts on; the prefix
-/// starts anew at each connection.
+/// What is typed goes only to the pane and the process it was typed in, and waits for its first picture. Keys that waited
+/// for the user's keys go in their order as far as the first key the app acts on; the prefix starts anew at each
+/// connection.
 @Test @MainActor func typingGoesOnlyWhereItWasTyped() async throws {
 	let build = window("a.1", 1, panes: [2, 3])
 	let bindings = ##"{"prefix":"C-b","repeatTime":500,"keys":[{"key":"Right","command":"select-pane -R","repeat":false},{"key":"%","command":"split-window -h","repeat":false}]}"##
@@ -96,13 +96,15 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 	let control = TerminalControl(remote: remote)
 	await control.keys.load(for: terminal, from: remote)
 
-	// Before its first picture a pane takes nothing: the user has not seen what they would type into.
-	for screen in [left, right] { screen.open(columns: 40, rows: 10) }
+	// Typed before its first picture, it goes with it; before the pane is opened, nothing takes it.
 	#expect(!control.type(.text("a"), in: left, act: { _, _ in }))
+	for screen in [left, right] { screen.open(columns: 40, rows: 10) }
+	type([.text("e")], in: left, with: control)
+	#expect(typed().isEmpty)
 	for screen in [left, right] { try picture(screen) }
 	let (l, r) = (try #require(left.view), try #require(right.view))
 	type([.text("a"), .key("C-b"), .key("Right"), .text("b")], in: left, with: control)
-	try await until("the keys") { typed() == ["\(l) a", "\(l) b"] }
+	try await until("the keys") { typed() == ["\(l) e", "\(l) a", "\(l) b"] }
 	#expect(acts == [.pane(.side(.right))])
 
 	// A prefix typed before the connection changed is not one after it.
@@ -111,29 +113,25 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 	await control.keys.load(for: terminal, from: remote)
 	#expect(!control.keys.isPrefixed)
 
-	// Typed before the keys were read: in its order up to the key the app acts on; what came after it is not sent.
-	let (early, changed, fine) = (TerminalControl(remote: remote), TerminalControl(remote: remote), TerminalControl(remote: remote))
+	// From a key on that could be the prefix, what is typed before the keys were read waits for them, also while the view
+	// opens again: in its order up to the key the app acts on; what came after that is not sent.
+	let (early, changed) = (TerminalControl(remote: remote), TerminalControl(remote: remote))
 	acts = []
 	type([.text("c"), .key("C-b"), .key("Right"), .text("x")], in: left, with: early)
-	type([.text("q")], in: left, with: changed)
-	type([.text("p")], in: right, with: fine)
+	type([.text("q"), .key("C-c")], in: right, with: changed)
 	left.reopen()
 	try picture(left)
+	// The pane runs something else by then: nothing of it goes there.
+	var respawned = terminal.panes[1]
+	respawned.pid = 999
+	right.reopen(respawned)
+	try picture(right)
 	await early.keys.load(for: terminal, from: remote)
 	await changed.keys.load(for: terminal, from: remote)
-	await fine.keys.load(for: terminal, from: remote)
-	try await until("the early keys") { typed().suffix(1) == ["\(r) p"] }
-	#expect(acts.isEmpty && early.keys.notice == "Not sent: what you typed after that key, before your tmux keys were read.")
+	try await until("the text before") { typed().suffix(2).sorted() == ["\(l) c", "\(r) q"].sorted() }
+	#expect(acts == [.pane(.side(.right))] && early.keys.notice == "Not sent: what you typed after that key, before your tmux keys were read.")
 	#expect(changed.keys.notice == "Not sent: the pane changed before your tmux keys were read.")
-	#expect(!typed().contains { $0.hasSuffix(" c") || $0.hasSuffix(" x") || $0.hasSuffix(" q") })
-
-	// The same on a pane that stayed as it was: the key acts, and what follows it is dropped.
-	let again = TerminalControl(remote: remote)
-	type([.text("d"), .key("C-b"), .key("Right"), .text("y")], in: right, with: again)
-	await again.keys.load(for: terminal, from: remote)
-	try await until("the key before") { typed().last == "\(r) d" }
-	#expect(acts == [.pane(.side(.right))] && again.keys.notice == "Not sent: what you typed after that key, before your tmux keys were read.")
-	#expect(!typed().contains { $0.hasSuffix(" y") })
+	#expect(!typed().contains { $0.hasSuffix(" x") })
 	await remote.forget()
 }
 

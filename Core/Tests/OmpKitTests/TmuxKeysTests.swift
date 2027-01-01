@@ -29,12 +29,12 @@ import Testing
 	var (ran, passed): ([TmuxKeys.Action], [ScreenInput]) = ([], [])
 	func type(_ input: ScreenInput) { if !keys.take(input, run: { ran.append($0) }, otherwise: { passed.append($0) }) { passed.append(input) } }
 
-	// Before the keys are known, a key could be the prefix: everything waits, and goes in its order up to a key that acts;
-	// what follows that one was typed for what showed before it.
-	for input in [ScreenInput.text("a"), .key("C-b"), .text("%"), .text("x")] { type(input) }
-	#expect(ran.isEmpty && passed.isEmpty)
+	// Before the keys are known, text goes at once. A key that could be the prefix waits, and what follows it: it goes in
+	// its order up to a key that acts; what follows that one was typed for what showed before it.
+	for input in [ScreenInput.text("a"), .key("Enter"), .key("C-b"), .text("%"), .text("x")] { type(input) }
+	#expect(ran.isEmpty && passed == [.text("a"), .key("Enter")])
 	await keys.load(for: try JSONDecoder().decode(Terminal.self, from: Data(terminal.utf8)), from: remote)
-	#expect(ran == [.tmux("split-window -h")] && passed == [.text("a")])
+	#expect(ran == [.tmux("split-window -h")] && passed == [.text("a"), .key("Enter")])
 	#expect(keys.notice == "Not sent: what you typed after that key, before your tmux keys were read.")
 
 	// A key bound with -r goes on without the prefix for a while; then keys are the program's again.
@@ -50,6 +50,43 @@ import Testing
 	type(.key("C-b"))
 	type(.text("q"))
 	#expect(keys.notice == "C-b q is not one of your tmux keys." && passed.last == .key("Left"))
+	await remote.forget()
+}
+
+/// On a slow line nothing typed waits for the keys for long, and the next terminal has those read before, also after the
+/// app started again.
+@Test @MainActor func theKeysHoldNothingUp() async throws {
+	let terminal = { (server: String) in
+		let json = #"{"id":"\#(server)@1","server":"\#(server)","group":"0","index":0,"cwd":"/","activeAt":1,"layout":"a,80x24,0,0,1","panes":[{"id":"\#(server)@1%1","pid":5,"tty":"/dev/pts/1","active":true}]}"#
+		return try JSONDecoder().decode(Terminal.self, from: Data(json.utf8))
+	}
+	let answers = Mutex(false)
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#]) { data in
+		guard answers.withLock({ $0 }), let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any], frame["do"] as? String == "bindings", let id = frame["id"] as? String else { return [] }
+		return [#"{"t":"result","id":"\#(id)","data":{"prefix":"C-a","repeatTime":500,"keys":[]}}"#]
+	}
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let first = TmuxKeys()
+	var passed: [ScreenInput] = []
+	func type(_ input: ScreenInput, _ keys: TmuxKeys) { if !keys.take(input, run: { _ in }, otherwise: { passed.append($0) }) { passed.append(input) } }
+	let reading = Task { await first.load(for: try terminal("s.1"), from: remote) }
+	for input in [ScreenInput.text("l"), .key("C-c"), .text("s")] { type(input, first) }
+	#expect(passed == [.text("l")])
+	try await until("the patience", seconds: 5) { passed == [.text("l"), .key("C-c"), .text("s")] }
+	reading.cancel()
+
+	answers.withLock { $0 = true }
+	try await TmuxKeys().load(for: terminal("s.1"), from: remote)
+	// Known from before, also for another server: the prefix is one at once, while they are read.
+	let next = TmuxKeys()
+	answers.withLock { $0 = false }
+	let again = Task { await next.load(for: try terminal("s.2"), from: remote) }
+	try await until("those known") { next.bindings?.prefix == "C-a" }
+	type(.key("C-a"), next)
+	#expect(next.isPrefixed && passed.count == 3)
+	again.cancel()
 	await remote.forget()
 }
 

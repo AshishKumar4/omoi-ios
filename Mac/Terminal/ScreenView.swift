@@ -125,13 +125,14 @@ final class ScreenView: NSView, NSTextInputClient {
 				painter.mark(spot.column..<(spot.column + length), at: rect.minY, color: Color.attention.opacity(0.35), in: context)
 			}
 		}
+		if back == 0, let ahead = screen.ahead { painter.draw(ahead, at: rowRect(Int(ahead.line)).minY, in: context) }
 		drawCursor(in: context)
 		if let missing { Task { await screen.loadHistory(from: max(screen.first, missing - 200), to: missing + 300) } }
 	}
 
 	private func drawCursor(in context: CGContext) {
 		cursorLine = nil
-		guard let screen, let cursor = screen.cursor, cursor.visible, back == 0, screen.ended == nil else { return }
+		guard let screen, let cursor = screen.shownCursor, cursor.visible, back == 0, screen.ended == nil else { return }
 		cursorLine = screen.top + cursor.y
 		// Past the last column, the next character wraps: it stands in the last one until then.
 		let column = min(cursor.x, max(0, screen.columns - 1))
