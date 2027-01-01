@@ -64,6 +64,7 @@
 			let session = Session(pid: pid, sessionId: conversation, connection: Connection(watching: []) { throw LinkError.disconnected }, copy: LocalCopy(id: "demo-\(name)"))
 			open[pid] = session
 			Self.statuses[ObjectIdentifier(self), default: [:]][pid] = status
+			answers(pid)
 			demo(pid, #"{"type":"snapshot","snapshot":{"entries":\#(entries),"reset":true,"hasMore":\#(hasMore),"status":\#(status)}}"#)
 			// As a client that comes (back) to it gets it: the reply begins anew, whole.
 			Self.replies[ObjectIdentifier(self), default: [:]][pid] = nil
@@ -81,12 +82,25 @@
 		/// A page of earlier entries comes in above those of an open session, as the core asks for it.
 		public func demo(_ pid: Int, earlier entries: String, hasMore: Bool) {
 			guard let session = open[pid] else { return }
-			let page = #"{"s":\#(pid),"f":{"type":"response","command":"get_history_page","success":true,"data":{"entries":\#(entries),"leafId":null,"hasMore":\#(hasMore)}}}"#
-			struct Command: Decodable { var type: String }
-			session.platform.demoAnswer = { command in
-				(try? JSONDecoder().decode(Command.self, from: command))?.type == "get_history_page" ? Data(page.utf8) : nil
-			}
+			answers(pid, page: #"{"entries":\#(entries),"leafId":null,"hasMore":\#(hasMore)}"#)
 			Task { _ = await session.conversation.loadOlder() }
+		}
+
+		/// What an open session answers, as one the computer follows: nothing is new since, a message is taken, and `page`
+		/// is the one above.
+		private func answers(_ pid: Int, page: String? = nil) {
+			struct Command: Decodable { var type: String }
+			let status = Self.statuses[ObjectIdentifier(self)]?[pid] ?? "{}"
+			open[pid]?.platform.demoAnswer = { command in
+				guard let type = (try? JSONDecoder().decode(Command.self, from: command))?.type else { return nil }
+				let data: String? = switch type {
+				case "follow": #"{"entries":[],"reset":false,"hasMore":false,"status":\#(status)}"#
+				case "get_history_page": page
+				case "prompt": "{}"
+				default: nil
+				}
+				return data.map { Data(#"{"s":\#(pid),"f":{"type":"response","command":"\#(type)","success":true,"data":\#($0)}}"#.utf8) }
+			}
 		}
 
 		/// The conversation of an open session as the computer sends it again, whole, with the status it had.
