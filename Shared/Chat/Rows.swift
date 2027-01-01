@@ -36,21 +36,14 @@ struct PromptBubble: View {
 	var clicked: (@MainActor () -> Void)?
 	/// Its text as it is, not selectable: a message that is not in the conversation yet.
 	var isPlain = false
-	@State private var isOpen = false
-	@Environment(\.reveal) private var reveal
-
-	private var isLong: Bool { prompt.text.count > 700 || prompt.text.count { $0 == "\n" } > 14 }
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 8) {
 			if prompt.images > 0 { Tag(text: prompt.images == 1 ? "1 photo" : "\(prompt.images) photos", icon: "photo.fill", color: .accent) }
-			if !prompt.text.isEmpty {
-				if isPlain {
-					Text(isLong && !isOpen ? prompt.text.start(of: 520, lines: 12) : prompt.text).font(.reading).foregroundStyle(Color.ink).lineSpacing(4.5)
-				} else {
-					MarkdownView(text: isLong && !isOpen ? prompt.text.start(of: 520, lines: 12) : prompt.text, fills: false, whole: prompt.text, source: "my message", clicked: clicked)
-				}
-				if isLong { Button(isOpen ? "Show less" : "Show all") { reveal { isOpen.toggle() } }.font(.meta).foregroundStyle(Color.accent).buttonStyle(.plain) }
+			if let feedback = readFeedback(message: prompt.text) {
+				FeedbackView(feedback: feedback, clicked: clicked, isPlain: isPlain)
+			} else if !prompt.text.isEmpty {
+				PromptText(text: prompt.text, clicked: clicked, isPlain: isPlain)
 			}
 		}
 		.padding(.horizontal, 15)
@@ -63,6 +56,29 @@ struct PromptBubble: View {
 		.frame(maxWidth: .infinity, alignment: .trailing)
 		.padding(.top, 18)
 		.padding(.bottom, 6)
+	}
+}
+
+/// The user's words; of long ones the start, until they are opened.
+struct PromptText: View {
+	let text: String
+	var clicked: (@MainActor () -> Void)?
+	var isPlain = false
+	@State private var isOpen = false
+	@Environment(\.reveal) private var reveal
+
+	private var isLong: Bool { text.count > 700 || text.count { $0 == "\n" } > 14 }
+
+	var body: some View {
+		let shown = isLong && !isOpen ? text.start(of: 520, lines: 12) : text
+		VStack(alignment: .leading, spacing: 8) {
+			if isPlain {
+				Text(shown).font(.reading).foregroundStyle(Color.ink).lineSpacing(4.5)
+			} else {
+				MarkdownView(text: shown, fills: false, whole: text, source: "my message", clicked: clicked)
+			}
+			if isLong { Button(isOpen ? "Show less" : "Show all") { reveal { isOpen.toggle() } }.font(.meta).foregroundStyle(Color.accent).buttonStyle(.plain) }
+		}
 	}
 }
 

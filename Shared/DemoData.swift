@@ -6,6 +6,16 @@
 	@MainActor enum Demo {
 		/// Made-up sessions of one state of the design: home, chat, text, think, done, long, write; or a real session exported
 		/// on the PC, by its path.
+		/// The owner comments on a table and on a sentence of the answer, and sends both as one message.
+		static func comments(in remote: Remote) {
+			let notes = [
+				Note(quote: "Before\tAfter\nmedia\t9 min\t2 min\nupload\t4 min\t50 s\nleaks\t40 s\t40 s\nbilling\t35 s\t35 s", text: "Two minutes for media is still long. What takes the rest?", source: "your reply"),
+				Note(quote: "Nothing outside the tests has to change", text: "Good. Keep the old behaviour for the **leak test**, and write down why.", source: "your reply"),
+			]
+			let message: [String: Any] = ["type": "message", "id": "comments", "timestamp": Date.now.ISO8601Format(), "message": ["role": "user", "content": [["type": "text", "text": notes.feedback]]]]
+			remote.demo(2, written: "[\(String(decoding: try! JSONSerialization.data(withJSONObject: message), as: UTF8.self))]")
+		}
+
 		static func remote(_ name: String) -> Remote {
 			let now = Date.now.timeIntervalSince1970 * 1000
 			let ago = { (minutes: Double) in now - minutes * 60_000 }

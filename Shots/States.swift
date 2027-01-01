@@ -23,6 +23,11 @@ import SwiftUI
 			desk.computers[0].remote.demo(comesBackSince: .now - 2 * 3600)
 			return (desk, workspace)
 		}
+		shoot("feedback") {
+			let (desk, workspace) = one()
+			Demo.comments(in: desk.computers[0].remote)
+			return (desk, workspace)
+		}
 		shoot("text") {
 			let (desk, workspace) = one(state: "text")
 			return (desk, workspace)

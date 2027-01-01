@@ -3,7 +3,7 @@
 	import OmpRpc
 	import SwiftUI
 
-	/// One state of the design, chosen with OMP_DEMO: home, chat, back, back-home, replied, text, think, done, open, island, new, rename;
+	/// One state of the design, chosen with OMP_DEMO: home, chat, back, back-home, replied, feedback, text, think, done, open, island, new, rename;
 	/// terminals, terminal, terminal-wide, terminal-panes, terminal-top.
 	struct DemoScreen: View {
 		let name: String
@@ -40,6 +40,9 @@
 			case "back":
 				NavigationStack { ChatStage(remote: remote, session: remote.session(2)) }
 					.onAppear { remote.demo(comesBackSince: .now - 2 * 3600) }
+			case "feedback":
+				NavigationStack { ChatStage(remote: remote, session: remote.session(2)) }
+					.onAppear { Demo.comments(in: remote) }
 			case "back-home": MainTabs(remote: remote).onAppear { remote.demo(comesBackSince: .now - 2 * 3600) }
 			case "controls": ControlsSheet(remote: remote, session: remote.session(2))
 			case "agents": AgentsScreen(remote: remote, session: remote.session(2), first: nil)
