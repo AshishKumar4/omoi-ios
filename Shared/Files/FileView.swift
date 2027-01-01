@@ -68,7 +68,7 @@ private struct FileBody: View {
 					.padding(.vertical, 22)
 					.frame(maxWidth: .infinity)
 			}
-		case .html where !showsSource: WebPage(html: text, version: version)
+		case .html where !showsSource: HTMLPage(html: text, version: version)
 		case .markdown, .html, .code, .text:
 			CodeText(text: text, language: kind == .text ? .prose : CodeLanguage(name), lines: lines, version: version)
 		case .table: ValuesTable(rows: fileTable(text: text, name: name))
@@ -427,7 +427,7 @@ private struct PDFPages: View {
 }
 
 /// A page of HTML as a browser shows it; scripts run, as in a browser.
-private struct WebPage: View {
+private struct HTMLPage: View {
 	let html: String
 	let version: Int
 
@@ -450,7 +450,7 @@ private struct WebPage: View {
 			let version: Int
 			func makeCoordinator() -> Shown { Shown() }
 			func makeNSView(context _: Context) -> WKWebView { WKWebView() }
-			func updateNSView(_ view: WKWebView, context: Context) { WebPage.load(html, version: version, in: view, shown: context.coordinator) }
+			func updateNSView(_ view: WKWebView, context: Context) { HTMLPage.load(html, version: version, in: view, shown: context.coordinator) }
 		}
 	#else
 		private struct Page: UIViewRepresentable {
@@ -458,7 +458,7 @@ private struct WebPage: View {
 			let version: Int
 			func makeCoordinator() -> Shown { Shown() }
 			func makeUIView(context _: Context) -> WKWebView { WKWebView() }
-			func updateUIView(_ view: WKWebView, context: Context) { WebPage.load(html, version: version, in: view, shown: context.coordinator) }
+			func updateUIView(_ view: WKWebView, context: Context) { HTMLPage.load(html, version: version, in: view, shown: context.coordinator) }
 		}
 	#endif
 }
