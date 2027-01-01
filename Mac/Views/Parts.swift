@@ -200,10 +200,7 @@ struct PartInput: ViewModifier {
 	func body(content: Content) -> some View {
 		content
 			.simultaneousGesture(
-				TapGesture().onEnded {
-					// A click on what the sidebar's keys look at opens it, and goes no further: it was not open when it came.
-					if workspace.focus == part, let preview = workspace.preview { workspace.open(preview) } else { workspace.enter(part) }
-				})
+				TapGesture().onEnded { workspace.click(in: part) })
 			.contextMenu {
 				Button("Back") { workspace.back(in: part) }.disabled(!workspace.canGoBack(in: part))
 				Divider()

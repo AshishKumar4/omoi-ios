@@ -141,7 +141,8 @@ indirect enum Arrangement: Codable, Hashable {
 	}
 	/// How many parts stand side by side: the window reads this alone, and is not made anew with what the parts show.
 	private var columns = 1
-	var focus: UUID
+	/// The keyboard came to a part: the user is in it.
+	var focus: UUID { didSet { wake(focus) } }
 	/// Only this part shows, until it is asked for again.
 	var zoomed: UUID?
 	var sidebar = SidebarLook.full
@@ -280,14 +281,23 @@ indirect enum Arrangement: Codable, Hashable {
 
 	/// The user went into the part: what it shows is theirs to size and type into.
 	func enter(_ part: UUID) {
+		if focus != part { focus = part } else { wake(part) }
+	}
+
+	/// A click in the part: on what the sidebar's keys look at it opens that, and goes no further, as it was not open
+	/// when it came.
+	func click(in part: UUID) {
+		if focus == part, let preview { open(preview) } else { enter(part) }
+	}
+
+	private func wake(_ part: UUID) {
 		if restored.contains(part) { restored.remove(part) }
-		if focus != part { focus = part }
 	}
 
 	/// Opens it in the part with the keyboard, or brings forward the part that shows it already.
 	func open(_ item: Item, terminal: Bool = false) {
 		preview = nil
-		restored.remove(focus)
+		wake(focus)
 		if let shown = parts.first(where: { $0.item == item && $0.showsTerminal == terminal }) {
 			focus = shown.id
 			// Only one part shows: it is the one with the keyboard.
@@ -299,6 +309,7 @@ indirect enum Arrangement: Codable, Hashable {
 
 	/// The part shows that, and what it showed before goes into its history: Back leads there again.
 	private func show(_ visit: Visit, in id: UUID) {
+		wake(id)
 		guard let part = parts.first(where: { $0.id == id }), part.visit != visit else { return }
 		var history = histories[id] ?? History()
 		if part.item != nil { history.back.append(part.visit) }
@@ -327,6 +338,7 @@ indirect enum Arrangement: Codable, Hashable {
 	private func step(_ id: UUID, from: WritableKeyPath<History, [Visit]>, to: WritableKeyPath<History, [Visit]>) {
 		guard var history = histories[id], let visit = history[keyPath: from].popLast(), let part = parts.first(where: { $0.id == id }) else { return }
 		preview = nil
+		wake(id)
 		history[keyPath: to].append(part.visit)
 		histories[id] = history
 		change(id) { part in

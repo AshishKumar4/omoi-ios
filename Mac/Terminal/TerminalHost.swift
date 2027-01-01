@@ -26,6 +26,8 @@ struct TerminalHost: NSViewRepresentable {
 		var findAsked = 0
 		/// A pane took the keyboard.
 		@ObservationIgnored var tookKeyboard: @MainActor () -> Void = {}
+		/// One only looked at was clicked.
+		@ObservationIgnored var wokeByClick: @MainActor () -> Void = {}
 
 		func find(_ text: String) { found = view?.find(text) ?? 0 }
 		func zoom(_ pane: Terminal.Pane) { view?.zoom(pane.id) }
@@ -182,7 +184,10 @@ final class TerminalWindowView: NSView {
 		view.screen = screen
 		view.keys = { [weak self] input in self?.keys?(input, screen) ?? false }
 		view.focused = { [weak self] in self?.focus(pane.id) }
-		view.clicked = { [weak self] in self?.takeSize() }
+		view.clicked = { [weak self] in
+			guard let self else { return }
+			if sizes { takeSize() } else { state?.wokeByClick() }
+		}
 		view.stepped = { [weak self] in self?.stepped(screen) }
 		view.refused = { [weak self] in self?.state?.refused += 1 }
 		view.asksFind = { [weak self] in self?.state?.findAsked += 1 }

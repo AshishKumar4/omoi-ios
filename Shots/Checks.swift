@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -35,6 +35,35 @@ import UniformTypeIdentifiers
 		settle(window)
 		guard inputs(link) == typed else { return fail("keys", "input went on into the terminal: \(inputs(link) - typed) frames") }
 		print("check keys: ok")
+		return true
+	}
+
+	/// A terminal shown again at launch is only looked at until the user goes into it: then it takes their keys, by a
+	/// click on it as well as by another terminal opened in its place.
+	private static func aTerminalShownAgainWakes() -> Bool {
+		for way in ["a click", "a new terminal"] {
+			let (window, workspace, link) = make("@1")
+			defer { window.close() }
+			guard let computer = lastComputer else { return fail("wakes", "no computer") }
+			workspace.restore(workspace.saved)
+			settle(window)
+			guard let asleep = window.contentView?.firstDescendant(ScreenView.self), !asleep.takesInput else { return fail("wakes", "a terminal shown again takes keys before the user went into it") }
+			if way == "a click" {
+				let point = asleep.convert(CGPoint(x: asleep.bounds.midX, y: asleep.bounds.midY), to: nil)
+				guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return fail("wakes", "no click") }
+				asleep.mouseDown(with: event)
+			} else {
+				workspace.open(.terminal(computer: computer.id, id: "@2"), in: workspace.focus, replacing: .terminal(computer: computer.id, id: "@1"))
+			}
+			settle(window)
+			settle(window)
+			guard let screen = window.contentView?.descendants(ScreenView.self).first(where: \.isActive), screen.takesInput else { return fail("wakes", "after \(way) the terminal takes no keys") }
+			let before = inputs(link)
+			screen.keyDown(with: enter(in: window))
+			settle(window)
+			guard inputs(link) > before else { return fail("wakes", "after \(way) a key did not go out") }
+		}
+		print("check wakes: ok")
 		return true
 	}
 
