@@ -91,6 +91,12 @@ public final class Session {
 		if let listed = try? await run(Wire.Command.GetAvailableCommands()).commands { commands = listed }
 	}
 
+	/// The agent was asked and has not begun to answer.
+	public var isThinking: Bool { conversation.state.isThinking }
+	/// The messages of `outbox` it has, though the conversation does not show them yet, by their numbers: it thinks about
+	/// these, and the others wait until it is done.
+	public var withAgent: [String] { conversation.state.withAgent }
+
 	/// It pins texts for its agents (`/keep`): a running omp that has the command.
 	public var canPin: Bool { !hasEnded && commands.contains { $0.name == "keep" } }
 	/// What the user pinned for the agent and all its subagents, in order; none in a session of an older omp.

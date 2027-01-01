@@ -20,22 +20,17 @@ struct LiveTail: View {
 	var version = 0
 
 	private var said: Int { (session.reply?.blocks.last { $0.kind == .text }?.text.count ?? 0) / 28 }
-	/// The model was asked and has not begun to answer.
-	private var isWaiting: Bool { Self.isWaiting(in: session) }
-
-	static func isWaiting(in session: Session) -> Bool {
-		guard session.status.working == true, session.reply?.blocks.isEmpty != false else { return false }
-		return session.turns.last?.awaitsResult != true
-	}
-
 	/// Below each of its parts, as between the rows.
 	private static let gap: CGFloat = 13
 
 	var body: some View {
 		let isCompacting = session.status.compacting == true
-		let sweeps = isCompacting || isWaiting
+		let sweeps = isCompacting || session.isThinking
+		let withAgent = Set(session.withAgent)
 		VStack(alignment: .leading, spacing: 0) {
 			Group { if let reply = session.reply { LiveReply(reply: reply) } }.padding(.bottom, Self.gap)
+			// What the agent thinks about stands before its thinking, what waits for it after.
+			Group { ForEach(session.outbox.filter { withAgent.contains($0.id) }) { PendingView(message: $0, session: session) } }.padding(.bottom, Self.gap)
 			// There all the while, and without height until it says something: an agent's steps turn it on and off.
 			Shimmer(isOn: sweeps) {
 				Label(isCompacting ? "Compacting the context" : "Thinking", systemImage: isCompacting ? "arrow.down.right.and.arrow.up.left" : "sparkles")
@@ -50,7 +45,7 @@ struct LiveTail: View {
 				ForEach(session.notices.suffix(1)) { notice in
 					Label(notice.text, systemImage: notice.isProblem ? "exclamationmark.triangle.fill" : "info.circle.fill").font(.text(13.5)).foregroundStyle(notice.isProblem ? Color.attention : .quiet).lineLimit(3)
 				}
-				ForEach(session.outbox) { PendingView(message: $0, session: session) }
+				ForEach(session.outbox.filter { !withAgent.contains($0.id) }) { PendingView(message: $0, session: session) }
 			}
 			.padding(.bottom, Self.gap)
 		}
