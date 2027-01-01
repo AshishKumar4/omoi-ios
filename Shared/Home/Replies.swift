@@ -170,7 +170,7 @@ private struct ReplyCard: View {
 		.padding(Self.room)
 		.surface(.accent, radius: Self.radius)
 		.background(Color.page, in: .rect(cornerRadius: Self.radius, style: .continuous))
-		.shadow(color: .black.opacity(0.3), radius: 18, y: 8)
+		.floats()
 		.contentShape(.rect)
 		.accessibilityElement(children: .combine)
 		.accessibilityHint("Opens the conversation")

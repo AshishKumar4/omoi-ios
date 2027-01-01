@@ -22,7 +22,7 @@ struct AttentionBanner: View {
 				Button { open(next) } label: { line(next) }
 					.buttonStyle(PressDown())
 					.background(Color.page, in: .rect(cornerRadius: 22, style: .continuous))
-					.shadow(color: .black.opacity(0.35), radius: 22, y: 10)
+					.floats()
 					.gesture(DragGesture(minimumDistance: 14).onEnded { if $0.translation.height < 0 { dismissed.insert(next.id) } })
 					.transition(.move(edge: .top).combined(with: .opacity))
 					.id(next.id)

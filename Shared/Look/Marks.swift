@@ -196,6 +196,9 @@ struct Flow: Layout {
 }
 
 extension View {
+	/// Floats above the page: with a shadow as deep as the dark page takes, and a light one on the light page.
+	func floats() -> some View { modifier(Floating()) }
+
 	/// The surface work lies on: raised from the page, with an edge that takes the color of its kind.
 	func surface(_ color: Color? = nil, radius: CGFloat = 18) -> some View { modifier(Surface(color: color, radius: radius)) }
 }
@@ -284,5 +287,13 @@ struct Clock: View {
 	/// 4m 12s: how long something took.
 	static func span(_ seconds: Int) -> String {
 		seconds < 60 ? "\(seconds)s" : seconds < 3600 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds / 3600)h \(seconds / 60 % 60)m"
+	}
+}
+
+private struct Floating: ViewModifier {
+	@Environment(\.colorScheme) private var scheme
+
+	func body(content: Content) -> some View {
+		content.shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 20, y: 8)
 	}
 }
