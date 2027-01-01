@@ -579,10 +579,10 @@ final class TranscriptView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 	}
 
 	/// The rows in sight are measured before they are drawn, under the anchor from before the change: one taken from
-	/// guessed heights could be a row above the reader's that grows once it is measured. The sight can move as they get
-	/// their heights, so twice.
+	/// guessed heights could be a row above the reader's that grows once it is measured. Rows that turn out lower than
+	/// guessed let others into sight, so again until none there is guessed: each time there is one less of them.
 	private func measureSight(_ anchor: Anchor?) {
-		for _ in 0..<2 {
+		while true {
 			let rows = table.rows(in: contentView.bounds)
 			let guessed = (rows.location..<NSMaxRange(rows)).filter { $0 < items.count && !isMeasured($0) }
 			guard !guessed.isEmpty else { return }
