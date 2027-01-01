@@ -90,19 +90,28 @@ struct ControlsSheet: View {
 				}
 			}
 			LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-				tile("Fast mode", "bolt.fill", .warning, isOn: status.fastMode == true) { try await run(Wire.Command.SetFastMode(enabled: status.fastMode != true)) }
-				tile("Plan first", "list.bullet.clipboard.fill", .blue2) {
-					session.send("/plan")
-					dismiss()
+				if status.isOmoiAgent {
+					tile("Fast mode", "bolt.fill", .warning, isOn: status.fastMode == true) { try await run(Wire.Command.SetFastMode(enabled: status.fastMode != true)) }
+					tile("Plan first", "list.bullet.clipboard.fill", .blue2) {
+						session.send("/plan")
+						dismiss()
+					}
+					if status.goal == nil { tile("Set a goal", "flag.fill", .green) { asksGoal = true } }
+				} else if let mode = status.mode {
+					tile("Plan first", "list.bullet.clipboard.fill", .blue2, isOn: mode.plan) { try await run(SetAgentMode(plan: !mode.plan)) }
+					tile("Ask first", "hand.raised.fill", .warning, isOn: mode.approval == .ask) { try await run(SetAgentMode(asks: mode.approval != .ask)) }
 				}
-				if status.goal == nil { tile("Set a goal", "flag.fill", .green) { asksGoal = true } }
-				tile("Fork", "arrow.triangle.branch", .cyan) {
-					try await run(Wire.Command.Fork())
-					dismiss()
+				if status.answers(.fork) {
+					tile("Fork", "arrow.triangle.branch", .cyan) {
+						try await run(Wire.Command.Fork())
+						dismiss()
+					}
 				}
-				tile("Start over", "plus.square.fill", .magenta) {
-					try await run(Wire.Command.NewSession())
-					dismiss()
+				if status.isOmoiAgent {
+					tile("Start over", "plus.square.fill", .magenta) {
+						try await run(Wire.Command.NewSession())
+						dismiss()
+					}
 				}
 				// Without its conversation the computer could only be told a process, which can run another by then.
 				if let sessionId = session.sessionId {
@@ -167,8 +176,8 @@ struct ControlsSheet: View {
 				if let window = status.contextWindow { Text("of \(window.formatted(.number.notation(.compactName)))").font(.text(13.5)).foregroundStyle(Color.faint) }
 			}
 			Spacer(minLength: 0)
-			pill("Compact") { try await run(Wire.Command.Compact()) }
-			pill("Clear") { confirming = .clear }
+			if status.answers(.compact) { pill("Compact") { try await run(Wire.Command.Compact()) } }
+			if status.isOmoiAgent { pill("Clear") { confirming = .clear } }
 		}
 	}
 

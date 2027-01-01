@@ -101,7 +101,7 @@ private struct AgentTranscript: View {
 				.frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.defaultScrollAnchor(.bottom)
-			if isRunning || !message.isEmpty {
+			if isRunning && session.status.directsAgents || !message.isEmpty {
 				VStack(alignment: .leading, spacing: 6) {
 					if let refused {
 						HStack(spacing: 8) {
@@ -111,9 +111,9 @@ private struct AgentTranscript: View {
 						.font(.system(size: 12))
 					}
 					HStack(spacing: 10) {
-						TextField("Message \(id)", text: $message).textFieldStyle(.plain).onSubmit(steer).disabled(steering)
+						if session.status.answers(.steerAgents) { TextField("Message \(id)", text: $message).textFieldStyle(.plain).onSubmit(steer).disabled(steering) } else { Spacer(minLength: 0) }
 						if steering { ProgressView().controlSize(.small) }
-						Button("Stop", systemImage: "stop.fill") { run(Wire.Command.CancelSubagent(subagentId: id)) }.labelStyle(.iconOnly).foregroundStyle(Color.bad).buttonStyle(.plain).disabled(!isRunning)
+						if session.status.answers(.stopAgents) { Button("Stop", systemImage: "stop.fill") { run(Wire.Command.CancelSubagent(subagentId: id)) }.labelStyle(.iconOnly).foregroundStyle(Color.bad).buttonStyle(.plain).disabled(!isRunning) }
 					}
 					.font(.system(size: 13.5))
 					.padding(12)

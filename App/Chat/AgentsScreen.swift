@@ -119,19 +119,21 @@ private struct AgentTranscript: View {
 
 	private var agent: FollowAgent? { session.status.agents?.first { $0.id == id } }
 	private var isRunning: Bool { agent?.isRunning ?? false }
+	/// It can be written to, or stopped.
+	private var isSteered: Bool { isRunning && session.status.directsAgents }
 
 	var body: some View {
 		GeometryReader { space in
 			Timeline(
 				rows: rows,
 				context: RowContext(whole: { try await session.whole($0) }),
-				top: 90, bottom: space.safeAreaInsets.bottom + (isRunning ? 64 : 12), hasMore: false, isAtEnd: $isAtEnd, jump: jump
+				top: 90, bottom: space.safeAreaInsets.bottom + (isSteered ? 64 : 12), hasMore: false, isAtEnd: $isAtEnd, jump: jump
 			) { if isRunning { Shimmer { Text(agent?.doing ?? "Working").font(.text(14)).lineLimit(2) }.padding(.vertical, 6) } }
 			.ignoresSafeArea()
 			.fadesUnderEars(reach: 34)
 			// An agent that has finished reads nothing more; its session does.
 			.readsTexts(in: "\(session.sessionId ?? "\(session.pid)")/\(id)") {
-				guard isRunning else { return Recipient(source: "what \(id) wrote", send: session.sendsHere) }
+				guard isRunning, session.status.answers(.steerAgents) else { return Recipient(source: "what \(id) wrote", send: session.sendsHere) }
 				let conversation = session.sessionId
 				return Recipient(source: "your reply") { text in
 					guard isRunning, session.sessionId == conversation else { throw LinkError.refused("\(id) has finished meanwhile. Open the text again, and your comments go to its session.") }
@@ -142,7 +144,7 @@ private struct AgentTranscript: View {
 		.background { ZStack(alignment: .top) { Color.page; EllipticalGradient(colors: [.own(id).opacity(0.22), .clear], center: .top, endRadiusFraction: 0.9).frame(height: 360) }.ignoresSafeArea() }
 		.overlay { if rows.isEmpty { if let problem { Text(problem).foregroundStyle(Color.quiet) } else { ProgressView() } } }
 		.overlay(alignment: .top) { head }
-		.overlay(alignment: .bottom) { if isRunning { steer } }
+		.overlay(alignment: .bottom) { if isSteered { steer } }
 		.onChange(of: isRunning) { rows = Row.rows(of: entries, isWorking: isRunning) }
 		.ownHead()
 		.task {
@@ -184,9 +186,9 @@ private struct AgentTranscript: View {
 
 	private var steer: some View {
 		HStack(spacing: 10) {
-			TextField("Message \(id)", text: $message, axis: .vertical).lineLimit(1...4).font(.reading).padding(.vertical, 9)
+			if session.status.answers(.steerAgents) { TextField("Message \(id)", text: $message, axis: .vertical).lineLimit(1...4).font(.reading).padding(.vertical, 9) } else { Spacer(minLength: 0) }
 			if message.allSatisfy(\.isWhitespace) {
-				Button("Stop", systemImage: "stop.fill") { run(Wire.Command.CancelSubagent(subagentId: id)) }.labelStyle(.iconOnly).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.bad).frame(width: 36, height: 36).background(Color.bad.opacity(0.17), in: .circle)
+				if session.status.answers(.stopAgents) { Button("Stop", systemImage: "stop.fill") { run(Wire.Command.CancelSubagent(subagentId: id)) }.labelStyle(.iconOnly).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.bad).frame(width: 36, height: 36).background(Color.bad.opacity(0.17), in: .circle) }
 			} else {
 				Button("Send", systemImage: "arrow.up") {
 					run(Wire.Command.SteerSubagent(subagentId: id, message: message))
