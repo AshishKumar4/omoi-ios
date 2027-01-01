@@ -1590,7 +1590,7 @@ import UniformTypeIdentifiers
 		let computer = Computer(.here, remote: remote)
 		let desk = Desk(computers: [computer])
 		let workspace = Workspace()
-		workspace.open(.session(computer: computer.id, conversation: "demo-2", pid: 2))
+		workspace.open(.session(computer: computer.id, conversation: remote.sessions.first { $0.pid == 2 }?.sessionId, pid: 2))
 		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 		window.contentView = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
 		defer { window.close() }
