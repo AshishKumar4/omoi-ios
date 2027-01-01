@@ -38,7 +38,7 @@ private struct QuotedWords: View {
 	@Environment(\.reveal) private var reveal
 
 	var body: some View {
-		let start = quoteStart(quote: quote, lines: 4)
+		let start = quoteStart(quote: quote, lines: 6)
 		VStack(alignment: .leading, spacing: 7) {
 			ForEach(Array((isOpen ? quote : start ?? quote).enumerated()), id: \.offset) { _, part in
 				switch part {
