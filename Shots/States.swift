@@ -145,8 +145,8 @@ import SwiftUI
 		}
 		let sheets = computer(.here, "chat")
 		let media = sheets.remote.session(2)
-		shootSheet("sheet-controls", wanted: SheetSize.controls) { AnyView(ControlsSheet(remote: sheets.remote, session: media)) }
-		shootSheet("sheet-model", wanted: SheetSize.controls) { AnyView(ControlsSheet(remote: sheets.remote, session: media, picksModel: true)) }
+		shootSheet("sheet-controls", wanted: SheetSize.controls) { AnyView(ControlsSheet(remote: sheets.remote, session: media) { _ in }) }
+		shootSheet("sheet-model", wanted: SheetSize.controls) { AnyView(ControlsSheet(remote: sheets.remote, session: media, picksModel: true) { _ in }) }
 		shootSheet("sheet-changes", wanted: SheetSize.changes) { AnyView(ChangesSheet(session: media)) }
 		shootSheet("sheet-todos", wanted: SheetSize.todos) { AnyView(TodosSheet(session: media)) }
 		shootSheet("sheet-usage", wanted: SheetSize.usage) { AnyView(UsageSheet(computer: sheets)) }

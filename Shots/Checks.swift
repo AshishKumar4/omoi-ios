@@ -101,7 +101,7 @@ import UniformTypeIdentifiers
 		// Esc is the key of each sheet's own Done or Cancel button: pressing it runs that very button. (SwiftUI's buttons
 		// are drawn, not NSButtons, so an offscreen window has none to click.)
 		let sheets: [(String, () -> AnyView)] = [
-			("controls", { AnyView(ControlsSheet(remote: computer.remote, session: session)) }),
+			("controls", { AnyView(ControlsSheet(remote: computer.remote, session: session) { _ in }) }),
 			("changes", { AnyView(ChangesSheet(session: session)) }),
 			("to-dos", { AnyView(TodosSheet(session: session)) }),
 			("usage", { AnyView(UsageSheet(computer: computer)) }),
@@ -130,7 +130,7 @@ import UniformTypeIdentifiers
 		// The model list is a level inside Controls: Esc goes back there, and only then out.
 		var closed = false
 		let model = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
-		model.contentView = NSHostingView(rootView: ControlsSheet(remote: computer.remote, session: session, picksModel: true).environment(\.sheetClose, SheetClose { closed = true }))
+		model.contentView = NSHostingView(rootView: ControlsSheet(remote: computer.remote, session: session, picksModel: true) { _ in }.environment(\.sheetClose, SheetClose { closed = true }))
 		settle(model)
 		_ = model.performKeyEquivalent(with: escape(in: model))
 		settle(model)
