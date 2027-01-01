@@ -29,10 +29,10 @@ index 0fa7286..b111953 100644
  	golang.org/x/term v0.48.0 // indirect
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..5eefa65
+index 0000000..e5c6ac9
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,625 @@
+@@ -0,0 +1,636 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -45,6 +45,7 @@ index 0000000..5eefa65
 +	"context"
 +	crand "crypto/rand"
 +	"errors"
++	"io"
 +	"net"
 +	"net/netip"
 +	"strconv"
@@ -105,15 +106,25 @@ index 0000000..5eefa65
 +	p.ln.Close()
 +}
 +
-+// answers reports whether the proxy still takes connections. After iOS
-+// suspended the process it refuses them, while Accept goes on waiting.
++// answers reports whether the proxy still serves: that it takes a connection
++// is not enough, as the system takes them a moment longer for a socket that
++// closes. After iOS suspended the process it refuses them, while Accept goes on
++// waiting.
 +func (p *proxy) answers() bool {
 +	c, err := net.DialTimeout("tcp", p.ln.Addr().String(), time.Second)
 +	if err != nil {
 +		return false
 +	}
-+	c.Close()
-+	return true
++	defer c.Close()
++	c.SetDeadline(time.Now().Add(time.Second))
++	// SOCKS5: the one way to sign in that is offered here, with a password.
++	const version, password = 5, 2
++	if _, err := c.Write([]byte{version, 1, password}); err != nil {
++		return false
++	}
++	var chosen [2]byte
++	_, err = io.ReadFull(c, chosen[:])
++	return err == nil && chosen == [2]byte{version, password}
 +}
 +
 +// openProxy returns the proxy of s, a new one if there is none that answers.
