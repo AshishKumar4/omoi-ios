@@ -34,6 +34,8 @@ struct ChatStage: View {
 	@State private var footerHeight: CGFloat = 110
 	@FocusState private var isWriting: Bool
 	@State private var problem: String?
+	/// A file or folder of the computer, opened from the conversation as a page of its own.
+	@State private var file: FilePlace?
 
 	private var row: HubSession? { remote.sessions.first { $0.pid == session.pid } }
 	private var freshness: Freshness { remote.freshness(of: session) }
@@ -77,6 +79,13 @@ struct ChatStage: View {
 			.readsTexts { Recipient(conversation: session.commented, source: "your reply", canWrite: canWrite) }
 			.onChange(of: session.outbox.count) { before, now in if now > before { jump += 1 } }
 			.environment(\.keepsInField, keepsHere)
+			// A file the conversation names opens as a page; the web as before.
+			.environment(\.openURL, OpenURLAction { url in
+				guard let link = FileLink(url) else { return .systemAction }
+				open(link)
+				return .handled
+			})
+			.navigationDestination(item: $file) { FilePlacePage(remote: remote, place: $0) }
 			// A change that did not take (the agent had it, the PC said no, or its entry came in other words): its words go into
 			// the field.
 			.onChange(of: session.editsNotTaken, initial: true) { _, changes in
@@ -141,6 +150,15 @@ struct ChatStage: View {
 				}
 				} right: {
 					HStack(spacing: 2) {
+						// The folder it works in, where the PC shows its files.
+						if let row, remote.features.contains("files") {
+							Button("Its files", systemImage: "folder") { file = .folder(path: row.cwd ?? row.project) }
+								.labelStyle(.iconOnly)
+								.font(.system(size: 16, weight: .semibold))
+								.foregroundStyle(Color.ink)
+								.frame(width: 40, height: 44)
+								.contentShape(.rect)
+						}
 						// The terminal it runs in, where the PC tells its terminals.
 						if let row, let found = remote.terminal(of: row) {
 							Button("Its terminal", systemImage: "terminal") { openTerminal(found.terminal, found.pane) }
@@ -203,6 +221,23 @@ struct ChatStage: View {
 			}
 		}
 		.animation(.smooth(duration: 0.2), value: isAtEnd)
+	}
+
+	/// A file the conversation names opens as a page: at once where a link or a step names it, and where code does, once
+	/// the PC says it is there, as a folder where it is one. A path is read in the session's folder.
+	private func open(_ link: FileLink) {
+		guard remote.features.contains("files"), let path = remote.whole(link.path, in: row?.cwd ?? row?.project) else {
+			problem = "Update omp on your PC to open its files here."
+			return
+		}
+		guard link.isFound else { return file = .file(path: path, lines: link.lines) }
+		Task {
+			guard let found = (try? await remote.stat([path]))?.first ?? nil else {
+				problem = "No file \(link.path) is there on your PC."
+				return
+			}
+			file = found.isFolder ? .folder(path: found.path) : .file(path: found.path, lines: link.lines)
+		}
 	}
 
 	private func stop() async {

@@ -4,7 +4,7 @@
 	import SwiftUI
 
 	/// One state of the design, chosen with OMP_DEMO: home, chat, back, back-home, replied, feedback, comments, stopped, hours, text, think, done, open, island, new, rename;
-	/// terminals, terminal, terminal-wide, terminal-panes, terminal-top.
+	/// terminals, terminal, terminal-wide, terminal-panes, terminal-top; file-pdf, file-markdown, file-code, files.
 	struct DemoScreen: View {
 		let name: String
 		private let remote: Remote
@@ -76,6 +76,11 @@
 			case "terminal-wide": NavigationStack { TerminalStage(remote: remote, terminalID: "@1", paneID: nil, startedHere: false) }
 			case "terminal-panes": NavigationStack { TerminalStage(remote: remote, terminalID: "@2", paneID: nil, startedHere: false) }
 			case "terminal-top": NavigationStack { TerminalStage(remote: remote, terminalID: "@2", paneID: "%3", startedHere: false) }
+			// Files the conversation names, each a page of its own, and the folder of the session.
+			case "file-pdf": NavigationStack { FilePage(remote: remote, path: "/home/a/media/timings.pdf", lines: nil) }
+			case "file-markdown": NavigationStack { FilePage(remote: remote, path: "/home/a/media/REPORT.md", lines: nil) }
+			case "file-code": NavigationStack { FilePage(remote: remote, path: "/home/a/media/packages/media/test/pool.ts", lines: 6...9) }
+			case "files": NavigationStack { FolderPage(remote: remote, path: "/home/a/media") }
 			default: NavigationStack { ChatStage(remote: remote, session: remote.session(2)) }
 			}
 		}
