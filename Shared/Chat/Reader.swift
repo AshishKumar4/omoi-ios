@@ -272,12 +272,14 @@ private struct ReaderSheet: View {
 		selection = NSRange(location: selection.location, length: 0)
 	}
 
+	private var pinning: (() -> Void)? { recipient.session?.canPin == true ? { pin() } : nil }
+
 	private var isBlank: Bool { comment.allSatisfy(\.isWhitespace) }
 
 	var body: some View {
 		VStack(spacing: 0) {
 			head
-			SelectableText(text: page.text, notes: notes, shows: isWriting ? selection : nil, selection: $selection, comment: { isWriting = true }, pin: recipient.session?.canPin == true ? pin : nil) { id in
+			SelectableText(text: page.text, notes: notes, shows: isWriting ? selection : nil, selection: $selection, comment: { isWriting = true }, pin: pinning) { id in
 				if let note = notes.first(where: { $0.id == id }) { edit(note) }
 			}
 			bar
