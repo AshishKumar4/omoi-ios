@@ -29,10 +29,10 @@ index 0fa7286..b111953 100644
  	golang.org/x/term v0.48.0 // indirect
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..47c6df7
+index 0000000..5eefa65
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,553 @@
+@@ -0,0 +1,625 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -78,6 +78,9 @@ index 0000000..47c6df7
 +	mendRest = 15 * time.Second
 +	// keysHold is how long WireGuard's keys with a peer are good for.
 +	keysHold = device.RejectAfterTime
++	// answerGrace is how long after its answer to a ping a peer may take to
++	// answer what was sent at the same time.
++	answerGrace = 150 * time.Millisecond
 +)
 +
 +const (
@@ -380,18 +383,74 @@ index 0000000..47c6df7
 +	if err != nil {
 +		return nil, err
 +	}
++	var c net.Conn
 +	if to.IsValid() {
 +		addr = to.String()
 +		s.way.found(n, to.Addr())
-+		s.reach(ctx, to.Addr())
++		c, err = s.dialReaching(ctx, network, to)
++	} else {
++		c, err = s.s.Dial(ctx, network, addr)
 +	}
-+	c, err := s.s.Dial(ctx, network, addr)
 +	if err != nil {
 +		s.logf("proxy: dial peer=%s failed ms=%d: %v", addr, time.Since(began).Milliseconds(), err)
 +		return nil, err
 +	}
 +	s.logf("proxy: dial peer=%s ms=%d", addr, time.Since(began).Milliseconds())
 +	return &timedConn{Conn: c, s: s, peer: addr}, nil
++}
++
++// dialReaching dials to while it looks whether the way to it is there. What the
++// first dial sent before that is lost, and TCP says it again only a second
++// later: once the peer answered, a second dial runs beside the first, and the
++// one that connects first is taken.
++func (s *server) dialReaching(ctx context.Context, network string, to netip.AddrPort) (net.Conn, error) {
++	ctx, cancel := context.WithCancel(ctx)
++	type dialed struct {
++		c   net.Conn
++		err error
++	}
++	conns := make(chan dialed, 2)
++	dial := func() {
++		c, err := s.s.Dial(ctx, network, to.String())
++		conns <- dialed{c, err}
++	}
++	answered := make(chan bool, 1)
++	go func() {
++		ok := s.reach(ctx, to.Addr())
++		// What the first dial sent with the ping is answered about when that is.
++		time.Sleep(answerGrace)
++		answered <- ok
++	}()
++	go dial()
++	open := 1
++	// The dial not taken ends with ctx, or is closed here.
++	defer func() {
++		cancel()
++		go func() {
++			for range open {
++				if late := <-conns; late.c != nil {
++					late.c.Close()
++				}
++			}
++		}()
++	}()
++	for {
++		select {
++		case d := <-conns:
++			open--
++			if d.err == nil {
++				s.way.hear(to.Addr())
++			}
++			if d.err == nil || open == 0 {
++				return d.c, d.err
++			}
++		case ok := <-answered:
++			if ok {
++				open++
++				go dial()
++			}
++		}
++	}
 +}
 +
 +// timedConn tells how long its peer took to answer what was first written to
@@ -445,11 +504,11 @@ index 0000000..47c6df7
 +// reach returns once ip answers a ping. Just after a start or a suspension
 +// the first packet is often lost, as the way to the peer is still being set
 +// up, and WireGuard would send it again only after 5 seconds.
-+func (s *server) reach(ctx context.Context, ip netip.Addr) {
++func (s *server) reach(ctx context.Context, ip netip.Addr) bool {
 +	lc, err := s.s.LocalClient()
 +	if err != nil {
 +		s.logf("proxy: ping peer=%v impossible: %v", ip, err)
-+		return
++		return false
 +	}
 +	began := time.Now()
 +	ctx, cancel := context.WithTimeout(ctx, pingPatience)
@@ -473,28 +532,41 @@ index 0000000..47c6df7
 +			if err := s.askAnew(ctx, ip); err != nil {
 +				s.logf("proxy: keys peer=%v: %v", ip, err)
 +			}
-+			return
++			return true
 +		case <-ctx.Done():
-+			s.logf("proxy: ping peer=%v unanswered ms=%d", ip, time.Since(began).Milliseconds())
-+			return
++			// A dial that connected needs no answer any more.
++			if !errors.Is(ctx.Err(), context.Canceled) {
++				s.logf("proxy: ping peer=%v unanswered ms=%d", ip, time.Since(began).Milliseconds())
++			}
++			return false
 +		case <-again.C:
 +		}
 +	}
 +}
 +
-+// askAnew asks ip for new keys at once, if WireGuard has none with it that
-+// still hold, now that the way to it is there. After a suspension what was left
-+// to say on old connections asks for them before the way is: that is lost, and
-+// WireGuard itself would ask again only 5 seconds later.
++// askAnew asks ip for new keys, if WireGuard has none with it that still hold
++// now that the way to it is there. After a suspension what was left to say on
++// old connections asks for them before the way is: that is lost, and WireGuard
++// itself would ask again only 5 seconds later. What was asked as the ping went
++// out is answered about when that is, and gets answerGrace for it: to ask anew
++// gives up the answer on its way.
 +func (s *server) askAnew(ctx context.Context, ip netip.Addr) error {
-+	peer, got, err := s.wireGuardPeer(ctx, ip)
-+	// Without a peer WireGuard asks with the first packet.
-+	if err != nil || peer == nil || time.Since(got) < keysHold || !s.way.asks(ip) {
-+		return err
++	for began := time.Now(); ; time.Sleep(answerGrace / 10) {
++		peer, got, err := s.wireGuardPeer(ctx, ip)
++		// Without a peer WireGuard asks with the first packet.
++		if err != nil || peer == nil || time.Since(got) < keysHold {
++			return err
++		}
++		if time.Since(began) < answerGrace {
++			continue
++		}
++		if !s.way.asks(ip) {
++			return nil
++		}
++		s.logf("proxy: keys peer=%v asked anew", ip)
++		peer.ExpireCurrentKeypairs()
++		return peer.SendHandshakeInitiation(false)
 +	}
-+	s.logf("proxy: keys peer=%v asked anew", ip)
-+	peer.ExpireCurrentKeypairs()
-+	return peer.SendHandshakeInitiation(false)
 +}
 +
 +// wireGuardPeer is ip's peer in WireGuard, which has one while it has keys with
@@ -588,10 +660,10 @@ index 0000000..47c6df7
 +}
 diff --git a/proxy_test.go b/proxy_test.go
 new file mode 100644
-index 0000000..11a54bf
+index 0000000..52b2225
 --- /dev/null
 +++ b/proxy_test.go
-@@ -0,0 +1,672 @@
+@@ -0,0 +1,702 @@
 +package main
 +
 +import (
@@ -916,6 +988,36 @@ index 0000000..11a54bf
 +	t.Logf("connected after %v", took)
 +	if took > 1500*time.Millisecond {
 +		t.Errorf("took %v", took)
++	}
++}
++
++// On a slow line each trip counts: after a sleep with keys too old it takes the
++// relay, the keys, the connection and the answer, and then the last two. To
++// ping first and dial only then costs a trip more each time.
++func TestProxyDialsWithThePing(t *testing.T) {
++	n := nodes(t, true)
++	phone, relay, echo := n.phone, n.relay, n.echo
++	through(t, phone, echo)
++	hold := keysHold
++	keysHold = 2 * time.Second
++	defer func() { keysHold = hold }()
++	time.Sleep(keysHold)
++	peer, _, err := phone.wireGuardPeer(context.Background(), netip.MustParseAddrPort(echo).Addr())
++	if err != nil || peer == nil {
++		t.Fatalf("the phone has no keys with the pc: %v", err)
++	}
++	peer.ExpireCurrentKeypairs()
++	// Each way passes the relay twice.
++	const late = 100 * time.Millisecond
++	const trip = 4 * late
++	relay.late.Store(int64(late))
++	relay.freeze()
++	phone.proxy.ln.Close()
++	_, first := through(t, phone, echo)
++	_, next := through(t, phone, echo)
++	t.Logf("first after %v, next after %v", first, next)
++	if first > 9*trip/2 || next > 5*trip/2 {
++		t.Errorf("took %v and %v", first, next)
 +	}
 +}
 +
