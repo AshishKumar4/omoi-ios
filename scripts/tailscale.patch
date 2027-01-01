@@ -1,15 +1,24 @@
 diff --git a/go.mod b/go.mod
-index 0fa7286..6c6eb77 100644
+index 0fa7286..b111953 100644
 --- a/go.mod
 +++ b/go.mod
-@@ -3,6 +3,7 @@ module github.com/tailscale/libtailscale
+@@ -3,6 +3,8 @@ module github.com/tailscale/libtailscale
  go 1.27.4
  
  require (
++	github.com/tailscale/wireguard-go v0.0.0-20261121000637-a8c4fbf26d6c
 +	golang.org/x/net v0.62.0
  	golang.org/x/sys v0.50.0
  	tailscale.com v1.106.3
  )
+@@ -79,7 +81,6 @@ require (
+ 	github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc // indirect
+ 	github.com/tailscale/web-client-prebuilt v0.0.0-20260917222731-e0ed2d0d0fea // indirect
+ 	github.com/tailscale/wf v0.0.0-20240214030419-6fbb0a674ee6 // indirect
+-	github.com/tailscale/wireguard-go v0.0.0-20261121000637-a8c4fbf26d6c // indirect
+ 	github.com/tailscale/xnet v0.0.0-20240729143630-8497ac4dab2e // indirect
+ 	github.com/u-root/u-root v0.16.0 // indirect
+ 	github.com/u-root/uio v0.0.0-20240224005618-d2acac8f3701 // indirect
 @@ -91,7 +92,6 @@ require (
  	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
  	golang.org/x/exp/typeparams v0.0.0-20260811152304-ee035b5b010f // indirect
@@ -20,10 +29,10 @@ index 0fa7286..6c6eb77 100644
  	golang.org/x/term v0.48.0 // indirect
 diff --git a/proxy.go b/proxy.go
 new file mode 100644
-index 0000000..1ce47a5
+index 0000000..47c6df7
 --- /dev/null
 +++ b/proxy.go
-@@ -0,0 +1,493 @@
+@@ -0,0 +1,553 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -44,6 +53,7 @@ index 0000000..1ce47a5
 +	"time"
 +	"unsafe"
 +
++	"github.com/tailscale/wireguard-go/device"
 +	"tailscale.com/client/local"
 +	"tailscale.com/ipn/ipnstate"
 +	"tailscale.com/net/socks5"
@@ -66,6 +76,8 @@ index 0000000..1ce47a5
 +	mendAfter = 5 * time.Second
 +	// mendRest is how long a way that was repaired is left alone.
 +	mendRest = 15 * time.Second
++	// keysHold is how long WireGuard's keys with a peer are good for.
++	keysHold = device.RejectAfterTime
 +)
 +
 +const (
@@ -161,6 +173,8 @@ index 0000000..1ce47a5
 +	// repairs how often.
 +	repaired time.Time
 +	repairs  int
++	// keys is when each peer was last asked for new keys, see askAnew.
++	keys map[netip.Addr]time.Time
 +}
 +
 +// begin counts a dial that begins, and returns its number.
@@ -197,6 +211,23 @@ index 0000000..1ce47a5
 +	if w.peer == peer {
 +		w.repaired, w.repairs = time.Time{}, 0
 +	}
++}
++
++// asks notes that peer is asked for new keys now, and reports whether it may
++// be: not again while the answer can still be on its way.
++func (w *way) asks(peer netip.Addr) bool {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	// By the clock on the wall: the other stands still while an iPhone sleeps.
++	now := time.Now().Round(0)
++	if now.Sub(w.keys[peer]).Abs() < device.RekeyTimeout {
++		return false
++	}
++	if w.keys == nil {
++		w.keys = map[netip.Addr]time.Time{}
++	}
++	w.keys[peer] = now
++	return true
 +}
 +
 +// answered reports whether the peer of the newest dial answered since that
@@ -439,6 +470,9 @@ index 0000000..1ce47a5
 +		case path := <-answered:
 +			s.way.hear(ip)
 +			s.logf("proxy: ping peer=%v ms=%d via=%s", ip, time.Since(began).Milliseconds(), path)
++			if err := s.askAnew(ctx, ip); err != nil {
++				s.logf("proxy: keys peer=%v: %v", ip, err)
++			}
 +			return
 +		case <-ctx.Done():
 +			s.logf("proxy: ping peer=%v unanswered ms=%d", ip, time.Since(began).Milliseconds())
@@ -446,6 +480,41 @@ index 0000000..1ce47a5
 +		case <-again.C:
 +		}
 +	}
++}
++
++// askAnew asks ip for new keys at once, if WireGuard has none with it that
++// still hold, now that the way to it is there. After a suspension what was left
++// to say on old connections asks for them before the way is: that is lost, and
++// WireGuard itself would ask again only 5 seconds later.
++func (s *server) askAnew(ctx context.Context, ip netip.Addr) error {
++	peer, got, err := s.wireGuardPeer(ctx, ip)
++	// Without a peer WireGuard asks with the first packet.
++	if err != nil || peer == nil || time.Since(got) < keysHold || !s.way.asks(ip) {
++		return err
++	}
++	s.logf("proxy: keys peer=%v asked anew", ip)
++	peer.ExpireCurrentKeypairs()
++	return peer.SendHandshakeInitiation(false)
++}
++
++// wireGuardPeer is ip's peer in WireGuard, which has one while it has keys with
++// it or asks for them, and nil otherwise, and when it got its last keys.
++// Tailscale shows of a peer only what a status needs.
++func (s *server) wireGuardPeer(ctx context.Context, ip netip.Addr) (*device.Peer, time.Time, error) {
++	lc, err := s.s.LocalClient()
++	if err != nil {
++		return nil, time.Time{}, err
++	}
++	who, err := lc.WhoIs(ctx, ip.String())
++	if err != nil {
++		return nil, time.Time{}, err
++	}
++	peer, ok := s.s.Sys().Engine.Get().PeerByKey(who.Node.Key)
++	if !ok {
++		return nil, time.Time{}, nil
++	}
++	// A wgint.Peer is this pointer and nothing else.
++	return *(**device.Peer)(unsafe.Pointer(&peer)), peer.LastHandshake(), nil
 +}
 +
 +// via names the way a ping went: a relay by its region, or direct.
@@ -519,10 +588,10 @@ index 0000000..1ce47a5
 +}
 diff --git a/proxy_test.go b/proxy_test.go
 new file mode 100644
-index 0000000..79fa042
+index 0000000..11a54bf
 --- /dev/null
 +++ b/proxy_test.go
-@@ -0,0 +1,640 @@
+@@ -0,0 +1,672 @@
 +package main
 +
 +import (
@@ -814,6 +883,38 @@ index 0000000..79fa042
 +	_, took := through(t, phone, echo)
 +	t.Logf("connected after %v", took)
 +	if took > 8*time.Second {
++		t.Errorf("took %v", took)
++	}
++}
++
++// After a longer sleep the keys with the PC are too old, and what was left to
++// say on the old connection asks for new ones at once, while nothing comes
++// through to the relay: that first packet is lost, and WireGuard sends it
++// again only after 5 seconds.
++func TestProxyKeysAskedForBeforeTheWayIsThere(t *testing.T) {
++	n := nodes(t, true)
++	phone, relay, echo := n.phone, n.relay, n.echo
++	through(t, phone, echo)
++	old, err := phone.s.Dial(context.Background(), "tcp", echo)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer old.Close()
++	relay.freeze()
++	peer, _, err := phone.wireGuardPeer(context.Background(), netip.MustParseAddrPort(echo).Addr())
++	if err != nil || peer == nil {
++		t.Fatalf("the phone has no keys with the pc: %v", err)
++	}
++	peer.ExpireCurrentKeypairs()
++	hold := keysHold
++	keysHold = 0
++	defer func() { keysHold = hold }()
++	fmt.Fprint(old, "left to say")
++	time.Sleep(100 * time.Millisecond)
++	phone.proxy.ln.Close()
++	_, took := through(t, phone, echo)
++	t.Logf("connected after %v", took)
++	if took > 1500*time.Millisecond {
 +		t.Errorf("took %v", took)
 +	}
 +}
