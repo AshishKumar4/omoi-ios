@@ -543,7 +543,7 @@ struct EntryRow: View {
 
 	private var tile: some View {
 		switch entry.kind {
-		case .session(let session): SessionSign(label: session.label, size: 22)
+		case .session(let session): SessionSign(label: session.label, size: 22, agent: session.agent)
 		case .terminal(let terminal): SessionSign(label: OmpKit.Title(nil, name: terminal.title, folder: terminal.folder), size: 22)
 		}
 	}

@@ -47,7 +47,7 @@ private struct SessionAgents: View {
 
 	var body: some View {
 		HStack(spacing: 12) {
-			SessionSign(label: session.label, size: 40)
+			SessionSign(label: session.label, size: 40, agent: session.agent)
 			VStack(alignment: .leading, spacing: 3) {
 				Text(session.label.name).font(.text(16, .bold)).foregroundStyle(Color.ink).lineLimit(1)
 				Text("\(session.runningAgents) working").font(.text(13.5)).foregroundStyle(Color.quiet)

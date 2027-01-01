@@ -19,6 +19,8 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	}
 
 	public var pid: Int
+	/// The agent it runs, such as `codex`; nil for Omoi Agent.
+	public var agent: String?
 	public var sessionId: String?
 	/// What the owner calls it: the name of its tmux window.
 	public let name: String?
@@ -75,13 +77,14 @@ public struct HubSession: Codable, Hashable, Sendable, Identifiable {
 	private static func folder(of project: String) -> String { project.split(separator: "/").last.map(String.init) ?? project }
 
 	private enum CodingKeys: String, CodingKey {
-		case pid, sessionId, name, tty, title, project, cwd, status, dialog, line, doing, output, model, contextPercent, cost, todos, todo, agents, since,
+		case pid, agent, sessionId, name, tty, title, project, cwd, status, dialog, line, doing, output, model, contextPercent, cost, todos, todo, agents, since,
 			runningAgents, runningJobs, canName, problem, asks, controllable, supervisedBy, reply
 	}
 
 	public init(from decoder: any Decoder) throws {
 		let field = try decoder.container(keyedBy: CodingKeys.self)
 		pid = try field.decode(Int.self, forKey: .pid)
+		agent = try field.decodeIfPresent(String.self, forKey: .agent)
 		sessionId = try field.decodeIfPresent(String.self, forKey: .sessionId)
 		name = try field.decodeIfPresent(String.self, forKey: .name)
 		tty = try field.decodeIfPresent(String.self, forKey: .tty)
@@ -154,6 +157,14 @@ public struct SessionListChange: Decodable, Hashable, Sendable {
 	}
 }
 
+/// An agent a computer can start beside Omoi Agent, or why it cannot now.
+public struct AgentOffer: Decodable, Hashable, Sendable, Identifiable {
+	public var id: String
+	public var name: String
+	/// Why it cannot start now, and what to do about it.
+	public var problem: String?
+}
+
 /// A request to the PC itself rather than to one session.
 public struct HubRequest: Encodable, Sendable {
 	public var op: String
@@ -163,6 +174,8 @@ public struct HubRequest: Encodable, Sendable {
 	/// A folder of the computer, as typed: `~` is its home.
 	public var path: String?
 	public var sessionId: String?
+	/// The agent to start; nil for Omoi Agent.
+	public var agent: String?
 	public var name: String?
 	public var setting: String?
 	/// `.null` puts a setting back to its default.
@@ -223,9 +236,11 @@ public struct HubRequest: Encodable, Sendable {
 	public static func lines(of view: String, from: Int, to: Int) -> Self { .init(op: "lines", v: view, from: from, to: to) }
 
 	public static func answer(_ pid: Int, _ response: JSONValue) -> Self { .init(op: "answer", pid: pid, response: response) }
-	public static func start(in cwd: String, resuming sessionId: String? = nil) -> Self {
-		.init(op: "start", cwd: cwd, sessionId: sessionId)
+	public static func start(in cwd: String, resuming sessionId: String? = nil, as agent: AgentOffer? = nil) -> Self {
+		.init(op: "start", cwd: cwd, sessionId: sessionId, agent: agent?.id)
 	}
+	/// The agents the computer knows (`AgentOffer`s).
+	public static let agents = HubRequest(op: "agents")
 	public static func stats(over range: StatsRange) -> Self { .init(op: "stats", range: range.rawValue) }
 	/// What iOS tells of a crash, as it is. The same name twice is the same report.
 	public static func report(_ name: String, _ text: String) -> Self { .init(op: "report", name: name, value: .string(text)) }
@@ -409,6 +424,8 @@ public struct RecentWork: Codable, Hashable, Sendable {
 
 	public struct Saved: Codable, Hashable, Sendable {
 		public var sessionId: String
+		/// The agent whose conversation it is; nil for Omoi Agent.
+		public var agent: String?
 		public var title: String
 		public var cwd: String
 		public var at: Double

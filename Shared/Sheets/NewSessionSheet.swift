@@ -9,6 +9,9 @@ struct NewSessionSheet: View {
 	@State private var recent = Fetched<RecentWork>()
 	/// The folders used most, read once the recent ones come.
 	@State private var starts: [QuickStart] = []
+	/// The agents the computer offers beside Omoi Agent, and the one chosen.
+	@State private var offers = Fetched<[AgentOffer]>()
+	@State private var agent: AgentOffer?
 	@State private var task = ""
 	@State private var folder: String?
 	@State private var starting: String?
@@ -31,6 +34,7 @@ struct NewSessionSheet: View {
 			VStack(alignment: .leading, spacing: 16) {
 				TextField("Describe the work, or leave it empty", text: $task, axis: .vertical)
 					.font(.text(19)).lineLimit(3...9).focused($isWriting).accessibilityIdentifier("task")
+				if let offers = offers.value, !offers.isEmpty { AgentChoice(offers: offers, chosen: $agent) }
 				ScrollView(.horizontal) {
 					HStack(spacing: 8) {
 						ForEach(folders, id: \.self) { path in
@@ -50,11 +54,11 @@ struct NewSessionSheet: View {
 				.padding(.horizontal, -22)
 				.sensoryFeedback(.selection, trigger: chosen)
 				if let problem { Text(problem).font(.meta).foregroundStyle(Color.bad) }
-				Button { if let chosen { Task { await start(.start(in: chosen), id: "new", then: task) } } } label: {
+				Button { if let chosen { Task { await start(.start(in: chosen, as: agent), id: "new", then: task) } } } label: {
 					if starting == "new" { ProgressView().tint(.inverse) } else { Text(chosen.map { "Start in \(name($0))" } ?? "Start") }
 				}
 				.buttonStyle(ProminentButton())
-				.disabled(chosen == nil || starting != nil)
+				.disabled(chosen == nil || starting != nil || agent?.problem != nil)
 			}
 			if recent.value == nil { Waiting(fetched: recent) }
 			if let sessions = recent.value?.sessions, !sessions.isEmpty {
@@ -63,6 +67,7 @@ struct NewSessionSheet: View {
 					ForEach(sessions, id: \.sessionId) { session in
 						Button { Task { await start(.start(in: session.cwd, resuming: session.sessionId), id: session.sessionId, then: "") } } label: {
 							HStack(spacing: 12) {
+								if let agent = session.agent { AgentSign(agent: agent, size: 24) }
 								VStack(alignment: .leading, spacing: 3) {
 									Text(session.title).font(.text(16.5, .medium)).lineLimit(1)
 									Text(name(session.cwd)).font(.text(13.5)).foregroundStyle(Color.faint)
@@ -81,6 +86,7 @@ struct NewSessionSheet: View {
 		}
 		.scrollDismissesKeyboard(.interactively)
 		.task { await recent.load(.recent, from: remote) }
+		.task { if remote.features.contains("agents") { await offers.load(.agents, from: remote) } }
 		.onChange(of: recent.value, initial: true) { starts = recent.value?.starts ?? [] }
 		.onDisappear { isClosed = true }
 		.alert("Folder on your PC", isPresented: $askingFolder) {
@@ -95,7 +101,7 @@ struct NewSessionSheet: View {
 	private var quick: some View {
 		LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
 			ForEach(starts, id: \.cwd) { start in
-				Button { Task { await self.start(.start(in: start.cwd), id: start.cwd, then: task) } } label: {
+				Button { Task { await self.start(.start(in: start.cwd, as: agent), id: start.cwd, then: task) } } label: {
 					HStack(spacing: 10) {
 						SessionSign(label: OmpKit.Title(start.title, name: start.name, folder: start.name), size: 34)
 						Text(start.name).font(.text(15.5, .semibold)).foregroundStyle(Color.ink).lineLimit(1)
@@ -109,7 +115,7 @@ struct NewSessionSheet: View {
 				.buttonStyle(PressDown())
 				.disabled(starting != nil)
 				.contextMenu {
-					Button("New Session in \(start.name)", systemImage: "plus") { Task { await self.start(.start(in: start.cwd), id: start.cwd, then: task) } }
+					Button("New Session in \(start.name)", systemImage: "plus") { Task { await self.start(.start(in: start.cwd, as: agent), id: start.cwd, then: task) } }
 					if let id = start.sessionId { Button("Continue \(start.name)", systemImage: "arrow.uturn.forward") { Task { await self.start(.start(in: start.cwd, resuming: id), id: id, then: "") } } }
 				}
 			}

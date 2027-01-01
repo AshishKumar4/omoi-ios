@@ -155,7 +155,7 @@ private struct ReplyCard: View {
 
 	private var card: some View {
 		HStack(alignment: .top, spacing: Self.room) {
-			SessionSign(label: session.label, size: Self.tile)
+			SessionSign(label: session.label, size: Self.tile, agent: session.agent)
 			VStack(alignment: .leading, spacing: 2) {
 				HStack(alignment: .firstTextBaseline, spacing: 5) {
 					Text(row.name).font(.text(Self.name, .bold)).foregroundStyle(Color.ink)

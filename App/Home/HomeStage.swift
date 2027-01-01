@@ -469,7 +469,7 @@ private struct AskCard: View {
 		VStack(alignment: .leading, spacing: 14) {
 			Button(action: open) {
 				HStack(spacing: 8) {
-					SessionSign(label: session.label, size: 34)
+					SessionSign(label: session.label, size: 34, agent: session.agent)
 					VStack(alignment: .leading, spacing: 1) {
 						Text(session.label.name).font(.text(15.5, .bold)).foregroundStyle(Color.ink)
 						Text("asks you").font(.text(12.5, .semibold)).foregroundStyle(Color.attention)

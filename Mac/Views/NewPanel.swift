@@ -23,6 +23,9 @@ struct NewPanel: View {
 	@State private var recent = Fetched<RecentWork>()
 	/// The folders used most, read once the recent ones come.
 	@State private var starts: [QuickStart] = []
+	/// The agents the computer offers beside Omoi Agent, and the one chosen.
+	@State private var offers = Fetched<[AgentOffer]>()
+	@State private var agent: AgentOffer?
 	@State private var showsMore = false
 	@State private var message = ""
 	@State private var starting: String?
@@ -53,6 +56,7 @@ struct NewPanel: View {
 				Divider().opacity(0.4)
 			}
 			choices.padding(12)
+			if kind == .session, let offers = offers.value, !offers.isEmpty { AgentChoice(offers: offers, chosen: $agent).padding([.horizontal, .bottom], 12) }
 			Divider().opacity(0.4)
 			HStack(spacing: 10) {
 				Image(systemName: "folder").foregroundStyle(Color.faint)
@@ -103,6 +107,7 @@ struct NewPanel: View {
 		.shadow(color: .black.opacity(0.25), radius: 24, y: 10)
 		.onAppear(perform: begin)
 		.task { if let remote { await recent.load(.recent, from: remote) } }
+		.task { if let remote, remote.features.contains("agents") { await offers.load(.agents, from: remote) } }
 		.onChange(of: recent.value, initial: true) { starts = recent.value?.starts ?? [] }
 		.onChange(of: workspace.quickAsked) {
 			guard let asked = workspace.quickAsked else { return }
@@ -188,7 +193,7 @@ struct NewPanel: View {
 				.frame(width: 26)
 			VStack(alignment: .leading, spacing: 2) {
 				Text(each == .session ? "Session" : "Terminal").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.ink)
-				Text(each == .session ? "omp works in the folder" : "a shell in tmux, in the folder").font(.system(size: 12)).foregroundStyle(Color.quiet)
+				Text(each == .session ? "an agent works in the folder" : "a shell in tmux, in the folder").font(.system(size: 12)).foregroundStyle(Color.quiet)
 			}
 			Spacer(minLength: 0)
 		}
@@ -232,6 +237,7 @@ struct NewPanel: View {
 					ForEach(sessions.prefix(5), id: \.sessionId) { saved in
 						Button { resume(saved) } label: {
 							HStack(spacing: 10) {
+								if let agent = saved.agent { AgentSign(agent: agent, size: 16) }
 								Text(saved.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink).lineLimit(1)
 								Text(name(saved.cwd)).font(.system(size: 12)).foregroundStyle(Color.faint)
 								Spacer(minLength: 0)
@@ -337,7 +343,7 @@ struct NewPanel: View {
 				let started = try await remote.ask(.startTerminal(in: folder), for: StartedTerminal.self)
 				return .terminal(computer: asked.computer, id: started.terminal.id)
 			}
-		case .session: open { remote in try await session(.start(in: folder), in: remote, saying: message) }
+		case .session: open { remote in try await session(.start(in: folder, as: agent), in: remote, saying: message) }
 		}
 	}
 
@@ -351,7 +357,7 @@ struct NewPanel: View {
 			}
 			open(as: id) { remote in try await session(.start(in: start.cwd, resuming: id), in: remote, saying: "") }
 		} else {
-			open(as: start.cwd) { remote in try await session(.start(in: start.cwd), in: remote, saying: message) }
+			open(as: start.cwd) { remote in try await session(.start(in: start.cwd, as: agent), in: remote, saying: message) }
 		}
 	}
 
