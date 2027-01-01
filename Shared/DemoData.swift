@@ -192,7 +192,7 @@
 				case "use", "hold", "unblock", "signOut", "signInCancel", "watch", "unwatch": Data("{}".utf8)
 				case "stat":
 					request.paths.map { paths in
-						let found = paths.map { path in files[path] != nil || folders[path] != nil ? #"{"path":"\#(path)","kind":"\#(folders[path] != nil ? "folder" : "file")","size":1,"mtime":0}"# : "null" }
+						let found = paths.map { path in files[path] != nil || Self.folders[path] != nil ? #"{"path":"\#(path)","kind":"\#(Self.folders[path] != nil ? "folder" : "file")","size":1,"mtime":0}"# : "null" }
 						return Data((#"{"files":["# + found.joined(separator: ",") + "]}").utf8)
 					}
 				default: nil
