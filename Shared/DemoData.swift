@@ -22,6 +22,18 @@
 			remote.demo(3, entries: "[]", status: status, reply: nil, tools: [:])
 		}
 
+		/// Hours of work in one reply, as agy writes it: words to the user, with hundreds of steps between them.
+		static let hours: [(BlockKind, String)] = (1...60).flatMap { round -> [(BlockKind, String)] in
+			[(.text, "**Region \(round)** is done: the pass pays off from the third long ride on.")]
+				+ (1...4).flatMap { step -> [(BlockKind, String)] in [(.thinking, "Fare \(step) of region \(round) next."), (.call, "fares --region \(round) --leg \(step)")] }
+		}
+
+		/// An agent that writes one reply for hours.
+		static func hours(in remote: Remote) {
+			let asked = #"[{"type":"message","id":"h1","timestamp":"2026-12-30T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Compare every regional pass, and tell me what you find as you go."}]}}]"#
+			remote.demo(4, entries: asked, status: #"{"sessionId":"demo-4","title":"TOKYO: Compare the rail passes","model":{"provider":"google","id":"n","name":"Gemini 4 Neon"},"working":true}"#, reply: hours, tools: [:])
+		}
+
 		static func remote(_ name: String) -> Remote {
 			let now = Date.now.timeIntervalSince1970 * 1000
 			let ago = { (minutes: Double) in now - minutes * 60_000 }

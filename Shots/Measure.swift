@@ -14,6 +14,7 @@ import SwiftUI
 		scrollingSampled()
 		rowsByKind()
 		growing()
+		growing(after: Demo.hours, as: "grow after hours")
 		growing(isSampled: true)
 		writing()
 		writing(isSampled: true)
@@ -284,7 +285,7 @@ import SwiftUI
 
 	/// A reply that grows at the end of the long conversation a word at a time, as one streams in: how long each word
 	/// takes, from the change to what Core Animation is handed.
-	private static func growing(isSampled: Bool = false) {
+	private static func growing(after before: [(BlockKind, String)] = [], as name: String = "grow", isSampled: Bool = false) {
 		let (window, remote, _) = conversation(pairs: 80)
 		defer { window.close() }
 		let session = remote.session(11)
@@ -294,7 +295,7 @@ import SwiftUI
 		for word in 0..<120 {
 			said += word % 12 == 11 ? "word\(word).\n\n" : "word\(word) "
 			let start = CACurrentMediaTime()
-			remote.demo(11, reply: [(.text, said)])
+			remote.demo(11, reply: before + [(.text, said)])
 			// Until the session has the word, wherever it reads it.
 			while session.reply?.blocks.last?.text != said, CACurrentMediaTime() - start < 1 { RunLoop.main.run(mode: .default, before: .now) }
 			RunLoop.main.run(mode: .default, before: .now)
@@ -306,7 +307,7 @@ import SwiftUI
 		if let sample {
 			while sample.isRunning { RunLoop.main.run(until: .now + 0.1) }
 		} else {
-			report("grow", steps, over: "120 words of a reply")
+			report(name, steps, over: "120 words of a reply")
 		}
 	}
 

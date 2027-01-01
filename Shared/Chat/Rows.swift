@@ -558,10 +558,9 @@ struct LiveReply: View {
 		}
 	}
 
-	/// The newest part of it: an hour of work can be one reply.
 	private var pieces: [Piece] {
 		var pieces: [Piece] = []
-		for block in reply.blocks.suffix(40) {
+		for block in reply.blocks {
 			if block.kind != .call { pieces.append(.words(block)) } else if case .calls(let blocks)? = pieces.last { pieces[pieces.count - 1] = .calls(blocks + [block]) } else { pieces.append(.calls([block])) }
 		}
 		return pieces
@@ -583,7 +582,8 @@ struct LiveReply: View {
 		let kind = Step.Kind(tool: call.tool ?? "")
 		return HStack(spacing: 8) {
 			Image(systemName: kind.icon).font(.system(size: 11.5, weight: .bold)).foregroundStyle(kind.color).frame(width: 17)
-			let done = blocks.count == 1 ? call.intent ?? call.tool ?? "1 step" : "\(blocks.count) steps"
+			let steps = blocks.reduce(0) { $0 + $1.steps }
+			let done = steps == 1 ? call.intent ?? call.tool ?? "1 step" : "\(steps) steps"
 			Shimmer(isOn: isLast) { Text(isLast ? call.intent ?? "Preparing \(call.tool ?? "a step")" : done).foregroundStyle(isLast ? Color.ink : .quiet) }
 			if isLast, call.lines > 1 { Text("\(call.lines) lines").font(.mono(12)).foregroundStyle(Color.faint).contentTransition(.numericText(value: Double(call.lines))) }
 			Spacer(minLength: 0)

@@ -896,9 +896,9 @@ import UniformTypeIdentifiers
 
 	/// A long conversation with more before it, open in a window: its scroll view, and its status without todos.
 	/// What the owner sees, not a flag: after every step of a growing reply its last line is inside the visible rect. The
-	/// reply grows in small steps, two of them now and then within one frame, with a table and code that take their height
-	/// after layout; the status of seven working agents comes twice a second; the to-dos come halfway; the thinking folds
-	/// at step 20. Then one real scroll up leaves the end, and more does not move the reader.
+	/// reply has gone on for hours, and grows in small steps, two of them now and then within one frame, with a table and
+	/// code that take their height after layout; the status of seven working agents comes twice a second; the to-dos come
+	/// halfway; the thinking folds at step 20. Then one real scroll up leaves the end, and more does not move the reader.
 	private static func theLastLineShows() -> Bool {
 		let (window, remote, scroll, status) = longConversation()
 		defer { window.close() }
@@ -911,7 +911,7 @@ import UniformTypeIdentifiers
 				? "| file | before | after |\n|---|---|---|\n| resize.test.ts | \(step) s | 0.4 s |\n\n```swift\nlet pool = try await sharedPool()\n```\n\n"
 				: "Line \(step) of a reply that grows while it is read.\n\n"
 			let thinking = String(repeating: "It weighs the pool against a fresh one per test. ", count: 12)
-			remote.demo(11, reply: step < 20 ? [(.thinking, thinking), (.text, text)] : [(.text, text)])
+			remote.demo(11, reply: Demo.hours + (step < 20 ? [(.thinking, thinking), (.text, text)] : [(.text, text)]))
 		}
 		func working(todos: Bool) {
 			let list = todos ? #","todos":[{"name":"Work","tasks":[{"content":"Find the fault","status":"in_progress"},{"content":"Fix it","status":"pending"}]}]"# : ""
