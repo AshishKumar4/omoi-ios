@@ -70,6 +70,22 @@ import Testing
 		}
 	}
 
+	/// The `end` of a file's last piece is yes or no, that of a terminal's screen is a word: reading one as the other ended
+	/// the link with every terminal that ended.
+	@Test func aTerminalThatEndsLeavesTheLinkAsItIs() async throws {
+		let link = HandLink(first: [#"{"t":"ready","name":"pc","v":1,"features":["files"],"home":"/home/a"}"#, #"{"t":"sessions","sessions":[]}"#])
+		let remote = Remote(name: "pc", copy: "files-test-\(UUID().uuidString)", connection: Connection(watching: []) { link })
+		await remote.start()
+		try await wait("the computer") { remote.state == .online }
+		link.give([
+			#"{"v":"VIEW","n":2,"end":"exited"}"#,
+			#"{"t":"sessions","sessions":[{"pid":100,"sessionId":"A","name":"a","project":"/home/a/shop","status":"idle","since":1,"runningAgents":0,"controllable":true}]}"#,
+		])
+		try await wait("what came after it") { remote.sessions.map(\.pid) == [100] }
+		#expect(remote.state == .online)
+		#expect(link.opens == 1)
+	}
+
 	@Test func aFileComesInPiecesIsKeptAndReadAgainOnlyOnceItChanged() async throws {
 		let computer = Computer()
 		let link = HandLink(first: [#"{"t":"ready","name":"pc","v":1,"features":["files"],"home":"/home/a"}"#, #"{"t":"sessions","sessions":[]}"#]) { computer.answer($0) }

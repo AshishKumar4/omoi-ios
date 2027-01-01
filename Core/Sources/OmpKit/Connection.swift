@@ -772,7 +772,8 @@ public actor Connection {
 		case "read", "list":
 			guard let id = head.id, let stream = streams[id] else { break }
 			stream.yield(data)
-			if head.end == true || head.error != nil || (head.t == "list" && head.more != true) {
+			let piece = try JSONDecoder().decode(Piece.self, from: data)
+			if piece.end == true || piece.error != nil || (head.t == "list" && piece.more != true) {
 				streams.removeValue(forKey: id)?.finish()
 			}
 		case "changed": emit.yield(.changed(try JSONDecoder().decode(FileChange.self, from: data)))
@@ -803,7 +804,11 @@ public actor Connection {
 		var message: String?
 		/// The number of a step of a screen, or of a ping. Its view `v` is a name, where the `v` of `ready` is a version.
 		var n: Int?
-		/// Of a list or read: its last piece, one of more to come, or why it failed.
+	}
+
+	/// A piece of a list or read: the last one, one of more to come, or why it failed. Read for those alone: the `end` of
+	/// a screen is a word, and a frame that cannot be read ends the link.
+	private struct Piece: Decodable {
 		var end: Bool?
 		var more: Bool?
 		var error: String?
