@@ -134,7 +134,7 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 	#expect(!typed().contains { $0.hasSuffix(" x") })
 
 	// Opened anew meanwhile, at another prompt: what waited for the keys was not for that one.
-	for (now, isSent) in [("Password: ", true), ("$ ", false)] {
+	for (now, isSent, isAway) in [("Password: ", true, true), ("$ ", false, true), ("Password: ", true, false), ("$ ", false, false)] {
 		let asks = Screen(terminal.panes[0], in: remote, sizes: false)
 		func shows(_ text: String) throws {
 			let view = try #require(asks.view)
@@ -143,9 +143,11 @@ private func window(_ server: String, _ index: Int, name: String? = nil, command
 		asks.open(columns: 40, rows: 10)
 		try shows("Password: ")
 		let slow = TerminalControl(remote: remote)
-		type([.key("C-u"), .text("hunter2")], in: asks, with: slow)
+		// Typed before the connection went, or once it was back and the picture was not.
+		if isAway { type([.key("C-u"), .text("hunter2")], in: asks, with: slow) }
 		asks.disconnected()
 		asks.connected()
+		if !isAway { type([.key("C-u"), .text("hunter2")], in: asks, with: slow) }
 		try shows(now)
 		await slow.keys.load(for: terminal, from: remote)
 		let view = try #require(asks.view)
