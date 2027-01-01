@@ -176,6 +176,8 @@ public struct HubRequest: Encodable, Sendable {
 	public var sessionId: String?
 	/// The agent to start; nil for Omoi Agent.
 	public var agent: String?
+	/// The conversation of another agent to start a copy of.
+	public var fork: String?
 	public var name: String?
 	public var setting: String?
 	/// `.null` puts a setting back to its default.
@@ -239,6 +241,8 @@ public struct HubRequest: Encodable, Sendable {
 	public static func start(in cwd: String, resuming sessionId: String? = nil, as agent: AgentOffer? = nil) -> Self {
 		.init(op: "start", cwd: cwd, sessionId: sessionId, agent: agent?.id)
 	}
+	/// A session of its own that goes on with a copy of that conversation, of another agent than Omoi Agent.
+	public static func start(in cwd: String, forking sessionId: String) -> Self { .init(op: "start", cwd: cwd, fork: sessionId) }
 	/// The agents the computer knows (`AgentOffer`s).
 	public static let agents = HubRequest(op: "agents")
 	public static func stats(over range: StatsRange) -> Self { .init(op: "stats", range: range.rawValue) }

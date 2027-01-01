@@ -168,9 +168,9 @@ private struct Asked: View {
 	var body: some View {
 		switch asking {
 		case .controls(let id, let pid):
-			if let computer = desk.computer(id) { ControlsSheet(remote: computer.remote, session: computer.remote.session(pid)) }
+			if let computer = desk.computer(id) { ControlsSheet(remote: computer.remote, session: computer.remote.session(pid)) { open($0, on: id) } }
 		case .model(let id, let pid):
-			if let computer = desk.computer(id) { ControlsSheet(remote: computer.remote, session: computer.remote.session(pid), picksModel: true) }
+			if let computer = desk.computer(id) { ControlsSheet(remote: computer.remote, session: computer.remote.session(pid), picksModel: true) { open($0, on: id) } }
 		case .changes(let id, let pid):
 			if let computer = desk.computer(id) { ChangesSheet(session: computer.remote.session(pid)) }
 		case .todos(let id, let pid):
@@ -180,6 +180,10 @@ private struct Asked: View {
 		case .addComputer:
 			FirstStart(desk: desk) { workspace.asking = nil }
 		}
+	}
+
+	private func open(_ session: HubSession, on computer: String) {
+		workspace.open(.session(computer: computer, conversation: session.sessionId, pid: session.pid))
 	}
 }
 

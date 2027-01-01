@@ -6,6 +6,8 @@ import SwiftUI
 struct ControlsSheet: View {
 	let remote: Remote
 	let session: Session
+	/// Shows a session that was started from here.
+	let opened: (HubSession) -> Void
 	@Environment(\.dismiss) private var dismiss
 	@State private var busy: String?
 	@State private var problem: String?
@@ -32,8 +34,8 @@ struct ControlsSheet: View {
 	private var status: FollowStatus { session.status }
 
 	/// - Parameter picksModel: opens at its list of models.
-	init(remote: Remote, session: Session, picksModel: Bool = false) {
-		(self.remote, self.session) = (remote, session)
+	init(remote: Remote, session: Session, picksModel: Bool = false, opened: @escaping (HubSession) -> Void) {
+		(self.remote, self.session, self.opened) = (remote, session, opened)
 		_picksModel = State(initialValue: picksModel)
 	}
 
@@ -103,8 +105,15 @@ struct ControlsSheet: View {
 				}
 				if status.answers(.fork) {
 					tile("Fork", "arrow.triangle.branch", .cyan) {
-						try await run(Wire.Command.Fork())
-						dismiss()
+						// Omoi Agent goes on with the copy where it is; another agent's copy is a session beside it.
+						if status.isOmoiAgent {
+							try await run(Wire.Command.Fork())
+							dismiss()
+						} else if let folder = session.folder, let sessionId = session.sessionId {
+							let copy = try await remote.start(.start(in: folder, forking: sessionId))
+							dismiss()
+							opened(copy)
+						}
 					}
 				}
 				if status.isOmoiAgent {

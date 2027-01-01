@@ -384,16 +384,8 @@ struct NewPanel: View {
 		}
 	}
 
-	/// A session shows in the list once it can be opened; its first message goes then.
 	private func session(_ request: HubRequest, in remote: Remote, saying first: String) async throws -> Item {
-		let pid = try await remote.ask(request, for: Started.self).pid
-		for _ in 0..<100 {
-			if let row = remote.sessions.first(where: { $0.pid == pid && $0.controllable }) {
-				if !first.allSatisfy(\.isWhitespace) { remote.session(pid).send(first) }
-				return .session(computer: asked.computer, conversation: row.sessionId, pid: pid)
-			}
-			try await Task.sleep(for: .milliseconds(200))
-		}
-		throw LinkError.refused("The session started, but it is not ready yet. Look for it in the list.")
+		let started = try await remote.start(request, saying: first)
+		return .session(computer: asked.computer, conversation: started.sessionId, pid: started.pid)
 	}
 }

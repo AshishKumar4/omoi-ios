@@ -94,7 +94,7 @@ struct ChatStage: View {
 			.persistentSystemOverlays(.hidden)
 			.sheet(item: $showing) { place in
 				switch place {
-				case .controls: ControlsSheet(remote: remote, session: session)
+				case .controls: ControlsSheet(remote: remote, session: session) { go($0.pid, false) }
 				case .agents(let first): AgentsScreen(remote: remote, session: session, first: first) { showing = nil; go($0, true) }
 				case .question: QuestionSheet(remote: remote, pid: session.pid)
 				case .other(let pid): QuestionSheet(remote: remote, pid: pid)

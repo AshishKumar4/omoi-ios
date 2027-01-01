@@ -54,7 +54,7 @@
 						}
 					}
 			case "back-home": MainTabs(remote: remote).onAppear { remote.demo(comesBackSince: .now - 2 * 3600) }
-			case "controls": ControlsSheet(remote: remote, session: remote.session(2))
+			case "controls": ControlsSheet(remote: remote, session: remote.session(2)) { _ in }
 			case "agents": AgentsScreen(remote: remote, session: remote.session(2), first: nil)
 			case "usage": MainTabs(remote: remote, place: .usage)
 			// What is new, the folders used most first.

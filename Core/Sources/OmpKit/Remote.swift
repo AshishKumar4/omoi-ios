@@ -544,14 +544,14 @@ public final class Remote {
 		return notes.filter { note in !list.values.contains { $0.pid == Int(note.pid) && $0.project == note.folder } }
 	}
 
-	/// Starts a session in a folder and writes it the first message once it can take it; answers its process.
-	public func startSession(in folder: String, saying message: String, images: [Data] = []) async throws -> Int {
-		let pid = try await ask(.start(in: folder), for: Started.self).pid
+	/// Starts the session `request` asks for, and writes it the first message once it can take it: as the list has it.
+	public func start(_ request: HubRequest, saying message: String = "", images: [Data] = []) async throws -> HubSession {
+		let pid = try await ask(request, for: Started.self).pid
 		// It shows in the list once it can be opened.
 		for _ in 0..<100 {
-			if sessions.contains(where: { $0.pid == pid && $0.controllable }) {
-				session(pid).conversation.send(message, images: images)
-				return pid
+			if let started = sessions.first(where: { $0.pid == pid && $0.controllable }) {
+				if !images.isEmpty || !message.allSatisfy(\.isWhitespace) { session(pid).send(message, images: images) }
+				return started
 			}
 			try await Task.sleep(for: .milliseconds(200))
 		}

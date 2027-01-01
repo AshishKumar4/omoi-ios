@@ -15,7 +15,7 @@ public final class Session {
 	@ObservationIgnored var shownAt = Date.distantPast
 	/// The folder it works in, as the list said: with its process, it names what was written before it knew its
 	/// conversation.
-	var folder: String? {
+	public internal(set) var folder: String? {
 		didSet { if folder != oldValue { conversation.setFolder(folder) } }
 	}
 

@@ -129,19 +129,11 @@ struct NewSessionSheet: View {
 		problem = nil
 		defer { starting = nil }
 		do {
-			let pid = try await remote.ask(request, for: Started.self).pid
-			// It shows in the list once it can be opened.
-			for _ in 0..<100 {
-				if remote.sessions.contains(where: { $0.pid == pid && $0.controllable }) {
-					if !message.allSatisfy(\.isWhitespace) { remote.session(pid).send(message) }
-					// Closed meanwhile: the user has moved on, and it waits in the list.
-					guard !isClosed else { return }
-					dismiss()
-					return opened(pid)
-				}
-				try await Task.sleep(for: .milliseconds(200))
-			}
-			problem = "The session started, but it is not ready yet. Look for it in the list."
+			let started = try await remote.start(request, saying: message)
+			// Closed meanwhile: the user has moved on, and it waits in the list.
+			guard !isClosed else { return }
+			dismiss()
+			opened(started.pid)
 		} catch { problem = error.localizedDescription }
 	}
 }
