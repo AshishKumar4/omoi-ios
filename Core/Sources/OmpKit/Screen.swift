@@ -111,8 +111,15 @@ public final class Screen {
 	/// Where the user saw the cursor when the connection went away: what they type then is for what stands there.
 	private var left: Place?
 
+	/// What was typed is for: this process, and where its cursor stood in this opening.
+	struct Aim {
+		fileprivate var view: String
+		fileprivate var pane: Terminal.Pane.Named
+		fileprivate var place: Place?
+	}
+
 	/// The line of the cursor as it reads, and the cursor in it.
-	private struct Place: Equatable {
+	fileprivate struct Place: Equatable {
 		var text: String
 		var column: Int
 		var isAlternate: Bool
@@ -241,6 +248,16 @@ public final class Screen {
 			}
 			self?.looksAgain = nil
 		}
+	}
+
+	/// What something typed now is for; none when nothing takes it.
+	var aim: Aim? { isOpen ? view.map { Aim(view: $0, pane: pane.named, place: left ?? place) } : nil }
+
+	/// Whether something typed then, and held since, may still go: to the same process, and, if the view was opened anew
+	/// meanwhile, only where the cursor reads as it did. Before the picture of that opening it may: it waits for it here.
+	func stillMeets(_ aim: Aim) -> Bool {
+		guard isOpen, pane.named == aim.pane else { return false }
+		return view == aim.view || !hasShown || place == aim.place
 	}
 
 	private func sendKept() {

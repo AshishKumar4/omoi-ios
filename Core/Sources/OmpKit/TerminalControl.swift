@@ -42,12 +42,11 @@ import Observation
 	/// nothing any more: the user is to see that.
 	/// - Parameter act: does an action of the user's keys on the screen it was typed in.
 	public func type(_ input: ScreenInput, in screen: Screen, act: @escaping (TmuxKeys.Action, Screen) -> Void) -> Bool {
-		guard screen.isOpen else { return false }
-		let pane = screen.pane.named
+		guard let aim = screen.aim else { return false }
 		let taken = keys.take(input) { [weak self] action in
-			self?.decided(in: screen, on: pane) { act(action, screen) }
+			self?.decided(in: screen, for: aim) { act(action, screen) }
 		} otherwise: { [weak self] input in
-			self?.decided(in: screen, on: pane) { screen.send([input]) }
+			self?.decided(in: screen, for: aim) { screen.send([input]) }
 		}
 		return taken || screen.send([input])
 	}
@@ -111,8 +110,8 @@ import Observation
 	}
 
 	/// What the keys decided, at once or once they were read, goes where it was typed while that is as it was.
-	private func decided(in screen: Screen, on pane: Terminal.Pane.Named, _ go: () -> Void) {
-		guard screen.pane.named == pane, screen.isOpen else { return keys.say("Not sent: the pane changed before your tmux keys were read.") }
+	private func decided(in screen: Screen, for aim: Screen.Aim, _ go: () -> Void) {
+		guard screen.stillMeets(aim) else { return keys.say("Not sent: the pane changed before your tmux keys were read.") }
 		go()
 	}
 }
