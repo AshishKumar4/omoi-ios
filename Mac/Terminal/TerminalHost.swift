@@ -13,7 +13,7 @@ struct TerminalHost: NSViewRepresentable {
 		var ended: String?
 		/// Another screen gave the window its size; this one only looks.
 		var onlyLooks = false
-		/// The screen with the keyboard shows the program as it is now; until then nothing typed goes anywhere.
+		/// The screen with the keyboard shows the program as it is now; until then what is typed waits.
 		var isShown = false
 		var keyboardPane: Terminal.Pane?
 		/// The panes its screens draw, each with its process: what File > Close Terminal ends. None while a pane is ended,
@@ -22,6 +22,8 @@ struct TerminalHost: NSViewRepresentable {
 		var drawn: [Terminal.Pane.Named] = []
 		/// Each time something typed could not be sent.
 		var refused = 0
+		/// Each time something typed did not arrive.
+		var lost = 0
 		/// Each time the terminal's own menu asked for its find bar.
 		var findAsked = 0
 		/// A pane took the keyboard.
@@ -194,6 +196,7 @@ final class TerminalWindowView: NSView {
 		view.takesInput = sizes
 		// Only a program that is open here and shows writes to the clipboard: not one only looked at, nor one a zoom hides.
 		screen.onClip = { [weak view] text in if let view, view.takesInput, !view.isHiddenOrHasHiddenAncestor { Platform.copy(text) } }
+		screen.onLost = { [weak self] in self?.state?.lost += 1 }
 		room.addSubview(view)
 		panes[pane.id] = (screen, view)
 		needsLayout = true

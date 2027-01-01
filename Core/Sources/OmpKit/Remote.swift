@@ -125,6 +125,9 @@ public final class Remote {
 	/// The name this device keeps what it knows of the computer under.
 	@ObservationIgnored private let copyName: String
 	@ObservationIgnored private let copy: LocalCopy
+	/// The user's tmux keys as they were read last, by tmux server; under no name those of an earlier start, of whichever
+	/// server. They stand in until they are read again.
+	@ObservationIgnored private var tmuxKeys: [String?: Bindings] = [:]
 	/// How long the app took to come back, in seconds, the last times.
 	public private(set) var returns: [Double]
 	@ObservationIgnored private var startedAt: ContinuousClock.Instant?
@@ -155,6 +158,7 @@ public final class Remote {
 		fileCache = FileCache(copy: id, machine: nil)
 		seen = copy.seen()
 		returns = copy.returns()
+		tmuxKeys[nil] = copy.tmuxKeys()
 		let was = copy.asOf()
 		(asOf, stopped) = (was?.list, was?.sessions ?? [:])
 		let kept = copy.startingNotes()
@@ -608,6 +612,17 @@ public final class Remote {
 			if let answer = demoAnswer(request) { return try JSONDecoder().decode(Response.self, from: answer) }
 		#endif
 		return try await connection.ask(request, for: type)
+	}
+
+	/// The user's tmux keys as far as they are known here: of that server, else those read last of any.
+	func knownKeys(of server: String?) -> Bindings? { tmuxKeys[server] ?? tmuxKeys[nil] }
+
+	/// Reads the user's tmux keys of the server that terminal is on.
+	func readKeys(of terminal: Terminal) async throws -> Bindings {
+		let read = try await ask(.bindings(of: terminal.id), for: Bindings.self)
+		if tmuxKeys[nil] != read { copy.save(tmuxKeys: read) }
+		(tmuxKeys[terminal.server], tmuxKeys[nil]) = (read, read)
+		return read
 	}
 
 	/// Messages written and kept here that have not reached the computer: in open sessions, in kept copies, and written

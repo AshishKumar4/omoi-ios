@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OmoiCore
 
 /// What is typed, pasted or clicked in a screen, for the program in its pane.
 public enum ScreenInput: Encodable, Hashable, Sendable {
@@ -75,10 +76,11 @@ public final class Screen {
 	@ObservationIgnored public private(set) var history: [Int: TerminalLine] = [:]
 	/// This view gives the window its size; one that does not only looks.
 	public private(set) var sizes: Bool
-	/// Input that went out and did not arrive, since the connection broke as it went.
-	public private(set) var lost = 0
+	/// Input that did not arrive: the connection broke as it went, or its pane ended or the connection stayed away while
+	/// it waited.
+	public private(set) var lost = 0 { didSet { onLost?() } }
 	/// Input the computer dropped, since its pane ended as it went.
-	public private(set) var dropped = 0
+	public private(set) var dropped = 0 { didSet { onLost?() } }
 	/// Goes on with the pane tmux makes active when its own ends, while the window lives (CONTRACT 3b); one that does not
 	/// ends with its pane.
 	public let follows: Bool
@@ -91,6 +93,8 @@ public final class Screen {
 	@ObservationIgnored public var onChange: (@MainActor (Change) -> Void)?
 	/// The program copied this.
 	@ObservationIgnored public var onClip: (@MainActor (String) -> Void)?
+	/// Something typed did not arrive.
+	@ObservationIgnored public var onLost: (@MainActor () -> Void)?
 
 	private let remote: Remote
 	/// The opening whose picture shows: the history and the styles kept are of it, since each opening numbers its styles.
@@ -98,6 +102,16 @@ public final class Screen {
 	/// The size it was opened with, for opening it again after a lost connection.
 	private var wanted: (columns: Int, rows: Int)?
 	private var asked: Set<Int> = []
+	/// What was typed while the view opens or the connection is away: it goes once the view shows the same process again.
+	private var kept: [ScreenInput] = []
+	/// When the first of it was typed.
+	private var keptSince = ContinuousClock.now
+	/// What waited longer is not sent: the user has long given up on it.
+	static let patience = Duration.seconds(60)
+	/// What is typed, shown at the cursor before the computer's answer has it: the shared core's rule.
+	private let echo = TypedAhead()
+	/// Looks again once a guess the computer never answered is over.
+	private var looksAgain: Task<Void, Never>?
 	/// Frames of this view go out one after another, in the order they were made.
 	private var sending: Task<Void, Never>?
 	private static var made = 0
@@ -112,7 +126,7 @@ public final class Screen {
 	/// Shows the pane at this size; with `sizes`, the window takes it.
 	public func open(columns: Int, rows: Int) {
 		wanted = (columns, rows)
-		close()
+		shut()
 		Self.made += 1
 		let view = "v\(Self.made)"
 		self.view = view
@@ -124,7 +138,10 @@ public final class Screen {
 	/// Opens the pane again, as after a lost connection or once it runs something else. It only looks then: meanwhile the
 	/// window can have become another screen's, and it takes this size again only when the user asks (`takeSize`).
 	public func reopen(_ pane: Terminal.Pane? = nil) {
-		if let pane { self.pane = pane }
+		if let pane {
+			if pane.named != self.pane.named { dropKept() }
+			self.pane = pane
+		}
 		guard let wanted else { return }
 		sizes = false
 		open(columns: wanted.columns, rows: wanted.rows)
@@ -143,25 +160,90 @@ public final class Screen {
 		send(Sizing(v: view, sizes: true))
 	}
 
-	/// What is typed reaches the program now: the view shows the program as it is, the program runs, and the computer is
-	/// reached. Before the first picture of an opening nothing is taken: the user has not seen what they type into.
-	public var takesInput: Bool { view != nil && ended == nil && hasShown && remote.state == .online }
+	/// What is typed here has a program to go to, now or once the view shows it.
+	public var isOpen: Bool { view != nil && ended == nil }
 
-	/// What typed input is bound to: this opening of the pane, as it runs this process. Another opening, as after a lost
-	/// connection, or another process is something else.
-	public struct Bound: Hashable, Sendable {
-		public var view: String
-		public var pane: Terminal.Pane.Named
+	/// What is typed reaches the program now: the view shows the program as it is, the program runs, and the computer is
+	/// reached.
+	public var takesInput: Bool { isOpen && hasShown && remote.state == .online }
+
+	/// Sends what was typed, or keeps it until the view shows the program as it is now: while it opens, and while the
+	/// connection is away. The mouse does not wait: it is for what shows. False when nothing takes it, which the user is
+	/// to see.
+	@discardableResult public func send(_ input: [ScreenInput]) -> Bool {
+		guard isOpen, !input.isEmpty else { return false }
+		if takesInput {
+			guess(input)
+			go(input)
+			return true
+		}
+		let typed = input.filter { if case .mouse = $0 { false } else { true } }
+		guard !typed.isEmpty else { return false }
+		if kept.isEmpty { keptSince = .now }
+		kept += typed
+		return true
 	}
 
-	public var bound: Bound? { view.map { Bound(view: $0, pane: pane.named) } }
+	// MARK: What is typed, before the computer shows it
 
-	/// Sends what was typed; false when nothing can take it now, which the user is to see.
-	@discardableResult public func send(_ input: [ScreenInput]) -> Bool {
-		guard let view, takesInput, !input.isEmpty else { return false }
+	private static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+
+	/// What shows over the screen: what was typed and is still on its way.
+	public var ahead: AheadText? { echo.ahead(nowMs: Self.now) }
+
+	/// The cursor as the user sees it: behind what they typed.
+	public var shownCursor: ScreenStep.Cursor? {
+		guard var cursor else { return nil }
+		if let ahead, ahead.line == Int64(top + cursor.y) { cursor.x = Int(ahead.cursor) }
+		return cursor
+	}
+
+	/// The cursor, and the line what is typed goes into.
+	private var seen: SeenLine? {
+		guard let cursor, columns > 0 else { return nil }
+		let line = top + cursor.y
+		return SeenLine(line: Int64(line), column: UInt32(max(0, cursor.x)), isVisible: cursor.visible, columns: UInt32(columns), cells: cells(echo.line().map(Int.init) ?? line))
+	}
+
+	private func guess(_ input: [ScreenInput]) {
+		let (now, before) = (Self.now, ahead)
+		for item in input {
+			guard let seen else { return }
+			switch item {
+			case .text(let text): echo.typed(text: text, seen: seen, nowMs: now)
+			case .key("BSpace"): echo.erased(seen: seen, nowMs: now)
+			case .mouse("move", _, _, _, _), .mouse("release", _, _, _, _): break
+			case .key, .paste, .mouse: echo.other(nowMs: now)
+			}
+		}
+		if ahead != before { onChange?(Change()) }
+		guard echo.line() != nil, looksAgain == nil else { return }
+		looksAgain = Task { [weak self] in
+			try? await Task.sleep(for: .seconds(9))
+			guard let self else { return }
+			looksAgain = nil
+			onChange?(Change())
+		}
+	}
+
+	private func sendKept() {
+		guard !kept.isEmpty, takesInput else { return }
+		guard keptSince.duration(to: .now) < Self.patience else { return dropKept() }
+		go(kept)
+		kept = []
+	}
+
+	/// What waited was for another process, or waited too long.
+	private func dropKept() {
+		guard !kept.isEmpty else { return }
+		kept = []
+		lost += 1
+	}
+
+	private func go(_ input: [ScreenInput]) {
+		guard let view else { return }
 		// A view that follows names the pane the user saw: what was on its way when the pane changed is dropped there.
 		send(Typed(v: view, pane: follows ? pane.named : nil, input: input)) { [weak self] in self?.lost += 1 }
-		return true
 	}
 
 	/// A tmux command of the user's keys, on this pane while it runs this process; answers where tmux has the keys after
@@ -172,6 +254,11 @@ public final class Screen {
 	}
 
 	public func close() {
+		kept = []
+		shut()
+	}
+
+	private func shut() {
 		guard let view else { return }
 		self.view = nil
 		remote.screens[view] = nil
@@ -195,9 +282,11 @@ public final class Screen {
 	func apply(_ step: ScreenStep) {
 		guard step.v == view else { return }
 		var change = Change()
+		let wasAlternate = modes.alternate
 		// Its pane ended, and it goes on with the one tmux made active, whose screen comes in this step: the history kept
 		// was the other one's. The styles stay: the view numbers them once for all its panes.
 		if let next = step.pane, next != pane.named {
+			dropKept()
 			pane = remote.terminals.lazy.flatMap(\.panes).first { $0.named == next } ?? Terminal.Pane(id: next.id, pid: next.pid, tty: "", active: true)
 			(history, asked) = ([:], [])
 			change.all = true
@@ -230,6 +319,9 @@ public final class Screen {
 			if numbers[0] > first { history = history.filter { $0.key >= numbers[0] } }
 			(first, top) = (numbers[0], numbers[1])
 		}
+		// Another size, pane or screen: what was typed shows in none of its lines.
+		if change.all || (step.modes != nil && self.modes.alternate != wasAlternate) { echo.clear() }
+		if let seen { echo.stepped(seen: seen, nowMs: Self.now) }
 		if let clip = step.clip { onClip?(clip) }
 		if step.bell == true { bells += 1 }
 		if let sizes = step.sizes { self.sizes = sizes }
@@ -239,9 +331,15 @@ public final class Screen {
 			view = nil
 			// The computer heard no acknowledgement for a while and let the view go: it is opened again. What was typed
 			// meanwhile is not sent again, since nothing tells whether it arrived.
-			if end == "stalled" { reopen() } else { ended = end }
+			if end == "stalled" {
+				reopen()
+			} else {
+				ended = end
+				dropKept()
+			}
 		} else if let view {
 			send(Acknowledged(v: view, ack: step.n))
+			sendKept()
 		}
 		onChange?(change)
 	}
@@ -251,9 +349,11 @@ public final class Screen {
 		if ended == nil { reopen() }
 	}
 
-	/// The connection is gone: what shows is the last known screen, and nothing typed reaches anyone until it is back.
+	/// The connection is gone: what shows is the last known screen, and what is typed waits until it is back.
 	func disconnected() {
 		hasShown = false
+		// What the program does with letters meanwhile, nobody here knows: what waits shows once it is there.
+		echo.clear()
 		onChange?(Change())
 	}
 

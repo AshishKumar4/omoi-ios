@@ -52,7 +52,7 @@ struct TerminalPane: View {
 					host.find("")
 				}.padding(12) } }
 		.overlay { if let ended = host.ended { Ended(reason: ended) { host.reopen() } } }
-		// Until the screen is here, the part says what it waits for; what is typed meanwhile is not sent, and the user hears it.
+		// Until the screen is here, the part says what it waits for; what is typed meanwhile goes once it is.
 		.overlay(alignment: .top) { if !host.isShown, host.ended == nil { waiting } }
 		.overlay(alignment: .top) { if host.onlyLooks, !looks { looking } }
 		// Read again at each connection: the user can change them meanwhile.
@@ -71,8 +71,9 @@ struct TerminalPane: View {
 		// looked at, as the sidebar's keys show one, is not the part's own.
 		.onChange(of: host.keyboardPane?.named) { _, pane in if !looks, terminal.panes.count > 1 { workspace.choose(pane, in: part) } }
 		.onChange(of: host.refused) {
-			keys.say(computer.remote.state != .online ? "Not sent: \(computer.name) is not reached now." : host.ended != nil ? "Not sent: the pane ended." : "Not sent: the terminal shows nothing yet.")
+			keys.say(host.ended != nil ? "Not sent: the pane ended." : "Not sent: the terminal is not open yet.")
 		}
+		.onChange(of: host.lost) { keys.say("Not sent: the connection broke or the pane changed as it went.") }
 		.accessibilityElement(children: .contain)
 		.accessibilityLabel("Terminal \(terminal.title)")
 	}
@@ -80,7 +81,7 @@ struct TerminalPane: View {
 	private var waiting: some View {
 		HStack(spacing: 8) {
 			ProgressView().controlSize(.small)
-			Text(computer.remote.isCurrent ? "Opening the terminal" : "\(computer.name) is away. The terminal goes on once it is back.")
+			Text(computer.remote.isCurrent ? "Opening the terminal" : "\(computer.name) is away. The terminal goes on once it is back, with what you type.")
 		}
 		.font(.system(size: 11.5))
 		.foregroundStyle(Color.quiet)

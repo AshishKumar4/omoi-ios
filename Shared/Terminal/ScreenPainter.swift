@@ -114,6 +114,16 @@ import SwiftUI
 		mark(first..<last, at: y, color: Color.accent.opacity(0.32), in: context)
 	}
 
+	/// What was typed and is still on its way, over the line it goes into, its top at `y`.
+	func draw(_ ahead: AheadText, at y: CGFloat, in context: CGContext) {
+		let run = TerminalLine.Run(ahead.text)
+		let x = CGFloat(ahead.column) * cell.width
+		context.setFillColor(TerminalColors.background.cgColor)
+		context.fill(CGRect(x: x, y: y, width: CGFloat(run.cells) * cell.width, height: cell.height).integral)
+		context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+		draw(run, traits: [], color: TerminalColors.foreground, from: x, width: cell.width, baseline: y + fonts.ascent, in: context)
+	}
+
 	/// The cursor in its cell, in the shape the program asked for; solid where the keyboard is. What an input method
 	/// composes stands over it.
 	func cursor(_ cursor: ScreenStep.Cursor, in rect: CGRect, isActive: Bool, composing: String, in context: CGContext) {

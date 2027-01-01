@@ -95,6 +95,9 @@ struct LocalCopy: Sendable {
 	func save(returns: [Double]) { keep(returns, as: "returns") }
 	/// When the list and each conversation were live last.
 	func asOf() -> Remote.AsOf? { read("as-of") }
+	/// The user's tmux keys as they were read last.
+	func tmuxKeys() -> Bindings? { read("tmux-keys") }
+	func save(tmuxKeys: Bindings) { keep(tmuxKeys, as: "tmux-keys") }
 	func save(asOf: Remote.AsOf) { keep(asOf, as: "as-of") }
 	/// The copy of a conversation as it was saved last, also while that is still being written. One the lock keeps
 	/// closed is there, and cannot be read now.

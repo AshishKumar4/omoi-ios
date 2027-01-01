@@ -15,10 +15,12 @@ import OmoiCore
 	@ObservationIgnored private var table: TmuxBindings?
 	/// The tmux server they are of: each has its own.
 	private var server: String??
-	/// The keys could not be read: everything goes to the program as it is.
+	/// The keys could not be read, or not in time: everything goes to the program as it is.
 	private var isWithout = false
-	/// What was typed before the keys were known, in its order, until they are.
+	/// What was typed before the keys were known, from the first key that could be the prefix on, in its order.
 	@ObservationIgnored private var early: [(ScreenInput, (Action) -> Void, (ScreenInput) -> Void)] = []
+	/// How long that waits for the keys.
+	static let patience = Duration.seconds(2)
 	/// The prefix as tmux reads it, the core's: it is given the time of each key.
 	@ObservationIgnored private let latch = PrefixLatch()
 	/// The prefix was typed: the next key is one of its table.
@@ -34,19 +36,24 @@ import OmoiCore
 	public init() {}
 
 	/// Reads the user's keys of the tmux server of that terminal, again at each connection, since the user can change
-	/// them. What was typed before they were first known follows in its order, as far as the first key the app acts on:
-	/// what came after that was typed for what showed before it, and is not sent.
+	/// them; until then those known from before stand in. What waited for them follows in its order, as far as the first
+	/// key the app acts on: what came after that was typed for what showed before it, and is not sent.
 	public func load(for terminal: Terminal, from remote: Remote) async {
 		// A prefix typed before the connection changed is not one for what shows after it.
 		cancel()
-		if server != terminal.server { (server, bindings, isWithout) = (terminal.server, nil, false) }
+		if server != terminal.server { (server, bindings, isWithout) = (terminal.server, remote.knownKeys(of: terminal.server), false) }
 		guard remote.isCurrent else { return }
-		let read = try? await remote.ask(.bindings(of: terminal.id), for: Bindings.self)
+		let read = try? await remote.readKeys(of: terminal)
 		// Another server's terminal came meanwhile: these keys are not its keys.
 		guard server == terminal.server else { return }
 		// What was known stays when they cannot be read again.
 		if let read { bindings = read }
 		isWithout = bindings == nil
+		release()
+	}
+
+	/// What waited goes on, as the keys say now.
+	private func release() {
 		let waiting = early
 		early = []
 		for (index, (input, run, otherwise)) in waiting.enumerated() {
@@ -58,11 +65,19 @@ import OmoiCore
 		}
 	}
 
-	/// Takes a key that is for the keys, or leaves it to the program. Until the keys are known, a key could be the
-	/// prefix: it waits.
+	/// Takes a key that is for the keys, or leaves it to the program. Text goes at once; a key that could be the prefix
+	/// waits until the keys are known, for a moment, and what is typed after it waits with it.
 	public func take(_ input: ScreenInput, run: @escaping (Action) -> Void, otherwise: @escaping (ScreenInput) -> Void) -> Bool {
-		if bindings == nil, !isWithout {
+		if bindings == nil, !isWithout, !early.isEmpty || Self.couldBePrefix(input) {
 			early.append((input, run, otherwise))
+			if early.count == 1 {
+				Task {
+					try? await Task.sleep(for: Self.patience)
+					guard bindings == nil, !early.isEmpty else { return }
+					isWithout = true
+					release()
+				}
+			}
 			return true
 		}
 		guard let table, let name = Self.name(of: input) else {
@@ -111,6 +126,12 @@ import OmoiCore
 	}
 
 	public func say(_ text: String?) { notice = text }
+
+	/// Whether a user can have it as their prefix: with Ctrl or Alt held, or a function key.
+	private static func couldBePrefix(_ input: ScreenInput) -> Bool {
+		guard case .key(let name) = input else { return false }
+		return name.hasPrefix("C-") || name.hasPrefix("M-") || name.wholeMatch(of: /F\d+/) != nil
+	}
 
 	/// tmux's name of what was typed: a key, or a character on its own.
 	public nonisolated static func name(of input: ScreenInput) -> String? {
