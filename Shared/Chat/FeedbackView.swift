@@ -37,49 +37,27 @@ private struct QuotedWords: View {
 	@State private var isOpen = false
 	@Environment(\.reveal) private var reveal
 
-	private static let most = 4
-
-	/// As many lines as show of each part, as far as the room for a start goes; none for all of them.
-	private var parts: [(part: FeedbackQuote, lines: Int?)] {
-		guard !isOpen else { return quote.map { ($0, nil) } }
-		var room = Self.most
-		return quote.compactMap { part in
-			guard room > 0 else { return nil }
-			defer { room -= Self.lines(of: part) }
-			return (part, room)
-		}
-	}
-
-	private static func lines(of part: FeedbackQuote) -> Int {
-		switch part {
-		case .words(let words): words.tight.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + 1 + $1.count / 72 }
-		case .table(let rows): rows.count
-		}
-	}
-
 	var body: some View {
-		let isLong = quote.reduce(0) { $0 + Self.lines(of: $1) } > Self.most
+		let start = quoteStart(quote: quote, lines: 4)
 		VStack(alignment: .leading, spacing: 7) {
-			ForEach(Array(parts.enumerated()), id: \.offset) { _, shown in
-				switch shown.part {
-				case .words(let words): Text(words.tight).lineSpacing(2.5).lineLimit(shown.lines)
-				case .table(let rows): cells(shown.lines.map { Array(rows.prefix($0)) } ?? rows)
+			ForEach(Array((isOpen ? quote : start ?? quote).enumerated()), id: \.offset) { _, part in
+				switch part {
+				case .words(let words): Text(words).lineSpacing(2.5)
+				case .table(let rows): cells(rows)
 				}
 			}
-			if isLong { Button(isOpen ? "Show less" : "Show all") { reveal { isOpen.toggle() } }.font(.text(12.5, .semibold)).foregroundStyle(Color.accent).buttonStyle(.plain) }
+			if start != nil { Button(isOpen ? "Show less" : "Show all") { reveal { isOpen.toggle() } }.font(.text(12.5, .semibold)).foregroundStyle(Color.accent).buttonStyle(.plain) }
 		}
 		.font(.text(14))
 		.foregroundStyle(Color.quiet)
 		.padding(.leading, 12)
 		.overlay(alignment: .leading) { Capsule().fill(Color.accent.opacity(0.55)).frame(width: 2.5) }
-		.contentShape(.rect)
-		.onTapGesture { if isLong { reveal { isOpen.toggle() } } }
 	}
 
 	private func cells(_ rows: [[String]]) -> some View {
 		Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 6) {
 			ForEach(Array(rows.enumerated()), id: \.offset) { line, cells in
-				// A line above them all with no name of its own holds the names of the columns.
+				// A first line with no name of its own holds the names of the columns.
 				let isHead = line == 0 && cells[0].isEmpty
 				if line > 0 { Rectangle().fill(Color.hair).frame(height: 0.7).gridCellUnsizedAxes(.horizontal) }
 				GridRow {
