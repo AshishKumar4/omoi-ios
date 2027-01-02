@@ -108,9 +108,9 @@ public final class Screen {
 	private var keptSince = ContinuousClock.now
 	/// What waited longer is not sent: the user has long given up on it.
 	static let patience = Duration.seconds(20)
-	/// Where the user saw the cursor when the connection went away, or the terminal was left: what they type then is for
-	/// what stands there.
+	/// Where the user saw the cursor when the connection went away: what they type then is for what stands there.
 	private var left: Place?
+	private var closings = 0
 	/// Another program took the pane over since it was opened, and did not show itself yet.
 	private var isReplaced = false
 
@@ -122,13 +122,23 @@ public final class Screen {
 		fileprivate var place: Place?
 		/// The picture of that opening was there, and not the one before.
 		fileprivate var isOfThis: Bool
+		/// How often the screen had been closed: what was typed before that is for nobody.
+		fileprivate var closings: Int
 	}
 
-	/// The line of the cursor as it reads up to it: what stands behind it, as a hint, can change.
+	/// The line of the cursor as it reads, and the cursor in it: what stands behind it can be what the program asks.
 	fileprivate struct Place: Equatable {
 		var text: String
 		var column: Int
+		var row: Int
+		var size: [Int]
 		var isAlternate: Bool
+
+		/// Not in another row, which can be the next question in the same words: only in a window of another size rows say
+		/// nothing.
+		static func == (a: Self, b: Self) -> Bool {
+			(a.text, a.column, a.isAlternate) == (b.text, b.column, b.isAlternate) && (a.row == b.row || a.size != b.size)
+		}
 	}
 	/// What is typed, shown at the cursor before the computer's answer has it: the shared core's rule.
 	private var echo = TypedAhead()
@@ -145,9 +155,6 @@ public final class Screen {
 		self.remote = remote
 		self.sizes = sizes
 		self.follows = follows
-		guard let picture = remote.pictures.first(where: { $0.pane == pane.named }) else { return }
-		((columns, rows), lines, styles, cursor, modes, (first, top)) = (picture.size, picture.lines, picture.styles, picture.cursor, picture.modes, picture.numbers)
-		left = place
 	}
 
 	/// Shows the pane at this size; with `sizes`, the window takes it.
@@ -272,12 +279,12 @@ public final class Screen {
 	}
 
 	/// What something typed now is for; none when nothing takes it.
-	var aim: Aim? { isOpen ? view.map { Aim(view: $0, pane: pane.named, place: left ?? (hasShown ? place : nil), isOfThis: hasShown) } : nil }
+	var aim: Aim? { isOpen && !isReplaced ? view.map { Aim(view: $0, pane: pane.named, place: left ?? (hasShown ? place : nil), isOfThis: hasShown, closings: closings) } : nil }
 
 	/// Whether something typed then, and held since, may still go: to the same process, and, if another picture came since
 	/// than the one it was typed at, only where the cursor reads as it did. Before that picture it may: it waits for it here.
 	func stillMeets(_ aim: Aim) -> Bool {
-		guard isOpen, pane.named == aim.pane else { return false }
+		guard isOpen, pane.named == aim.pane, closings == aim.closings else { return false }
 		return !hasShown || aim.place == nil || (view == aim.view && aim.isOfThis) || place == aim.place
 	}
 
@@ -299,9 +306,7 @@ public final class Screen {
 
 	private var place: Place? {
 		guard let cursor else { return nil }
-		// What stands nowhere is blank: a line comes without the blanks at its end.
-		let cells = cells(top + cursor.y).prefix(max(0, cursor.x))
-		return Place(text: cells.joined() + String(repeating: " ", count: max(0, cursor.x - cells.count)), column: cursor.x, isAlternate: modes.alternate == true)
+		return Place(text: cells(top + cursor.y).joined().replacing(/\s+$/, with: ""), column: cursor.x, row: cursor.y, size: [columns, rows], isAlternate: modes.alternate == true)
 	}
 
 	private func go(_ input: [ScreenInput]) {
@@ -323,28 +328,8 @@ public final class Screen {
 	public func close() {
 		if !kept.isEmpty { remote.typingLost = .init(pane: pane) }
 		kept = []
+		closings += 1
 		shut()
-		(onChange, onClip, onLost) = (nil, nil, nil)
-		if let picture { remote.pictures = remote.pictures.filter { $0.pane != picture.pane }.suffix(Self.picturesKept - 1) + [picture] }
-	}
-
-	/// What a screen shows of a program, for the next one that shows it.
-	struct Picture {
-		var pane: Terminal.Pane.Named
-		var size: (columns: Int, rows: Int)
-		var lines: [TerminalLine]
-		var styles: [Int: TerminalStyle]
-		var cursor: ScreenStep.Cursor?
-		var modes: ScreenStep.Modes
-		var numbers: (first: Int, top: Int)
-	}
-
-	private static let picturesKept = 16
-
-	/// The picture now; none of a program that ended, or that never showed.
-	private var picture: Picture? {
-		guard ended == nil, columns > 0 else { return nil }
-		return Picture(pane: pane.named, size: (columns, rows), lines: lines, styles: styles, cursor: cursor, modes: modes, numbers: (first, top))
 	}
 
 	/// Gives the size back while the app is in the background; what waits goes once it is open again.
@@ -376,6 +361,7 @@ public final class Screen {
 	func apply(_ step: ScreenStep) {
 		guard step.v == view else { return }
 		var change = Change()
+		let wasAlternate = modes.alternate == true
 		// Its pane ended, and it goes on with the one tmux made active, whose screen comes in this step: the history kept
 		// was the other one's. The styles stay: the view numbers them once for all its panes.
 		if let next = step.pane, next != pane.named {
@@ -385,7 +371,12 @@ public final class Screen {
 			change.all = true
 		}
 		if step.lost == true { dropped += 1 }
-		if pictured != view { (history, styles, pictured) = ([:], [0: .plain], view) }
+		if pictured != view {
+			(history, first, top) = ([:], 0, 0)
+			// Its first picture comes whole. An opening that is refused brings none: what was kept is not the program's any more.
+			if step.size == nil { (columns, rows, lines, cursor) = (0, 0, [], nil) }
+			(styles, pictured) = ([0: .plain], view)
+		}
 		if let size = step.size, size.count == 2 {
 			(columns, rows) = (size[0], size[1])
 			lines = Array(repeating: TerminalLine(), count: rows)
@@ -412,12 +403,14 @@ public final class Screen {
 			if numbers[0] > first { history = history.filter { $0.key >= numbers[0] } }
 			(first, top) = (numbers[0], numbers[1])
 		}
+		if change.all || wasAlternate != (modes.alternate == true) { echo.changed() }
 		if let seen { echo.stepped(seen: seen, done: step.typed, nowMs: clock()) }
 		if let clip = step.clip { onClip?(clip) }
 		if step.bell == true { bells += 1 }
 		if let sizes = step.sizes { self.sizes = sizes }
 		(hasShown, isReplaced) = (true, false)
 		if let end = step.end {
+			echo.clear()
 			if let view { remote.screens[view] = nil }
 			view = nil
 			// The computer heard no acknowledgement for a while and let the view go: it is opened again. What was typed

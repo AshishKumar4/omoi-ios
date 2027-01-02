@@ -219,6 +219,23 @@ import Testing
 	try shows("$ ls", #","typed":8"#)
 	screen.send([.text("x")])
 	#expect(screen.ahead?.text == "x")
+	// Another screen of the program, where the cursor's line reads the same.
+	let same = #","modes":{"alternate":true},"typed":9"#
+	now += 160
+	try shows("$ lsx", same)
+	screen.send([.text("y")])
+	#expect(screen.ahead == nil)
+	now += 160
+	try shows("$ lsxy", #","typed":10"#)
+	screen.send([.text("z")])
+	now += 160
+	try shows("$ lsxyz", #","typed":11"#)
+	screen.send([.text("!")])
+	#expect(screen.ahead?.text == "!")
+	// Its program ends before the letter is there: nothing of it stays.
+	let ending = try #require(screen.view)
+	screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(ending)","n":99,"end":"closed","lost":true}"#.utf8)))
+	#expect(screen.ahead == nil)
 	screen.disconnected()
 	screen.send([.text("secret")])
 	#expect(screen.ahead == nil)
@@ -226,45 +243,47 @@ import Testing
 	await remote.forget()
 }
 
-/// A terminal left and looked at again shows its last picture until the new one is there, and what is typed meanwhile goes
-/// to the program it was typed for.
-@Test @MainActor func aTerminalShowsItsLastPictureAgain() async throws {
+/// What is typed while a terminal opens again goes only where the user saw the cursor: the same line in the same row, as
+/// what stands beside it, or the next question in the same words, can ask for something else. And nothing of a program
+/// shows, or is kept for the one that took its pane over.
+@Test @MainActor func whatWaitsIsForTheSameQuestionOfTheSameProgram() async throws {
 	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
 	let remote = computer(link)
 	await remote.start()
 	try await until("the list") { remote.isCurrent }
-	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
-	func open(_ pane: Terminal.Pane) -> Screen {
-		let screen = Screen(pane, in: remote, sizes: false)
-		screen.open(columns: 40, rows: 2)
-		return screen
-	}
-	func show(_ text: String, hint: String, in screen: Screen) throws {
+	func pane(_ pid: Int) throws -> Terminal.Pane { try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":\#(pid),"tty":"/dev/pts/1","active":true}"#.utf8)) }
+	func show(_ text: String, _ beside: String = "", row: Int = 0, in screen: Screen) throws {
 		let view = try #require(screen.view)
-		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,2],"rows":[[0,["\#(text)\#(hint)"]]],"cursor":[0,\#(text.count),0,true],"lines":[0,0],"typed":0}"#.utf8)))
+		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,2],"rows":[[\#(row),["\#(text)\#(beside)"]]],"cursor":[\#(row),\#(text.count),0,true],"lines":[0,0],"typed":0}"#.utf8)))
 	}
-	// A line comes without the blanks at its end, and with them once something stands behind them.
-	for (left, hint, now, arrives) in [("> go", "", "> go", true), ("$ ", "", "$ ", true), ("Password: ", "", "$ ", false)] {
-		let first = open(pane)
-		try show(left, hint: hint, in: first)
-		first.close()
+	for (beside, row, arrives) in [("", 0, true), ("  the name", 0, false), ("", 1, false)] {
+		let screen = Screen(try pane(10), in: remote, sizes: false)
+		screen.open(columns: 40, rows: 2)
+		try show("Key: ", in: screen)
+		screen.disconnected()
+		screen.connected()
 		let before = link.count(with: "input")
-		let again = open(pane)
-		#expect(!again.takesInput && again.shownText.hasPrefix(left.trimmingCharacters(in: .whitespaces)), "its picture is there before the computer answers")
-		again.send([.text("on")])
-		try show(now, hint: "   another hint", in: again)
-		#expect(again.lost == (arrives ? 0 : 1), "\(left)")
+		#expect(screen.send([.text("secret")]))
+		try show("Key: ", beside, row: row, in: screen)
+		#expect(screen.lost == (arrives ? 0 : 1), "\(beside) \(row)")
 		if arrives { try await until("what was typed") { link.count(with: "input") == before + 1 } }
-		again.close()
+		screen.close()
 	}
-	// Another program in its place: neither its picture nor what was typed for the one before is for it.
-	let screen = open(pane)
-	try show("> ", hint: "", in: screen)
-	let other = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":11,"tty":"/dev/pts/1","active":true}"#.utf8))
-	screen.reopen(other)
-	#expect(screen.shownText.isEmpty && !screen.send([.text("rm")]))
-	screen.close()
-	#expect(!open(other).shownText.contains(">"))
+	let screen = Screen(try pane(10), in: remote, sizes: false)
+	screen.open(columns: 40, rows: 2)
+	try show("Password: ", in: screen)
+	screen.reopen(try pane(11))
+	#expect(screen.shownText.isEmpty && !screen.send([.text("rm")]), "nobody asked for this yet")
+	// Nor does it wait for the user's tmux keys first.
+	let control = TerminalControl(remote: remote)
+	#expect(!control.type(.key("C-b"), in: screen, act: { _, _ in }) && !control.type(.text("rm"), in: screen, act: { _, _ in }))
+	try show("$ ", in: screen)
+	#expect(screen.send([.text("ls")]))
+	// The computer refuses to open it again: what it left loses its styles, and hidden text with them.
+	screen.disconnected()
+	screen.connected()
+	screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(try #require(screen.view))","n":1,"end":"changed"}"#.utf8)))
+	#expect(screen.ended == "changed" && screen.shownText.isEmpty)
 	await remote.forget()
 }
 

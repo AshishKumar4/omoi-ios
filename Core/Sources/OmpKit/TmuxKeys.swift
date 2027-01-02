@@ -18,7 +18,7 @@ import OmoiCore
 	/// The keys could not be read, or not in time: everything goes to the program as it is.
 	private var isWithout = false
 	/// What was typed before the keys were known, from the first key that could be the prefix on, in its order.
-	@ObservationIgnored private var early: [(ScreenInput, (Action) -> Void, (ScreenInput) -> Void)] = []
+	@ObservationIgnored private var early: [(input: ScreenInput, isMeant: () -> Bool, run: (Action) -> Void, otherwise: (ScreenInput) -> Void)] = []
 	/// How long that waits for the keys.
 	static let patience = Duration.seconds(2)
 	/// The prefix as tmux reads it, the core's: it is given the time of each key.
@@ -60,7 +60,13 @@ import OmoiCore
 	private func release() {
 		let waiting = early
 		early = []
-		for (index, (input, run, otherwise)) in waiting.enumerated() {
+		for (index, (input, isMeant, run, otherwise)) in waiting.enumerated() {
+			// A prefix typed for a screen that is gone is none for the next one's keys.
+			guard isMeant() else {
+				cancel()
+				say("Not sent: the pane changed before your tmux keys were read.")
+				continue
+			}
 			var acted = false
 			if !take(input, run: { acted = true; run($0) }, otherwise: otherwise) { otherwise(input) }
 			guard acted, index + 1 < waiting.count else { continue }
@@ -70,10 +76,10 @@ import OmoiCore
 	}
 
 	/// Takes a key that is for the keys, or leaves it to the program. Text goes at once; a key that could be the prefix
-	/// waits until the keys are known, for a moment, and what is typed after it waits with it.
-	public func take(_ input: ScreenInput, run: @escaping (Action) -> Void, otherwise: @escaping (ScreenInput) -> Void) -> Bool {
+	/// waits until the keys are known, for a moment, and what is typed after it waits with it, as long as `isMeant`.
+	public func take(_ input: ScreenInput, isMeant: @escaping () -> Bool = { true }, run: @escaping (Action) -> Void, otherwise: @escaping (ScreenInput) -> Void) -> Bool {
 		if bindings == nil, !isWithout, !early.isEmpty || Self.couldBePrefix(input) {
-			early.append((input, run, otherwise))
+			early.append((input, isMeant, run, otherwise))
 			if early.count == 1 {
 				Task {
 					try? await Task.sleep(for: Self.patience)

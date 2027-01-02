@@ -43,7 +43,7 @@ import Observation
 	/// - Parameter act: does an action of the user's keys on the screen it was typed in.
 	public func type(_ input: ScreenInput, in screen: Screen, act: @escaping (TmuxKeys.Action, Screen) -> Void) -> Bool {
 		guard let aim = screen.aim else { return false }
-		let taken = keys.take(input) { [weak self] action in
+		let taken = keys.take(input, isMeant: { screen.stillMeets(aim) }) { [weak self] action in
 			self?.decided(in: screen, for: aim) { act(action, screen) }
 		} otherwise: { [weak self] input in
 			self?.decided(in: screen, for: aim) { screen.send([input]) }
