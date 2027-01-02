@@ -364,15 +364,25 @@ private struct Crumbs: View {
 
 	var body: some View {
 		let crumbs = fileCrumbs(path: path, home: home)
+		// As many of the last folders as there is room for: the one that shows always reads whole, or is cut in its middle.
+		ViewThatFits(in: .horizontal) {
+			ForEach(crumbs.indices, id: \.self) { first in line(crumbs, from: first).fixedSize() }
+			Text(crumbs.last?.name ?? path).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Color.ink).truncationMode(.middle)
+		}
+		.lineLimit(1)
+		.help(path)
+	}
+
+	private func line(_ crumbs: [FileCrumb], from first: Int) -> some View {
 		HStack(spacing: 2) {
-			ForEach(Array(crumbs.enumerated()), id: \.offset) { index, crumb in
+			if first > 0 { Text("…").font(.system(size: 12.5)).foregroundStyle(Color.faint) }
+			ForEach(first..<crumbs.count, id: \.self) { index in
 				if index > 0 { Image(systemName: "chevron.compact.right").font(.system(size: 10)).foregroundStyle(Color.faint) }
-				Button(crumb.name) { open(crumb.path) }
+				Button(crumbs[index].name) { open(crumbs[index].path) }
 					.font(.system(size: 12.5, weight: index == crumbs.count - 1 ? .semibold : .regular))
 					.foregroundStyle(index == crumbs.count - 1 ? Color.ink : Color.quiet)
 					.disabled(index == crumbs.count - 1)
 			}
 		}
-		.lineLimit(1)
 	}
 }
