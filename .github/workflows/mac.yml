@@ -321,6 +321,15 @@ jobs:
           tail -n 3 pictures-*.log
           ls out/pictures | wc -l
 
+      # At once: those of the iPhone take twenty minutes more.
+      - name: The Mac's pictures, as files of their own
+        if: (success() || failure()) && steps.shots.outcome == 'success' && env.ONLY_CHECKS != 'true' && inputs.version == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-pictures-${{ github.sha }}
+          path: out/pictures
+          if-no-files-found: warn
+
       - name: The iPhone app, for the simulator
         id: phone
         # Also after a check failed: what does not compile for it is told in the same run.
