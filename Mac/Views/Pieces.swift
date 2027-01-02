@@ -34,8 +34,7 @@ struct TextPiece: NSViewRepresentable {
 
 	func updateNSView(_ view: PieceView, context: Context) {
 		view.clicked = clicked
-		view.opens = openURL
-		view.show(key: key, text: text, source: source, wraps: wraps, lineLimit: lineLimit, in: selecting)
+		view.show(key: key, text: text, source: source, wraps: wraps, lineLimit: lineLimit, in: selecting, opens: openURL)
 	}
 
 	func sizeThatFits(_ proposal: ProposedViewSize, nsView view: PieceView, context: Context) -> CGSize? { view.fit(width: proposal.width) }
@@ -108,8 +107,8 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	private(set) var text = NSAttributedString()
 	private(set) var source: String?
 	var clicked: (@MainActor () -> Void)?
-	/// How its links open: as the view it is in opens them.
-	var opens = OpenURLAction { _ in .systemAction }
+	/// How its links open: as the view it is in opens them, the conversation's or a file's.
+	private(set) var opens: OpenURLAction?
 	private var wraps = true
 	private var lineLimit: Int?
 	private(set) weak var selecting: Selecting?
@@ -134,7 +133,8 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	override var isFlipped: Bool { true }
 	override var acceptsFirstResponder: Bool { true }
 
-	func show(key: PieceKey, text: NSAttributedString, source: String?, wraps: Bool, lineLimit: Int?, in selecting: Selecting?) {
+	func show(key: PieceKey, text: NSAttributedString, source: String?, wraps: Bool, lineLimit: Int?, in selecting: Selecting?, opens: OpenURLAction?) {
+		self.opens = opens
 		if key != self.key || selecting !== self.selecting {
 			self.selecting?.forget(self)
 			(self.key, self.selecting) = (key, selecting)

@@ -205,7 +205,7 @@ extension EnvironmentValues {
 		letGo()
 		if let link = piece.link(at: spot.index) {
 			// As the conversation's view opens links: a file of the computer beside it, the web in the browser.
-			piece.opens(link)
+			piece.opens?(link)
 		} else {
 			piece.clicked?()
 		}

@@ -42,11 +42,12 @@ struct PlacedTexts: NSViewRepresentable {
 	/// A click on a text that selects nothing.
 	var clicked: (@MainActor () -> Void)?
 	@Environment(\.selecting) private var selecting
+	@Environment(\.openURL) private var openURL
 
 	init(clicked: (@MainActor () -> Void)? = nil, layout: @escaping (CGFloat) -> Placement) { (self.clicked, self.layout) = (clicked, layout) }
 
 	func makeNSView(context _: Context) -> PlacedTextsView { PlacedTextsView() }
-	func updateNSView(_ view: PlacedTextsView, context _: Context) { view.show(layout, clicked: clicked, in: selecting) }
+	func updateNSView(_ view: PlacedTextsView, context _: Context) { view.show(layout, clicked: clicked, in: selecting, opens: openURL) }
 	func sizeThatFits(_ proposal: ProposedViewSize, nsView view: PlacedTextsView, context _: Context) -> CGSize? { view.fit(proposal.width) }
 	static func dismantleNSView(_ view: PlacedTextsView, coordinator _: ()) { view.leave() }
 }
@@ -55,6 +56,7 @@ final class PlacedTextsView: NSView {
 	private var make: ((CGFloat) -> Placement)?
 	private var clicked: (@MainActor () -> Void)?
 	private weak var selecting: Selecting?
+	private var opens: OpenURLAction?
 	/// What it told SwiftUI last.
 	private var fitted: Placement?
 	private var placed: Placement?
@@ -63,8 +65,8 @@ final class PlacedTextsView: NSView {
 
 	override var isFlipped: Bool { true }
 
-	func show(_ make: @escaping (CGFloat) -> Placement, clicked: (@MainActor () -> Void)?, in selecting: Selecting?) {
-		(self.make, self.clicked, self.selecting, fitted, placed) = (make, clicked, selecting, nil, nil)
+	func show(_ make: @escaping (CGFloat) -> Placement, clicked: (@MainActor () -> Void)?, in selecting: Selecting?, opens: OpenURLAction) {
+		(self.make, self.clicked, self.selecting, self.opens, fitted, placed) = (make, clicked, selecting, opens, nil, nil)
 		needsLayout = true
 	}
 
@@ -105,7 +107,7 @@ final class PlacedTextsView: NSView {
 			addSubview(piece)
 		}
 		for (piece, cell) in zip(pieces, layout.cells) {
-			piece.show(key: cell.key, text: cell.text, source: cell.source, wraps: true, lineLimit: nil, in: selecting)
+			piece.show(key: cell.key, text: cell.text, source: cell.source, wraps: true, lineLimit: nil, in: selecting, opens: opens)
 			piece.clicked = clicked
 			if piece.frame != cell.frame { piece.frame = cell.frame }
 		}
@@ -114,7 +116,7 @@ final class PlacedTextsView: NSView {
 			if side.superview == nil { addSubview(side) }
 			self.side = side
 			side.frame = CGRect(x: from, y: 0, width: max(0, bounds.width - from), height: layout.size.height)
-			side.grid.selecting = selecting
+			(side.grid.selecting, side.grid.opens) = (selecting, opens)
 			side.grid.frame = CGRect(origin: .zero, size: rest.size)
 			side.grid.place(rest)
 		} else {
