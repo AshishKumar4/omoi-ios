@@ -419,20 +419,21 @@ import SwiftUI
 			let sample = isSampled ? sampling("send", seconds: 8) : nil
 			// A busy Mac takes seconds to attach: sent before that, the profile shows an app at rest.
 			if isSampled { RunLoop.main.run(until: .now + 3) }
-			var frames: [Double] = []
+			var frames: [(start: Double, took: Double)] = []
 			var inSight: Double?
 			var isRow: Double?
 			var height: CGFloat { list.documentView?.frame.height ?? 0 }
 			let was = height
 			let start = CACurrentMediaTime()
 			session.send(words)
+			let sent = (CACurrentMediaTime() - start) * 1000
 			while CACurrentMediaTime() - start < 3 {
 				let frame = CACurrentMediaTime()
 				RunLoop.main.run(mode: .default, before: .now)
 				window.displayIfNeeded()
 				CATransaction.flush()
 				let now = CACurrentMediaTime()
-				frames.append((now - frame) * 1000)
+				frames.append(((frame - start) * 1000, (now - frame) * 1000))
 				// The list grew by it, and its end is in sight.
 				let isLaidOut = height > was && height - list.contentView.bounds.maxY < 12
 				if inSight == nil, isLaidOut, session.outbox.contains(where: { $0.text == words }) || session.turns.last?.prompt?.text == words { inSight = (now - start) * 1000 }
@@ -442,10 +443,13 @@ import SwiftUI
 			}
 			if let sample { while sample.isRunning { RunLoop.main.run(until: .now + 0.1) } }
 			guard !isSampled else { continue }
-			let (longest, slow) = (frames.max() ?? 0, frames.filter { $0 > 16 })
+			let (longest, slow) = (frames.map(\.took).max() ?? 0, frames.filter { $0.took > 16 })
 			let failed = (inSight ?? .infinity) > 50 || isRow == nil || longest > 50
 			let after = { (time: Double?) in time.map { String(format: "%.1f ms", $0) } ?? "never" }
-			print(String(format: "measure send after %d steps: %@message in sight after %@, a row after %@; longest frame %.1f ms, %d frames over 50 ms, %d over 16 ms, %.0f ms in those", steps, failed ? "FAILED: " : "", after(inSight), after(isRow), longest, frames.count { $0 > 50 }, slow.count, slow.reduce(0, +)))
+			print(String(format: "measure send after %d steps: %@message in sight after %@, a row after %@; longest frame %.1f ms, %d frames over 50 ms, %d over 16 ms, %.0f ms in those", steps, failed ? "FAILED: " : "", after(inSight), after(isRow), longest, frames.count { $0.took > 50 }, slow.count, slow.reduce(0) { $0 + $1.took }))
+			// Which of them is the longest: that of the message as it waits, or that of its row in the conversation.
+			let when = slow.map { String(format: "%.0f–%.0f", $0.start, $0.start + $0.took) }.joined(separator: ", ")
+			print(String(format: "measure send after %d steps, when: the send itself %.1f ms; frames over 16 ms at %@ ms", steps, sent, when))
 		}
 	}
 
