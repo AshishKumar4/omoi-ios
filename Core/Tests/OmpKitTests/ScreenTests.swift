@@ -354,7 +354,7 @@ import Testing
 	for (tty, command, input, size, arrives) in [
 		("/dev/pts/7", "omp", [ScreenInput.text("fix"), .text(" it")], 40, true), ("/dev/pts/7", "omp", [.text("fix"), .key("Enter")], 40, false),
 		("/dev/pts/7", "omp", [.text("fix\n")], 40, false), ("/dev/pts/8", "gum", [.text("fix")], 40, false), ("/dev/pts/7", "omp", [.text("fix")], 30, false),
-		("/dev/pts/7", nil, [.text("fix")], 40, false),
+		("/dev/pts/7", nil, [.text("fix")], 40, false), ("/dev/pts/7", "python3", [.text("fix")], 40, false),
 	] as [(String, String?, [ScreenInput], Int, Bool)] {
 		let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"\#(tty)","active":true}"#.utf8))
 		func show(_ behind: String, _ size: Int, in screen: Screen) throws {
@@ -382,8 +382,13 @@ import Testing
 		let shrinks = Screen(pane, in: remote, sizes: false)
 		shrinks.open(columns: 40, rows: 2)
 		#expect(shrinks.before != nil || !arrives)
+		// What was typed at it before is for what stood there all the same.
+		let sent = link.count(with: "input")
+		#expect(shrinks.send([.text("secret"), .key("Enter")]))
 		shrinks.hasRoom(columns: 40, rows: 1)
 		#expect(shrinks.before == nil)
+		try show("a shell", 40, in: shrinks)
+		#expect(shrinks.lost == (arrives ? 1 : shrinks.lost) && link.count(with: "input") == sent + (shrinks.lost == 0 ? 1 : 0))
 		shrinks.close()
 		remote.pictures = []
 	}

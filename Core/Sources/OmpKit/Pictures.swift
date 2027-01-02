@@ -13,7 +13,7 @@ extension Remote {
 		#if DEBUG
 			if let demo = demoPictures?(entry) { return demo.indices.contains(index) ? await cache.keep(demo[index], as: name) : nil }
 		#endif
-		return await cache.keep(try await ask(.picture(index, of: entry, in: session.pid, most: most), for: Drawn.self).data, as: name)
+		return await cache.keep(try await Self.bytes(.picture(index, of: entry, in: session.pid, most: most), from: connection), as: name)
 	}
 
 	/// The picture in a file of the computer as it is now.
@@ -22,10 +22,25 @@ extension Remote {
 		#if DEBUG
 			if let demo = demoPictures?(path)?.first { return await cache.keep(demo, as: name) }
 		#endif
-		return await cache.keep(try await ask(.picture(path, most: most), for: Drawn.self).data, as: name)
+		return await cache.keep(try await Self.bytes(.picture(path, most: most), from: connection), as: name)
 	}
 
-	private struct Drawn: Decodable { var data: Data }
+	/// A picture as it comes, in pieces at the pace of the line; given up with the task that asks.
+	@concurrent private nonisolated static func bytes(_ request: HubRequest, from connection: Connection) async throws -> Data {
+		let (fetch, frames) = (FileFetch(), await connection.pieces(request))
+		var data = Data()
+		for try await frame in frames {
+			switch fetch.take(frame: frame) {
+			case .bytes(let bytes, _, _, let whole):
+				data += bytes
+				if whole != nil { return data }
+			case .failed(let why): throw LinkError.refused(why)
+			case .nothing: continue
+			case .same, .folder, .changed: throw LinkError.protocolMismatch
+			}
+		}
+		throw CancellationError()
+	}
 }
 
 extension FileCache {

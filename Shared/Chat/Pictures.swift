@@ -93,7 +93,8 @@ private struct Previews: View {
 	}
 
 	private func load() async {
-		problems = [:]
+		// A row used again for other pictures lets go of those it drew.
+		(problems, shown) = ([:], shown.filter { previewed.contains($0.key) })
 		for picture in previewed where shown[picture] == nil {
 			do {
 				let file = try await source.remote.picture(picture.index, of: picture.entry, in: source.session, most: Self.pixels)

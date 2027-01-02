@@ -206,10 +206,11 @@ public final class Screen {
 		onChange?(Change(all: true))
 	}
 
-	/// The view has this much room now: a picture from before that it does not hold whole is gone, and nothing is typed at it.
+	/// The view has this much room now: a picture from before that it does not hold whole is gone. What was typed at it is for
+	/// what stood there all the same.
 	public func hasRoom(columns: Int, rows: Int) {
 		guard let before, before.columns > columns || before.rows > rows else { return }
-		(self.before, left) = (nil, nil)
+		(self.before, left) = (nil, kept.isEmpty ? nil : left)
 		onChange?(Change(all: true))
 	}
 
@@ -323,11 +324,11 @@ public final class Screen {
 		return kept.allSatisfy { if case .text(let text) = $0 { !text.contains(where: \.isNewline) } else { false } }
 	}
 
-	/// A session of omp is on the pane's terminal and in front there: suspended, it leaves the terminal to the shell, and the
-	/// list tells no command.
+	/// A session of omp is on the pane's terminal, and it is omp that runs in front there: a suspended one leaves the terminal
+	/// to the shell and what that starts.
 	private var showsSession: Bool {
 		guard !pane.tty.isEmpty, remote.sessions.contains(where: { $0.tty == pane.tty }) else { return false }
-		return remote.terminals.contains { terminal in terminal.command != nil && terminal.panes.contains { $0.active && $0.named == pane.named } }
+		return remote.terminals.contains { terminal in ["omp", "omoi"].contains(terminal.command) && terminal.panes.contains { $0.active && $0.named == pane.named } }
 	}
 
 	/// What waited was for something else, or waited too long.
