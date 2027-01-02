@@ -264,7 +264,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 	func link(at point: CGPoint) -> URL? {
 		var found: URL?
 		text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { link, range, stop in
-			guard let url = link as? URL, rects(of: range).contains(where: { $0.insetBy(dx: -1, dy: 0).contains(point) }) else { return }
+			guard let url = link as? URL, rects(of: range).contains(where: { $0.contains(point) }) else { return }
 			(found, stop.pointee) = (url, true)
 		}
 		return found

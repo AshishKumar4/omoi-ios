@@ -1,50 +1,78 @@
 import Foundation
-import OmpRpc
 
 /// Pictures of a conversation, as small as they show: the computer makes them so (`docs/remote-protocol.md`, Pictures).
 extension Remote {
 	public var showsPictures: Bool { features.contains("pictures") }
 
-	/// The pictures of an entry, `count` of them in their order, as files on this device, the longer side of each at most
-	/// `most` pixels; none where the computer has one no more. An entry never changes: what came once is not asked again.
-	public func pictures(of entry: String, in session: Session, count: Int, most: Int) async throws -> [URL?] {
-		let cache = fileCache
-		let names = (0..<count).map { "\(session.sessionId ?? "")/\(entry)/\($0)-\(most).webp" }
-		if let kept = await cache.pictures(names) { return kept }
+	/// The `index`th picture of an entry, as a file on this device, its longer side at most `most` pixels. An entry never
+	/// changes: what came once is not asked for again while it is kept.
+	public func picture(_ index: Int, of entry: String, in session: Session, most: Int) async throws -> URL? {
+		let name = "\(session.sessionId ?? "")/\(entry)/\(index)-\(most).webp"
+		let cache = fileCache.pictures
+		if let kept = await cache.picture(name) { return kept }
 		#if DEBUG
-			if let demo = demoPictures?(entry) { return await cache.keep(demo, as: names) }
+			if let demo = demoPictures?(entry) { return demo.indices.contains(index) ? await cache.keep(demo[index], as: name) : nil }
 		#endif
-		let whole = try await session.run(Wire.Command.GetEntry(entryId: entry, pictures: most)).entry
-		let blocks = whole["message"]?.member("content")?.items ?? []
-		return await cache.keep(blocks.filter { $0.member("type")?.text == "image" }.map { $0.member("data")?.text.flatMap { Data(base64Encoded: $0) } }, as: names)
+		return await cache.keep(try await ask(.picture(index, of: entry, in: session.pid, most: most), for: Drawn.self).data, as: name)
 	}
 
-	/// The picture in a file of the computer as it is now, as a file on this device.
+	/// The picture in a file of the computer as it is now.
 	public func picture(at path: String, most: Int) async throws -> URL? {
-		struct Picture: Decodable { var data: Data }
+		let (cache, name) = (fileCache.pictures, "\(path)/\(most).webp")
 		#if DEBUG
-			if let demo = demoPictures?(path)?.first { return await fileCache.keep([demo], as: ["\(path)/\(most).webp"]).first ?? nil }
+			if let demo = demoPictures?(path)?.first { return await cache.keep(demo, as: name) }
 		#endif
-		return await fileCache.keep([try await ask(.picture(path, most: most), for: Picture.self).data], as: ["\(path)/\(most).webp"]).first ?? nil
+		return await cache.keep(try await ask(.picture(path, most: most), for: Drawn.self).data, as: name)
 	}
-}
 
-extension JSONValue {
-	fileprivate func member(_ name: String) -> JSONValue? { if case .object(let members) = self { members[name] } else { nil } }
-	fileprivate var items: [JSONValue]? { if case .array(let items) = self { items } else { nil } }
-	fileprivate var text: String? { if case .string(let text) = self { text } else { nil } }
+	private struct Drawn: Decodable { var data: Data }
 }
 
 extension FileCache {
-	/// What is kept under these names, all of it or none.
-	@concurrent func pictures(_ names: [String]) async -> [URL]? { names.allSatisfy { facts(of: $0) != nil } ? names.map(url(of:)) : nil }
+	/// Previews and pictures shown large, apart from the files: those looked at longest ago go once there are many.
+	var pictures: FileCache { FileCache(folder: folder.appending(path: "pictures", directoryHint: .isDirectory)) }
 
-	@concurrent func keep(_ pictures: [Data?], as names: [String]) async -> [URL?] {
-		zip(pictures, names).map { data, name in
-			guard let data, let part = try? part() else { return nil }
-			defer { try? part.handle.close() }
-			guard (try? part.handle.write(contentsOf: data)) != nil else { return nil }
-			return try? publish(part.url, facts: FileFacts(size: Int64(data.count), mtime: 0), of: name)
+	/// The most the pictures of a computer take on this device.
+	static let picturesBytes = 200 << 20
+
+	@concurrent func picture(_ name: String) async -> URL? {
+		guard facts(of: name) != nil else { return nil }
+		let file = url(of: name)
+		// What is looked at now goes last. Its own time is that of its bytes, which tells a copy changed here.
+		try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: meta(of: file).path)
+		return file
+	}
+
+	@concurrent func keep(_ data: Data, as name: String) async -> URL? {
+		guard let part = try? part() else { return nil }
+		do {
+			try part.handle.write(contentsOf: data)
+			try part.handle.close()
+			let file = try publish(part.url, facts: FileFacts(size: Int64(data.count), mtime: 0), of: name)
+			trim(to: Self.picturesBytes)
+			return file
+		} catch {
+			try? part.handle.close()
+			try? FileManager.default.removeItem(at: part.url)
+			return nil
+		}
+	}
+
+	/// Lets go of what was looked at longest ago, until the rest takes at most `bytes`.
+	func trim(to bytes: Int) {
+		let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+		let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []
+		func facts(_ file: URL) -> (size: Int, time: Date) {
+			let values = try? file.resourceValues(forKeys: keys)
+			return (values?.fileSize ?? 0, values?.contentModificationDate ?? .distantPast)
+		}
+		let metas = files.filter { $0.pathExtension == "json" }.map { (meta: $0, file: $0.deletingPathExtension(), time: facts($0).time) }
+		var taken = metas.reduce(0) { $0 + facts($1.file).size }
+		guard taken > bytes else { return }
+		for old in metas.sorted(by: { $0.time < $1.time }) where taken > bytes {
+			taken -= facts(old.file).size
+			try? FileManager.default.removeItem(at: old.meta)
+			try? FileManager.default.removeItem(at: old.file)
 		}
 	}
 }

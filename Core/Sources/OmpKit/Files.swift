@@ -63,6 +63,8 @@ struct ListPiece: Decodable {
 public struct FileCache: Sendable {
 	let folder: URL
 
+	init(folder: URL) { self.folder = folder }
+
 	/// What is kept of the files of the computer the app knows as `copy`, by the machine the computer says it is, so that
 	/// another computer reached by the same name never shows them; where it says none, of this connection alone.
 	init(copy: String, machine: String?) {
@@ -104,7 +106,7 @@ public struct FileCache: Sendable {
 		return folder.appending(path: Self.hash(path) + "-" + (name.isEmpty ? "file" : name))
 	}
 
-	private func meta(of file: URL) -> URL { file.appendingPathExtension("json") }
+	func meta(of file: URL) -> URL { file.appendingPathExtension("json") }
 
 	/// The computer's facts of a copy, and the copy's own size and time as it was written here.
 	private struct Kept: Codable {

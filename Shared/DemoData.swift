@@ -48,7 +48,7 @@
 			let entries = [
 				asked, read(1, "plots/loss.png"), said("s1", "The jump is at step 400, where the rate drops. I compare it with the other runs."),
 				read(2, "plots/a.png"), read(3, "plots/b.png", images: 4), read(4, "plots/c.png"),
-				said("s2", "All of them jump there. With a floor of 0.02 it is gone:\\n\\n![The loss with a floor, by step](plots/floor.png)\\n\\nThe chart is in [floor.png](plots/floor.png), the schedule in [the paper](https://example.com/schedule)."),
+				said("s2", "All of them jump there. With a floor of 0.02 it is gone:\\n\\n![The loss with a floor, by step](/home/a/media/plots/floor.png)\\n\\nThe chart is in [floor.png](plots/floor.png), the schedule in [the paper](https://example.com/schedule)."),
 			]
 			remote.demo(features: remote.features.union(["pictures"]).sorted(), home: "/home/a")
 			remote.demoPictures = { name in

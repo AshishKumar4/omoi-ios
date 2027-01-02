@@ -8,12 +8,6 @@ struct PictureSource: Equatable {
 	let session: Session
 
 	static func == (a: Self, b: Self) -> Bool { a.remote === b.remote && a.session === b.session }
-
-	/// A path its texts name, in the folder the session works in.
-	@MainActor func whole(_ path: String) -> String? {
-		let row = remote.sessions.first { $0.pid == session.pid }
-		return remote.whole(path, in: row?.cwd ?? row?.project)
-	}
 }
 
 extension EnvironmentValues {
@@ -33,14 +27,13 @@ extension CGImage {
 	}
 }
 
-/// A picture of an entry: the `index`th of its `count`.
+/// A picture of an entry, by its place there.
 struct PictureInEntry: Hashable, Identifiable {
 	let entry: String
 	let index: Int
-	let count: Int
 	var id: Self { self }
 
-	static func all(of entry: String, count: Int) -> [Self] { (0..<count).map { Self(entry: entry, index: $0, count: count) } }
+	static func all(of entry: String, count: Int) -> [Self] { (0..<count).map { Self(entry: entry, index: $0) } }
 
 	/// Those the steps of a phase read, in order.
 	static func all(of steps: some Sequence<Step>) -> [Self] { steps.flatMap { step in step.result.map { all(of: $0, count: Int(step.images)) } ?? [] } }
@@ -51,14 +44,23 @@ struct PictureInEntry: Hashable, Identifiable {
 struct PictureRow: View {
 	let pictures: [PictureInEntry]
 	@Environment(\.pictures) private var source
+
+	var body: some View {
+		// A row used again for another conversation begins anew.
+		if let source, source.remote.showsPictures, !pictures.isEmpty { Previews(source: source, pictures: pictures).id(ObjectIdentifier(source.session)) }
+	}
+}
+
+private struct Previews: View {
+	let source: PictureSource
+	let pictures: [PictureInEntry]
 	@State private var shown: [PictureInEntry: CGImage] = [:]
-	/// Asked for and not to be had: gone from the computer, or no picture.
-	@State private var missing: Set<PictureInEntry> = []
-	@State private var problem: String?
+	/// Why one did not come.
+	@State private var problems: [PictureInEntry: String] = [:]
 	@State private var tries = 0
 	@State private var opened: PictureInEntry?
 
-	static let height: CGFloat = 104
+	private static let height: CGFloat = 104
 	private static let most = 4
 	/// Of the longer side: a wide one of this height, on a fine screen.
 	private static let pixels = 480
@@ -67,22 +69,22 @@ struct PictureRow: View {
 	private var previewed: [PictureInEntry] { pictures.suffix(Self.most) }
 
 	var body: some View {
-		if let source, source.remote.showsPictures, !pictures.isEmpty {
-			HStack(spacing: 8) {
-				if pictures.count > Self.most {
-					Button("+\(pictures.count - Self.most)") { opened = pictures[pictures.count - Self.most - 1] }.font(.text(14, .semibold)).foregroundStyle(Color.quiet).buttonStyle(.plain)
-						.accessibilityLabel("\(pictures.count - Self.most) earlier pictures")
-				}
-				ForEach(previewed) { picture in
-					Button { if problem == nil { opened = picture } else { tries += 1 } } label: { preview(picture) }.buttonStyle(.plain).accessibilityLabel("Picture")
-				}
+		HStack(spacing: 8) {
+			if pictures.count > Self.most {
+				Button("+\(pictures.count - Self.most)") { opened = pictures[pictures.count - Self.most - 1] }.font(.text(14, .semibold)).foregroundStyle(Color.quiet).buttonStyle(.plain)
+					.accessibilityLabel("\(pictures.count - Self.most) earlier pictures")
 			}
-			.frame(height: Self.height)
-			.help(problem.map { "It did not come: \($0) Click to try again." } ?? "")
-			.accessibilityIdentifier("pictures")
-			.task(id: Asked(pictures: previewed, tries: tries)) { await load(from: source) }
-			.sheet(item: $opened) { PicturePage(source: source, pictures: pictures, shown: $0) }
+			ForEach(previewed) { picture in
+				Button { if problems[picture] == nil { opened = picture } else { tries += 1 } } label: { preview(picture) }
+					.buttonStyle(.plain)
+					.help(problems[picture].map { "\($0). Click to try again." } ?? "")
+					.accessibilityLabel("Picture")
+			}
 		}
+		.frame(height: Self.height)
+		.accessibilityIdentifier("pictures")
+		.task(id: Asked(pictures: previewed, tries: tries)) { await load() }
+		.sheet(item: $opened) { PicturePage(source: source, pictures: pictures, shown: $0) }
 	}
 
 	private struct Asked: Equatable {
@@ -90,16 +92,18 @@ struct PictureRow: View {
 		let tries: Int
 	}
 
-	private func load(from source: PictureSource) async {
-		problem = nil
-		for (entry, wanted) in Dictionary(grouping: previewed.filter { shown[$0] == nil && !missing.contains($0) }, by: \.entry) {
+	private func load() async {
+		problems = [:]
+		for picture in previewed where shown[picture] == nil {
 			do {
-				let files = try await source.remote.pictures(of: entry, in: source.session, count: wanted[0].count, most: Self.pixels)
-				for picture in wanted {
-					let file = files.indices.contains(picture.index) ? files[picture.index] : nil
-					if let file, let drawn = await CGImage.drawn(file, pixels: Self.pixels) { shown[picture] = drawn } else { missing.insert(picture) }
-				}
-			} catch { if !Task.isCancelled { problem = error.localizedDescription } }
+				let file = try await source.remote.picture(picture.index, of: picture.entry, in: source.session, most: Self.pixels)
+				let drawn = if let file { await CGImage.drawn(file, pixels: Self.pixels) } else { CGImage?.none }
+				guard !Task.isCancelled else { return }
+				if let drawn { shown[picture] = drawn } else { problems[picture] = "It cannot be drawn" }
+			} catch {
+				guard !Task.isCancelled else { return }
+				problems[picture] = error.localizedDescription
+			}
 		}
 	}
 
@@ -109,7 +113,7 @@ struct PictureRow: View {
 			if let drawn = shown[picture] {
 				Image(decorative: drawn, scale: 1).resizable().scaledToFit().frame(maxWidth: 260)
 			} else {
-				Image(systemName: missing.contains(picture) ? "photo.badge.exclamationmark" : problem == nil ? "photo" : "arrow.clockwise")
+				Image(systemName: problems[picture] == nil ? "photo" : "photo.badge.exclamationmark")
 					.font(.system(size: 17)).foregroundStyle(Color.faint).frame(width: 150, height: Self.height).background(Color.card)
 			}
 		}
@@ -159,59 +163,76 @@ private struct PicturePage: View {
 		.task(id: shown) {
 			(file, problem) = (nil, nil)
 			do {
-				let files = try await source.remote.pictures(of: shown.entry, in: source.session, count: shown.count, most: 2000)
-				file = files.indices.contains(shown.index) ? files[shown.index] : nil
-				if file == nil { problem = "\(source.remote.name) does not have it any more." }
+				let came = try await source.remote.picture(shown.index, of: shown.entry, in: source.session, most: 2000)
+				// The next one is asked for already: this answer is not its.
+				guard !Task.isCancelled else { return }
+				(file, problem) = (came, came == nil ? "It could not be kept on this device." : nil)
 			} catch { if !Task.isCancelled { problem = error.localizedDescription } }
 		}
 	}
 }
 
-/// A picture in a file of the computer, where a reply shows one in its text; a click opens the file.
+/// A picture in a file of the computer, where a reply shows one in its text; a click opens the file. Only a whole path
+/// shows by itself: one of a folder is read where the session works now, which can be another place than it was then.
 struct FilePicture: View {
 	let path: String
 	let text: String
 	@Environment(\.pictures) private var source
 	@Environment(\.openURL) private var openURL
-	@State private var shown: CGImage?
-	@State private var problem: String?
-
-	private static let height: CGFloat = 280
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 6) {
-			if let source, source.remote.showsPictures, problem == nil {
-				let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-				Button { open() } label: {
-					Group {
-						if let shown {
-							Image(decorative: shown, scale: 1).resizable().scaledToFit()
-						} else {
-							Image(systemName: "photo").font(.system(size: 20)).foregroundStyle(Color.faint).frame(width: 320).frame(maxHeight: .infinity).background(Color.card)
-						}
-					}
-					.clipShape(shape)
-					.overlay { shape.strokeBorder(Color.hair, lineWidth: 1) }
-				}
-				.buttonStyle(.plain)
-				.frame(maxWidth: .infinity, maxHeight: Self.height, alignment: .leading)
-				.frame(height: Self.height)
-				.accessibilityLabel(text.isEmpty ? "Picture" : text)
-				.task(id: path) {
-					do {
-						guard let whole = source.whole(path) else { return problem = "Its folder is not known." }
-						shown = if let file = try await source.remote.picture(at: whole, most: 1200) { await CGImage.drawn(file, pixels: 1200) } else { nil }
-						if shown == nil { problem = "It cannot be drawn." }
-					} catch { if !Task.isCancelled { problem = error.localizedDescription } }
-				}
+			if let source, source.remote.showsPictures, path.hasPrefix("/") || path.hasPrefix("~/") {
+				Button { open() } label: { FileDrawing(remote: source.remote, path: path) }
+					.buttonStyle(.plain)
+					.accessibilityLabel(text.isEmpty ? "Picture" : text)
+					.id("\(ObjectIdentifier(source.remote).hashValue)/\(path)")
 			}
 			Button { open() } label: {
 				Label(text.isEmpty ? fileNameOf(path: path) : text, systemImage: "photo").font(.text(13)).foregroundStyle(Color.quiet)
 			}
 			.buttonStyle(.plain)
-			.help(problem ?? path)
+			.help(path)
 		}
 	}
 
 	private func open() { if let url = FileLink(path: path).url { openURL(url) } }
+}
+
+private struct FileDrawing: View {
+	let remote: Remote
+	let path: String
+	@State private var drawn: CGImage?
+	@State private var problem: String?
+
+	private static let pixels = 1200
+
+	var body: some View {
+		let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+		Group {
+			if let drawn {
+				Image(decorative: drawn, scale: 1).resizable().scaledToFit()
+			} else {
+				VStack(spacing: 8) {
+					Image(systemName: problem == nil ? "photo" : "photo.badge.exclamationmark").font(.system(size: 20))
+					if let problem { Text(problem).font(.text(12.5)) }
+				}
+				.foregroundStyle(Color.faint).frame(width: 320).frame(maxHeight: .infinity).background(Color.card)
+			}
+		}
+		.clipShape(shape)
+		.overlay { shape.strokeBorder(Color.hair, lineWidth: 1) }
+		.contentShape(shape)
+		// As high from the start as with the picture, which takes what it needs of it.
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.frame(height: 280)
+		.task {
+			do {
+				let file = if let whole = remote.whole(path, in: nil) { try await remote.picture(at: whole, most: Self.pixels) } else { URL?.none }
+				let picture = if let file { await CGImage.drawn(file, pixels: Self.pixels) } else { CGImage?.none }
+				guard !Task.isCancelled else { return }
+				(drawn, problem) = (picture, picture == nil ? "It cannot be drawn" : nil)
+			} catch { if !Task.isCancelled { problem = error.localizedDescription } }
+		}
+	}
 }
