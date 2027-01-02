@@ -13,6 +13,8 @@ struct TableView: View {
 		@Environment(\.row) private var row
 	#else
 		@State private var room = Self.usualRoom
+		/// Formulas are drawn on its pixels.
+		@Environment(\.displayScale) private var displayScale
 	#endif
 	@Environment(\.dynamicTypeSize) private var textSize
 
@@ -78,10 +80,22 @@ struct TableView: View {
 			for (column, cell) in row.enumerated() {
 				// Code is set in a wider face.
 				let stretch = cell.contains("`") ? 1.14 : 1.03
-				let lines = String(MarkdownView.inline(cell).characters).split(whereSeparator: \.isNewline)
-				whole[column] = max(whole[column], (lines.map(width).max() ?? 0) * stretch)
-				let word = lines.flatMap { $0.split(whereSeparator: { " /_-.,".contains($0) }) }.map(width).max() ?? 0
-				least[column] = max(least[column], min(word * stretch + 5, 130))
+				// A formula is as wide as it is drawn, and breaks nowhere.
+				let styled = MarkdownView.inline(cell)
+				var (lines, drawn): ([Substring], CGFloat) = ([], 0)
+				var words: [CGFloat] = []
+				for run in styled.runs {
+					if let written = run[FormulaKey.self], let formula = Formula.of(written.tex, display: false) {
+						let wide = formula.width * (size - 2) * look
+						drawn += wide
+						words.append(wide)
+					} else {
+						lines += String(styled[run.range].characters).split(whereSeparator: \.isNewline)
+					}
+				}
+				whole[column] = max(whole[column], (lines.map(width).max() ?? 0) * stretch + drawn)
+				let word = lines.flatMap { $0.split(whereSeparator: { " /_-.,".contains($0) }) }.map { width($0) * stretch }.max() ?? 0
+				least[column] = max(least[column], min(max(word, words.max() ?? 0) + 5, 130))
 			}
 		}
 		return Widths(whole: whole, least: least)
@@ -230,8 +244,13 @@ struct TableView: View {
 			.overlay(alignment: .top) { if index > 1 { Rectangle().fill(Color.hair).frame(height: 0.7) } }
 		}
 
+		/// A cell's words, `size` points high before the owner's choice of size, formulas drawn.
+		private func words(_ text: String, codeSize: CGFloat, size: CGFloat) -> Text {
+			MarkdownView.words(MarkdownView.inline(text, codeSize: codeSize), size: size * Look.shared.size, scale: displayScale)
+		}
+
 		private func cell(_ text: String, isHead: Bool, isOneLine: Bool, isRight: Bool) -> some View {
-			Text(MarkdownView.inline(text, codeSize: size - 3.5)).font(.text(size - 2, isHead ? .semibold : .regular)).lineSpacing(2.5).foregroundStyle(isHead ? Color.of(.yellow) : .ink)
+			words(text, codeSize: size - 3.5, size: size - 2).font(.text(size - 2, isHead ? .semibold : .regular)).lineSpacing(2.5).foregroundStyle(isHead ? Color.of(.yellow) : .ink)
 				.fixedSize(horizontal: false, vertical: true)
 				.lineLimit(isOneLine ? 1 : nil)
 				.multilineTextAlignment(isRight ? .trailing : .leading)
@@ -256,7 +275,7 @@ struct TableView: View {
 		// MARK: List
 
 		private func entry(_ name: String, _ value: String) -> some View {
-			Text("\(Text(MarkdownView.inline(name, codeSize: size - 4)).font(.text(size - 3.5, .semibold)).foregroundStyle(Color.of(.yellow)))  \(Text(MarkdownView.inline(value, codeSize: size - 3.5)))")
+			Text("\(words(name, codeSize: size - 4, size: size - 3.5).font(.text(size - 3.5, .semibold)).foregroundStyle(Color.of(.yellow)))  \(words(value, codeSize: size - 3.5, size: size - 2))")
 				.font(.text(size - 2)).lineSpacing(3).foregroundStyle(Color.ink)
 		}
 
@@ -264,7 +283,7 @@ struct TableView: View {
 			VStack(alignment: .leading, spacing: 0) {
 				ForEach(Array(rows.dropFirst().enumerated()), id: \.offset) { index, row in
 					VStack(alignment: .leading, spacing: 5) {
-						if let first = row.first, !first.isEmpty { Text(MarkdownView.inline(first, codeSize: size - 2.5)).font(.text(size - 1, .bold)).foregroundStyle(Color.ink) }
+						if let first = row.first, !first.isEmpty { words(first, codeSize: size - 2.5, size: size - 1).font(.text(size - 1, .bold)).foregroundStyle(Color.ink) }
 						ForEach(Array(row.enumerated().dropFirst()), id: \.offset) { column, value in
 							if !value.isEmpty { entry(column < rows[0].count ? rows[0][column] : "", value) }
 						}
