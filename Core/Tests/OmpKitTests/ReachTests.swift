@@ -344,11 +344,11 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 /// reached once it is back, in the same round or a later one, over a good line or a slow one. So too where the tries wait
 /// for the app's network first, which starts anew meanwhile. Through a long silence the user hears that it is out of reach.
 @Test(arguments: [0.5, 2.7, 5.6], [(0.14, 0.0), (0.14, 2.0), (0.9, 0.0)]) @MainActor func aLineThatComesBackIsFound(after silence: Double, over line: (greeting: Double, setup: Double)) async throws {
-	let first = HandLink(first: [ready, list])
 	/// When the line fell silent.
 	let silent = Mutex<ContinuousClock.Instant?>(nil)
-	/// The links greeted since: each try has its own, as several can come through at once.
+	/// The links that were greeted: each try has its own, as several can come through at once. Only one is ever proved.
 	let links = Mutex<[HandLink]>([])
+	let proved = { @Sendable in links.withLock { $0.filter(\.wasOpened) } }
 	let connection = Connection(watching: [], racing: Connection.racing.map { $0 / 10 }, patience: .seconds(3)) { _, end in
 		let (since, now) = (silent.withLock { $0 }, ContinuousClock.now)
 		var greeted = now + .seconds(line.greeting)
@@ -359,7 +359,6 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 		}
 		try await Task.sleep(until: min(greeted, end))
 		guard greeted < end else { throw LinkError.late }
-		if since == nil { return first }
 		let link = HandLink(first: [ready, list])
 		links.withLock { $0.append(link) }
 		return link
@@ -367,14 +366,13 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	let remote = Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: connection)
 	await remote.start()
 	try await until("online") { remote.isCurrent }
+	#expect(proved().count == 1)
 	silent.withLock { $0 = .now }
-	first.close()
+	proved().first?.close()
 	if silence > 5 {
 		try await until("told") { remote.problem != nil }
-		#expect(links.withLock { $0.isEmpty })
+		#expect(proved().count == 1)
 	}
-	try await until("online after the silence") { links.withLock { $0.contains(where: \.wasOpened) } && remote.isCurrent }
-	// One is proved; the others that came through are closed before they prove anything.
-	#expect(links.withLock { $0.filter(\.wasOpened).count } == 1)
+	try await until("online after the silence") { proved().count == 2 && remote.isCurrent }
 	await remote.forget()
 }
