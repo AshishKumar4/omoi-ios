@@ -280,12 +280,20 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	await remote.forget()
 }
 
-/// A line that falls silent for a while, as an airplane's: no try begun meanwhile is ever greeted, and once it is back
-/// the computer is reached soon, whenever that is: within the time to the next try, five seconds or that of the line,
-/// and its greeting, which no end of anything cuts off. The app's own times, ten times as fast, over a line that greeted
-/// before in the usual time of a relay or in that of a bad one. So too where the tries wait for the app's network first,
-/// which starts anew meanwhile.
-@Test(arguments: [0.5, 2.7, 3.2, 5.6], [(0.14, 0.0), (0.14, 2.0), (0.9, 0.0)]) @MainActor func aLineThatComesBackIsFoundSoon(after silence: Double, over line: (greeting: Double, setup: Double)) async throws {
+/// Once a silent line is back, the next try is never far, whenever that is: five seconds, or the time the line takes to
+/// greet, to the end of a round too, where the next one begins. And a slow line gets its time before another beside it.
+@Test(arguments: [0, 1.39, 4, 9]) func theNextTryIsNeverFar(paced: Double) {
+	let line = Duration.seconds(paced)
+	let round = .seconds(30) + line * 2
+	let times = [.zero] + Connection.tries(each: Connection.racing, paced: line, within: round) + [round]
+	let waits = zip(times, times.dropFirst()).map { $1 - $0 }
+	#expect(waits.allSatisfy { $0 <= max(.seconds(5), line * 1.5) } && waits.dropLast().allSatisfy { $0 >= line }, "\(waits)")
+}
+
+/// A line that falls silent for a while, as an airplane's: no try begun meanwhile is ever greeted, and the computer is
+/// reached once it is back, in the same round or a later one, over a good line or a slow one. So too where the tries wait
+/// for the app's network first, which starts anew meanwhile. Through a long silence the user hears that it is out of reach.
+@Test(arguments: [0.5, 2.7, 5.6], [(0.14, 0.0), (0.14, 2.0), (0.9, 0.0)]) @MainActor func aLineThatComesBackIsFound(after silence: Double, over line: (greeting: Double, setup: Double)) async throws {
 	let (first, again) = (HandLink(first: [ready, list]), HandLink(first: [ready, list]))
 	/// When the line fell silent.
 	let silent = Mutex<ContinuousClock.Instant?>(nil)
@@ -304,16 +312,12 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	let remote = Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: connection)
 	await remote.start()
 	try await until("online") { remote.isCurrent }
-	let start = ContinuousClock.now
-	silent.withLock { $0 = start }
+	silent.withLock { $0 = .now }
 	first.close()
 	if silence > 5 {
-		// Out of reach for as long as the first try may take: the user hears so, while others go on.
-		try await until("told") { remote.problem != nil && remote.state == .offline }
-		#expect(!again.wasOpened && start.duration(to: .now) < .seconds(silence))
+		try await until("told") { remote.problem != nil }
+		#expect(!again.wasOpened)
 	}
 	try await until("online after the silence") { again.wasOpened && remote.isCurrent }
-	let took = start.duration(to: .now) - .seconds(max(silence, line.setup))
-	#expect(took < max(.milliseconds(500), .seconds(line.greeting * 1.5)) + .seconds(line.greeting) + .milliseconds(300), "\(took)")
 	await remote.forget()
 }

@@ -113,6 +113,8 @@ struct PairedLink: Link {
 	/// A socket to the PC, as far as its greeting: before anything proves itself, since the PC lets a newer connection of
 	/// this phone replace the older one.
 	static func reach(_ pc: PairedPC, key: any DeviceKey, configuration: URLSessionConfiguration, until end: ContinuousClock.Instant) async throws -> PairedLink {
+		// The app's network took all of its time, as while the user signed in.
+		guard ContinuousClock.now < end else { throw LinkError.late }
 		let socket = try Socket(pc.endpoint, configuration: configuration)
 		do {
 			let greeting = try await withTaskCancellationHandler { try await Greeting.first(from: socket, patience: ContinuousClock.now.duration(to: end)) } onCancel: { socket.close() }
