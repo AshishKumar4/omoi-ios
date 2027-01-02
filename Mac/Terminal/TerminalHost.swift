@@ -207,7 +207,6 @@ final class TerminalWindowView: NSView {
 		room.frame = bounds.insetBy(dx: Self.padding.width, dy: Self.padding.height)
 		guard let cell = panes.values.first?.view.cell else { return }
 		let fit = ScreenView.fitting(room.bounds.size, cell: cell)
-		for entry in panes.values { entry.screen.hasRoom(columns: fit.columns, rows: fit.rows) }
 		// The pane with the keyboard gives the window its size; the others only look.
 		for entry in panes.values where entry.screen.view == nil && entry.screen.ended == nil { entry.screen.open(columns: fit.columns, rows: fit.rows) }
 		if let sizing, let screen = panes[sizing]?.screen, screen.sizes { screen.resize(columns: fit.columns, rows: fit.rows) }
@@ -223,6 +222,9 @@ final class TerminalWindowView: NSView {
 			// One alone fills the room to its edges, also past the last whole cell.
 			if id == alone { frame.size = CGSize(width: max(frame.width, room.bounds.width), height: max(frame.height, room.bounds.height)) }
 			entry.view.frame = frame
+			// Its own cells, as wide as they are together, are whole ones but for a rounding.
+			let seen = ScreenView.fitting(frame.intersection(room.bounds).insetBy(dx: -0.25, dy: -0.25).size, cell: cell)
+			entry.screen.hasRoom(columns: seen.columns, rows: seen.rows)
 		}
 		placeEdge()
 		report()

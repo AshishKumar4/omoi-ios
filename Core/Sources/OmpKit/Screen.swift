@@ -206,11 +206,11 @@ public final class Screen {
 		onChange?(Change(all: true))
 	}
 
-	/// The view has this much room now: a picture from before that it does not hold whole is gone. What was typed at it is for
-	/// what stood there all the same.
+	/// The view has this much room now: a picture from before that it does not hold whole is gone. What is typed until the
+	/// program shows itself is for what stood there all the same.
 	public func hasRoom(columns: Int, rows: Int) {
 		guard let before, before.columns > columns || before.rows > rows else { return }
-		(self.before, left) = (nil, kept.isEmpty ? nil : left)
+		self.before = nil
 		onChange?(Change(all: true))
 	}
 

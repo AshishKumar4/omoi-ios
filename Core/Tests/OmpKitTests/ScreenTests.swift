@@ -382,13 +382,13 @@ import Testing
 		let shrinks = Screen(pane, in: remote, sizes: false)
 		shrinks.open(columns: 40, rows: 2)
 		#expect(shrinks.before != nil || !arrives)
-		// What was typed at it before is for what stood there all the same.
-		let sent = link.count(with: "input")
-		#expect(shrinks.send([.text("secret"), .key("Enter")]))
 		shrinks.hasRoom(columns: 40, rows: 1)
 		#expect(shrinks.before == nil)
-		try show("a shell", 40, in: shrinks)
-		#expect(shrinks.lost == (arrives ? 1 : shrinks.lost) && link.count(with: "input") == sent + (shrinks.lost == 0 ? 1 : 0))
+		// What is typed until the program shows itself is for what stood there all the same.
+		#expect(shrinks.send([.text("secret"), .key("Enter")]))
+		let (sent, lost) = (link.count(with: "input"), shrinks.lost)
+		try show("another question", 40, in: shrinks)
+		if arrives { #expect(shrinks.lost == lost + 1 && link.count(with: "input") == sent) }
 		shrinks.close()
 		remote.pictures = []
 	}
