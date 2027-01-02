@@ -108,10 +108,14 @@ public actor Connection {
 
 	public nonisolated let events: AsyncStream<Event>
 	private let emit: AsyncStream<Event>.Continuation
-	/// Makes a try, given the tries in a row that got no greeting before it, and how long its greeting may take.
-	private let opening: @Sendable (_ misses: Int, _ patience: Duration) async throws -> any Link
-	/// After each of these without a greeting, one more try starts beside the ones before.
+	/// Makes a try, given the tries in a row that got no greeting before it, and until when it may be greeted, whatever it
+	/// has to do first.
+	private let opening: @Sendable (_ misses: Int, _ end: ContinuousClock.Instant) async throws -> any Link
+	/// After each of these in turn without a greeting, one more try starts beside the ones before; after the last one
+	/// again and again. None: one try at a time.
 	private let racing: [Duration]
+	/// How long the greeting of a try may take, on a line whose usual time is not known.
+	private let patience: Duration
 	private let watches: Watch
 	private var link: (any Link)?
 	/// Since when the link is live.
@@ -178,21 +182,38 @@ public actor Connection {
 		self.init(watching: watches, racing: []) { _, _ in try await opening() }
 	}
 
-	init(watching watches: Watch, racing: [Duration], opening: @escaping @Sendable (_ misses: Int, _ patience: Duration) async throws -> any Link) {
+	init(watching watches: Watch, racing: [Duration], patience: Duration = .seconds(30), opening: @escaping @Sendable (_ misses: Int, _ end: ContinuousClock.Instant) async throws -> any Link) {
 		self.watches = watches
 		self.racing = racing
+		self.patience = patience
 		self.opening = opening
 		(events, emit) = AsyncStream.makeStream()
 	}
 
 	/// A paired PC over its TLS WebSocket. A try whose greeting has not come after 1.2 s (about seven in ten that come
-	/// at all come by then, over the relay) gets a second beside it, one whose has not after 3.5 s a third, and more
-	/// after 8 and 24 s, by when the app's network may have to mend its way: measured returns waited 1 s, 5 s and 10 s and
-	/// more on a path that a new try finds working.
+	/// at all come by then, over the relay) gets a second beside it, one whose has not after 3.5 s a third, and so on
+	/// (`racing`): measured returns waited 1 s, 5 s and 10 s and more on a path that a new try finds working.
 	public init(to pc: PairedPC, key: any DeviceKey, network: @escaping NetworkPath = { _ in .ephemeral }) {
-		self.init(watching: [.route, .silence], racing: [.milliseconds(1200), .milliseconds(3500), .seconds(8), .seconds(24)]) { misses, patience in
-			try await PairedLink.reach(pc, key: key, configuration: try await network(misses), patience: patience)
+		self.init(watching: [.route, .silence], racing: Self.racing) { misses, end in
+			try await PairedLink.reach(pc, key: key, configuration: try await network(misses), until: end)
 		}
+	}
+
+	/// How long after the one before it a try begins. A line that fell silent, as an airplane's, answers none of those begun
+	/// meanwhile for a while after it is back: the next one is never more than some five seconds away, or the time the
+	/// line takes to greet.
+	static let racing: [Duration] = [.milliseconds(1200), .milliseconds(2300), .milliseconds(4500), .seconds(5)]
+
+	/// When the tries of a round begin after its first, on a line that greets in `paced`: each gets that time before the
+	/// next one, since on a slow line a try beside another only costs.
+	private func tries(paced: Duration, within patience: Duration) -> [Duration] {
+		guard let last = racing.last else { return [] }
+		var (at, times) = (max(racing[0], paced * 1.5), [Duration]())
+		while at < patience {
+			times.append(at)
+			at += max(times.count < racing.count ? racing[times.count] : last, paced)
+		}
+		return times
 	}
 
 	public func start() {
@@ -364,6 +385,7 @@ public actor Connection {
 	private func run() async {
 		while !Task.isCancelled {
 			set(.connecting)
+			let began = ContinuousClock.now
 			do {
 				try await connect()
 				try await receive()
@@ -387,10 +409,12 @@ public actor Connection {
 			if Task.isCancelled { return }
 			set(.offline)
 			failures += 1
-			// The first try again goes at once: a link that was live, or a check that found it dead, wants it back now. A
-			// line that comes and goes, as an airplane's, is never waited for longer than a few seconds once it is there.
-			let delay = failures < 2 ? 0 : min(0.25 * pow(2, Double(failures - 2)), 5)
-			pause = Task { try? await Task.sleep(for: .seconds(delay)) }
+			// The first try again goes at once: a link that was live, or a check that found it dead, wants it back now. Where
+			// nothing answers, as on an airplane's line that comes and goes, it is never longer than a few seconds from one
+			// try to the next, and those that took their time have waited already. A PC that answers and lets nobody in, as
+			// while this Mac is locked, is asked less often.
+			let delay = failures < 2 ? 0 : min(0.25 * pow(2, Double(failures - 2)), misses > 0 ? 5 : 15)
+			pause = Task { try? await Task.sleep(until: began + .seconds(delay)) }
 			await pause?.value
 		}
 	}
@@ -464,8 +488,9 @@ public actor Connection {
 	private func reach(counting: Bool) async throws -> any Link {
 		let (opening, before, start, paced) = (opening, misses, ContinuousClock.now, greetedIn)
 		// Its greeting gets twice the line's usual time more than any line's 30 s: on a plane one in five connections took
-		// 9 s before the first word of TLS, and those given up after 12 s began it all again.
-		let patience = Duration.seconds(30) + (paced ?? .zero) * 2
+		// 9 s before the first word of TLS, and those given up after 12 s began it all again. All tries end with the first
+		// one's time, and others begin: waiting for the last one's left half a minute without a new one.
+		let patience = patience + (paced ?? .zero) * 2
 		enum Try: Sendable {
 			case greeted(any Link, number: Int)
 			/// Nothing yet after a time of `racing`.
@@ -475,12 +500,10 @@ public actor Connection {
 		return try await withThrowingTaskGroup(of: Try.self) { group in
 			func begin(_ number: Int) {
 				LinkLog.note("link try n=\(number) misses=\(before + number)")
-				group.addTask { .greeted(try await opening(before + number, patience), number: number) }
+				group.addTask { .greeted(try await opening(before + number, start + patience), number: number) }
 			}
 			begin(0)
-			// A line that greets slowly gets its time before a try beside it: on a slow one a second try only costs.
-			for (n, after) in racing.enumerated() {
-				let wait = max(after, (paced ?? .zero) * (1.5 + Double(n)))
+			for wait in tries(paced: paced ?? .zero, within: patience) {
 				group.addTask {
 					do { try await Task.sleep(until: start + wait) } catch { return .over }
 					return .due

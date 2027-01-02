@@ -279,3 +279,38 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	await hanging.value
 	await remote.forget()
 }
+
+/// A line that falls silent for a while, as an airplane's: no try begun meanwhile is ever greeted, and once it is back
+/// the next one is never far, whenever that is. The app's own times, ten times as fast, over a line that greeted before
+/// in the usual time of a relay or in that of a bad one: at most five seconds between two tries, or the line's own time.
+/// So too where the tries wait for the app's network first, which starts anew meanwhile.
+@Test(arguments: [0.5, 2.7, 3.2, 5.6], [(0.14, 0.0), (0.14, 2.0), (0.9, 0.0)]) @MainActor func aLineThatComesBackIsFoundSoon(after silence: Double, over line: (greeting: Double, setup: Double)) async throws {
+	let (first, again) = (HandLink(first: [ready, list]), HandLink(first: [ready, list]))
+	/// When the line fell silent, and the tries begun since.
+	let state = Mutex<(silent: ContinuousClock.Instant?, begun: [Duration])>((nil, []))
+	let connection = Connection(watching: [], racing: Connection.racing.map { $0 / 10 }, patience: .seconds(3)) { _, end in
+		let since = state.withLock { state in
+			let since = state.silent?.duration(to: .now)
+			if let since { state.begun.append(since) }
+			return since
+		}
+		if let since, since < .seconds(line.setup) { try await Task.sleep(for: .seconds(line.setup) - since) }
+		if let since, since < .seconds(silence) {
+			try await Task.sleep(until: end)
+			throw LinkError.unreachable("no greeting")
+		}
+		try await Task.sleep(for: .seconds(line.greeting))
+		return since == nil ? first : again
+	}
+	let remote = Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: connection)
+	await remote.start()
+	try await until("online") { remote.isCurrent }
+	state.withLock { $0.silent = .now }
+	first.close()
+	try await until("online after the silence") { again.wasOpened && remote.isCurrent }
+	let begun = state.withLock { $0.begun }
+	let longest = zip(begun, begun.dropFirst()).map { $1 - $0 }.max() ?? .zero
+	// The first of a round after another gets half as much time again.
+	#expect(longest < max(.milliseconds(500), .seconds(line.greeting * 1.5)) + .milliseconds(250), "\(begun)")
+	await remote.forget()
+}

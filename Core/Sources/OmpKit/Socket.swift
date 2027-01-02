@@ -112,10 +112,10 @@ struct PairedLink: Link {
 
 	/// A socket to the PC, as far as its greeting: before anything proves itself, since the PC lets a newer connection of
 	/// this phone replace the older one.
-	static func reach(_ pc: PairedPC, key: any DeviceKey, configuration: URLSessionConfiguration, patience: Duration) async throws -> PairedLink {
+	static func reach(_ pc: PairedPC, key: any DeviceKey, configuration: URLSessionConfiguration, until end: ContinuousClock.Instant) async throws -> PairedLink {
 		let socket = try Socket(pc.endpoint, configuration: configuration)
 		do {
-			let greeting = try await withTaskCancellationHandler { try await Greeting.first(from: socket, patience: patience) } onCancel: { socket.close() }
+			let greeting = try await withTaskCancellationHandler { try await Greeting.first(from: socket, patience: ContinuousClock.now.duration(to: end)) } onCancel: { socket.close() }
 			guard let nonce = greeting.nonce else { throw LinkError.protocolMismatch }
 			return PairedLink(pc: pc, key: key, socket: socket, nonce: nonce)
 		} catch {
