@@ -432,11 +432,12 @@ public actor Connection {
 		}
 		let reached = try await withTaskCancellationHandler { try await reaching.value } onCancel: { reaching.cancel() }
 		let link = reached.link
-		misses = 0
-		if Task.isCancelled {
+		// Let go meanwhile, as one over the network the phone left: nothing is proved over it.
+		if reaching.isCancelled || Task.isCancelled {
 			link.close()
 			throw CancellationError()
 		}
+		misses = 0
 		// The system waits a minute for a network that takes nothing any more.
 		let limit = Task {
 			try await Task.sleep(for: Self.openingLimit)
@@ -543,7 +544,11 @@ public actor Connection {
 				}
 			}
 			// Given up, as for another route: what it missed tells nothing of the one after it.
-			if counting, !Task.isCancelled { misses = greeted == nil ? before + started : 0 }
+			if Task.isCancelled {
+				greeted?.close()
+				throw CancellationError()
+			}
+			if counting { misses = greeted == nil ? before + started : 0 }
 			guard let greeted else { throw failure ?? CancellationError() }
 			return greeted
 		}

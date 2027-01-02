@@ -280,6 +280,38 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	await remote.forget()
 }
 
+/// The phone takes another way just as a try over the old one was greeted, while a second beside it still ends: nothing
+/// is proved over the old way.
+@Test @MainActor func oneGreetedOverTheWayBeforeIsNotTaken() async throws {
+	let (old, new) = (HandLink(first: [ready, list]), HandLink(first: [ready, list]))
+	let state = Mutex<(begun: Int, isGreeted: Bool, isLeft: Bool)>((0, false, false))
+	let connection = Connection(watching: [], racing: [.milliseconds(50)]) { _, _ in
+		let number = state.withLock { state in
+			state.begun += 1
+			return state.begun
+		}
+		switch number {
+		case 1:
+			while state.withLock({ $0.begun }) < 2 { try await Task.sleep(for: .milliseconds(5)) }
+			state.withLock { $0.isGreeted = true }
+			return old
+		case 2:
+			// Ends a while after it was given up, as a socket does.
+			await Task.detached { while !state.withLock({ $0.isLeft }) { try? await Task.sleep(for: .milliseconds(5)) } }.value
+			throw LinkError.late
+		default: return new
+		}
+	}
+	let remote = Remote(name: "test", copy: "reach-\(UUID().uuidString)", connection: connection)
+	await remote.start()
+	try await until("the first greeted") { state.withLock { $0.isGreeted } }
+	await connection.check(within: 1, isNewRoute: true)
+	state.withLock { $0.isLeft = true }
+	try await until("online over the new way") { new.wasOpened && remote.isCurrent }
+	#expect(old.isClosed && !old.wasOpened)
+	await remote.forget()
+}
+
 /// Once a silent line is back, the next try is never far, whenever that is: five seconds, or the time the line takes to
 /// greet, to the end of a round too, where the next one begins. And a slow line gets its time before another beside it.
 @Test(arguments: [0, 1.39, 4, 9]) func theNextTryIsNeverFar(paced: Double) {
