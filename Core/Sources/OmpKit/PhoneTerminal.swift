@@ -62,7 +62,7 @@ import Observation
 		choice.update(terminal, first: first ?? terminal.activePane?.id ?? "")
 		guard let pane, screen?.pane.id != pane.id else { return false }
 		screen?.close()
-		screen = Screen(pane, in: remote, sizes: startedHere, follows: true)
+		screen = Screen.of(pane, in: remote, sizes: startedHere, follows: true)
 		madeFor = pane.id
 		return true
 	}

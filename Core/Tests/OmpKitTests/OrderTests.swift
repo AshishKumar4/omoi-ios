@@ -103,6 +103,11 @@ final class HandLink: Link, Sendable {
 		state.withLock { $0.sent }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.filter { $0["op"] as? String == op }
 	}
 
+	/// How many frames with this field were sent.
+	func count(with key: String) -> Int {
+		state.withLock { $0.sent }.count { (try? JSONSerialization.jsonObject(with: $0) as? [String: Any])?[key] != nil }
+	}
+
 	/// What was sent to the sessions as messages.
 	var prompts: [String] { sessionFrames.filter { $0["type"] as? String == "prompt" }.compactMap { $0["message"] as? String } }
 

@@ -121,14 +121,16 @@ public final class Screen {
 		fileprivate var isOfThis: Bool
 	}
 
-	/// The line of the cursor as it reads, and the cursor in it.
+	/// The line of the cursor as it reads up to it: what stands behind it, as a hint, can change.
 	fileprivate struct Place: Equatable {
 		var text: String
 		var column: Int
 		var isAlternate: Bool
 	}
 	/// What is typed, shown at the cursor before the computer's answer has it: the shared core's rule.
-	private let echo = TypedAhead()
+	private var echo = TypedAhead()
+	/// How much was typed in this opening: the number of the last input.
+	private var typed: UInt64 = 0
 	/// Looks again once a guess the computer never answered is over.
 	private var looksAgain: Task<Void, Never>?
 	/// Frames of this view go out one after another, in the order they were made.
@@ -142,12 +144,25 @@ public final class Screen {
 		self.follows = follows
 	}
 
+	/// The screen of a pane that is about to be opened: as the user left it, if that is not long ago.
+	public static func of(_ pane: Terminal.Pane, in remote: Remote, sizes: Bool, follows: Bool = false) -> Screen {
+		guard let index = remote.leftScreens.lastIndex(where: { $0.pane.named == pane.named && $0.follows == follows }) else {
+			return Screen(pane, in: remote, sizes: sizes, follows: follows)
+		}
+		let screen = remote.leftScreens.remove(at: index)
+		(screen.pane, screen.sizes) = (pane, sizes)
+		return screen
+	}
+
 	/// Shows the pane at this size; with `sizes`, the window takes it.
 	public func open(columns: Int, rows: Int) {
 		if hasShown { left = place }
 		wanted = (columns, rows)
 		shut()
 		Self.made += 1
+		// The numbers begin again, and what was on its way may never have arrived.
+		typed = 0
+		echo.clear()
 		let view = "v\(Self.made)"
 		self.view = view
 		(ended, hasShown) = (nil, false)
@@ -161,7 +176,7 @@ public final class Screen {
 		if let pane {
 			if pane.named != self.pane.named {
 				dropKept()
-				(left, hasShown) = (nil, false)
+				(left, hasShown, echo) = (nil, false, TypedAhead())
 			}
 			self.pane = pane
 		}
@@ -196,7 +211,6 @@ public final class Screen {
 	@discardableResult public func send(_ input: [ScreenInput]) -> Bool {
 		guard isOpen, !input.isEmpty else { return false }
 		if takesInput {
-			guess(input)
 			go(input)
 			return true
 		}
@@ -213,7 +227,7 @@ public final class Screen {
 	var clock: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
 
 	/// What shows over the screen: what was typed and is still on its way.
-	public var ahead: AheadText? { echo.ahead(nowMs: clock()) }
+	public var ahead: AheadText? { echo.ahead() }
 
 	/// The cursor as the user sees it: behind what they typed.
 	public var shownCursor: ScreenStep.Cursor? {
@@ -222,28 +236,28 @@ public final class Screen {
 		return cursor
 	}
 
-	/// The cursor, and the line what is typed goes into.
+	/// The cursor, and the line it stands in.
 	private var seen: SeenLine? {
 		guard let cursor, columns > 0 else { return nil }
 		let line = top + cursor.y
-		return SeenLine(line: Int64(line), column: UInt32(max(0, cursor.x)), isVisible: cursor.visible, columns: UInt32(columns), cells: cells(echo.line().map(Int.init) ?? line, concealed: "\u{FFFC}"))
+		return SeenLine(line: Int64(line), column: UInt32(max(0, cursor.x)), isVisible: cursor.visible, columns: UInt32(columns), cells: cells(line, concealed: "\u{FFFC}"))
 	}
 
-	private func guess(_ input: [ScreenInput]) {
+	/// Shows `input`, the one of number `typed`, before the computer's answer, where it is known what comes of it.
+	private func show(_ input: [ScreenInput]) {
 		let (now, before) = (clock(), ahead)
 		for item in input {
-			guard let seen else { return }
 			switch item {
-			case .text(let text): echo.typed(text: text, seen: seen, nowMs: now)
-			case .key("BSpace"): echo.erased(seen: seen, nowMs: now)
+			case .text(let text): echo.typed(number: typed, text: text, nowMs: now)
+			case .key("BSpace"): echo.erased(number: typed, nowMs: now)
 			case .mouse("move", _, _, _, _), .mouse("release", _, _, _, _): break
-			case .key, .paste, .mouse: echo.other(nowMs: now)
+			case .key, .paste, .mouse: echo.other(number: typed, nowMs: now)
 			}
 		}
 		if ahead != before { onChange?(Change()) }
 		guard looksAgain == nil else { return }
 		looksAgain = Task { [weak self] in
-			while self?.echo.line() != nil {
+			while self?.echo.isWaiting() == true {
 				try? await Task.sleep(for: .seconds(1))
 				guard let self else { return }
 				let before = ahead
@@ -269,8 +283,6 @@ public final class Screen {
 		// A question that is gone, a program that ended or wrote on: what was typed was not for this. A password, sent to
 		// the shell its prompt left behind, would stand in its history.
 		guard keptSince.duration(to: .now) < Self.patience, left == nil || left == place else { return dropKept() }
-		// Where the cursor is after all of it, only the screen tells.
-		echo.other(nowMs: clock())
 		go(kept)
 		kept = []
 	}
@@ -284,13 +296,15 @@ public final class Screen {
 
 	private var place: Place? {
 		guard let cursor else { return nil }
-		return Place(text: cells(top + cursor.y).joined().replacing(/\s+$/, with: ""), column: cursor.x, isAlternate: modes.alternate == true)
+		return Place(text: cells(top + cursor.y).prefix(max(0, cursor.x)).joined(), column: cursor.x, isAlternate: modes.alternate == true)
 	}
 
 	private func go(_ input: [ScreenInput]) {
 		guard let view else { return }
+		typed += 1
+		show(input)
 		// A view that follows names the pane the user saw: what was on its way when the pane changed is dropped there.
-		send(Typed(v: view, pane: follows ? pane.named : nil, input: input)) { [weak self] in self?.lost += 1 }
+		send(Typed(v: view, pane: follows ? pane.named : nil, input: input, typed: typed)) { [weak self] in self?.lost += 1 }
 	}
 
 	/// A tmux command of the user's keys, on this pane while it runs this process; answers where tmux has the keys after
@@ -305,7 +319,16 @@ public final class Screen {
 		if !kept.isEmpty { remote.typingLost = .init(pane: pane) }
 		kept = []
 		shut()
+		(onChange, onClip, onLost) = (nil, nil, nil)
+		if hasShown { left = place }
+		hasShown = false
+		guard pictured != nil, ended == nil else { return }
+		history = history.filter { $0.key >= top - Self.linesLeft }
+		remote.leftScreens = remote.leftScreens.suffix(Self.screensLeft - 1) + [self]
 	}
+
+	/// How many screens are kept once closed, and the lines of history of each: some 100 KB.
+	private static let (screensLeft, linesLeft) = (16, 200)
 
 	/// Gives the size back while the app is in the background; what waits goes once it is open again.
 	public func rest() { shut() }
@@ -334,13 +357,12 @@ public final class Screen {
 	func apply(_ step: ScreenStep) {
 		guard step.v == view else { return }
 		var change = Change()
-		let wasAlternate = modes.alternate
 		// Its pane ended, and it goes on with the one tmux made active, whose screen comes in this step: the history kept
 		// was the other one's. The styles stay: the view numbers them once for all its panes.
 		if let next = step.pane, next != pane.named {
 			dropKept()
 			pane = remote.terminals.lazy.flatMap(\.panes).first { $0.named == next } ?? Terminal.Pane(id: next.id, pid: next.pid, tty: "", active: true)
-			(history, asked) = ([:], [])
+			(history, asked, echo) = ([:], [], TypedAhead())
 			change.all = true
 		}
 		if step.lost == true { dropped += 1 }
@@ -371,9 +393,7 @@ public final class Screen {
 			if numbers[0] > first { history = history.filter { $0.key >= numbers[0] } }
 			(first, top) = (numbers[0], numbers[1])
 		}
-		// Another size, pane or screen: what was typed shows in none of its lines.
-		if change.all || (step.modes != nil && self.modes.alternate != wasAlternate) { echo.clear() }
-		if let seen { echo.stepped(seen: seen, nowMs: clock()) }
+		if let seen { echo.stepped(seen: seen, done: step.typed, nowMs: clock()) }
 		if let clip = step.clip { onClip?(clip) }
 		if step.bell == true { bells += 1 }
 		if let sizes = step.sizes { self.sizes = sizes }
@@ -448,6 +468,7 @@ public final class Screen {
 		var v: String
 		var pane: Terminal.Pane.Named?
 		var input: [ScreenInput]
+		var typed: UInt64
 	}
 
 	private struct Closing: Encodable, Sendable {

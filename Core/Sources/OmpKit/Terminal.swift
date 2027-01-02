@@ -240,6 +240,9 @@ public struct ScreenStep: Decodable, Sendable {
 	/// A view that follows (CONTRACT 3b) goes on with this pane, the one tmux made active once its own ended: what is
 	/// typed goes there from this step on.
 	public var pane: Terminal.Pane.Named?
+	/// This picture is complete up to that input (`Screen.typed`): it holds what the program made of it, and nothing that
+	/// came after.
+	public var typed: UInt64?
 	/// Input for the pane that ended was dropped.
 	public var lost: Bool?
 }

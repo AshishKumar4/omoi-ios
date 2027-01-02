@@ -181,41 +181,78 @@ import Testing
 		let view = try #require(screen.view)
 		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":\#(n),"rows":[[0,["\#(text)"]]],"cursor":[0,\#(text.count),0,true],"lines":[0,5]\#(more)}"#.utf8)))
 	}
-	try shows("$ ", #","size":[40,2]"#)
+	try shows("$ ", #","size":[40,2],"typed":0"#)
 	for letter in ["g", "i"] { screen.send([.text(letter)]) }
 	#expect(screen.ahead == nil && screen.shownCursor?.x == 2)
-	now += 80
-	try shows("$ g")
+	now += 160
+	try shows("$ g", #","typed":1"#)
 	#expect(screen.ahead == nil && screen.shownCursor?.x == 3)
-	try shows("$ gi")
+	try shows("$ gi", #","typed":2"#)
 	screen.send([.text("x"), .key("BSpace"), .text("t")])
 	screen.send([.text(" l")])
 	#expect(screen.ahead == AheadText(line: 5, column: 4, text: "t l", cursor: 7) && screen.shownCursor?.x == 7)
-	now += 80
+	now += 160
+	// A picture that is complete up to nothing new can hold some of it: nothing moves.
 	try shows("$ git")
-	#expect(screen.ahead?.text == " l" && screen.shownCursor?.x == 7)
-	now += 80
-	try shows("$ git l")
+	#expect(screen.ahead == AheadText(line: 5, column: 4, text: "t l", cursor: 7) && screen.shownCursor?.x == 7)
+	try shows("$ git", #","typed":3"#)
+	#expect(screen.ahead == AheadText(line: 5, column: 5, text: " l", cursor: 7) && screen.shownCursor?.x == 7)
+	now += 160
+	try shows("$ git l", #","typed":4"#)
 	#expect(screen.ahead == nil && screen.shownCursor?.x == 7)
 
 	screen.send([.text("o"), .key("Enter"), .text("secret")])
 	#expect(screen.ahead?.text == "o")
-	// A step within the round trip can be from before Enter: what is typed then does not show.
-	now += 40
-	try shows("$ ")
+	// A question the program was not at before: what is typed for it does not show.
+	try shows("Password: ")
 	screen.send([.text("p")])
 	#expect(screen.ahead == nil)
 	now += 160
-	try shows("$ ")
-	for letter in ["l", "s"] { screen.send([.text(letter)]) }
-	now += 80
-	try shows("$ ls")
+	try shows("Password: ", #","typed":6"#)
+	screen.send([.text("q")])
+	#expect(screen.ahead == nil)
+	// At the prompt again, it shows from the first letter.
+	try shows("$ ", #","typed":7"#)
 	screen.send([.text("x")])
 	#expect(screen.ahead?.text == "x")
 	screen.disconnected()
 	screen.send([.text("secret")])
 	#expect(screen.ahead == nil)
 
+	await remote.forget()
+}
+
+/// A terminal left and looked at again shows its last picture until the new one is there, and what is typed meanwhile goes
+/// to the program it was typed for.
+@Test @MainActor func aTerminalShowsItsLastPictureAgain() async throws {
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
+	func open(_ text: String) throws -> Screen {
+		let screen = Screen.of(pane, in: remote, sizes: false)
+		screen.open(columns: 40, rows: 2)
+		return screen
+	}
+	func show(_ text: String, hint: String, in screen: Screen) throws {
+		let view = try #require(screen.view)
+		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,2],"rows":[[0,["\#(text)   \#(hint)"]]],"cursor":[0,\#(text.count),0,true],"lines":[0,0],"typed":0}"#.utf8)))
+	}
+	for (left, now, arrives) in [("> go", "> go", true), ("Password: ", "$ ", false)] {
+		let first = try open(left)
+		try show(left, hint: "a hint", in: first)
+		first.close()
+		let before = link.count(with: "input")
+		let again = try open(left)
+		#expect(!again.takesInput && again.shownText.hasPrefix(left), "its picture is there before the computer answers")
+		again.send([.text("on")])
+		try show(now, hint: "another", in: again)
+		#expect(again.lost == (arrives ? 0 : 1))
+		if arrives { try await until("what was typed") { link.count(with: "input") == before + 1 } }
+		again.close()
+		remote.leftScreens = []
+	}
 	await remote.forget()
 }
 
@@ -234,10 +271,10 @@ import Testing
 		screen.open(columns: 40, rows: 2)
 		let view = try #require(screen.view)
 		func step(_ json: String) throws { screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)",\#(json)}"#.utf8))) }
-		try step(#""n":1,"size":[40,2],"styles":{"9":{"a":"h"}},"rows":[[0,["$ "]]],"cursor":[0,2,0,true],"lines":[0,0]"#)
+		try step(#""n":1,"size":[40,2],"styles":{"9":{"a":"h"}},"rows":[[0,["$ "]]],"cursor":[0,2,0,true],"lines":[0,0],"typed":0"#)
 		for letter in ["a", "b"] { screen.send([.text(letter)]) }
-		now += 80
-		try step(#""n":2,"rows":[[0,["$ ",0,"ab",\#(style)]]],"cursor":[0,4,0,true]"#)
+		now += 160
+		try step(#""n":2,"rows":[[0,["$ ",0,"ab",\#(style)]]],"cursor":[0,4,0,true],"typed":2"#)
 		#expect(screen.cells(0).joined() == "$ ab")
 		screen.send([.text("c")])
 		#expect((screen.ahead?.text == "c") == shows)
