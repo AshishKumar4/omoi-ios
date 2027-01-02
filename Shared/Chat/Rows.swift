@@ -106,9 +106,10 @@ struct ThoughtRow: View {
 	#if os(macOS)
 		@Environment(\.row) private var row
 	#else
-		/// Formulas are drawn on its pixels, in its light.
+		/// Formulas are drawn on its pixels, in its light, within the room its words have, once that is known.
 		@Environment(\.displayScale) private var displayScale
 		@Environment(\.colorScheme) private var scheme
+		@State private var room: CGFloat?
 	#endif
 
 	var body: some View {
@@ -122,12 +123,15 @@ struct ThoughtRow: View {
 				let _ = letters.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: 3), range: NSRange(location: 0, length: letters.length))
 				TextPiece(key: PieceKey(row: row ?? "", path: [0]), text: letters, source: "your thoughts", lineLimit: limit, clicked: isLong && !isLive ? { reveal { isOpen.toggle() } } : nil)
 			#else
-				MarkdownView.words(shown, size: 14.5 * Look.shared.size, scale: displayScale, room: Formula.room - 13, color: .of(.thought), scheme: scheme)
+				MarkdownView.words(shown, size: 14.5 * Look.shared.size, scale: displayScale, room: room ?? Formula.room - 13, color: .of(.thought), scheme: scheme)
 					.italic()
 					.font(.text(14.5))
 					.lineSpacing(3)
 					.foregroundStyle(Color.of(.thought))
 					.lineLimit(limit)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					// The room its lines are laid out in: a formula wider than it is set smaller.
+					.onGeometryChange(for: CGFloat.self, of: \.size.width) { if abs($0 - (room ?? 0)) > 0.5 { room = $0 } }
 			#endif
 			if isLive { Shimmer { Text("Thinking").font(.text(13, .semibold)).foregroundStyle(Color.of(.magenta2)) } }
 		}

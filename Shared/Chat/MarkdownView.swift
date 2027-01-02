@@ -18,9 +18,10 @@ struct MarkdownView: View, Equatable {
 	/// A click on its text that selects nothing.
 	var clicked: (@MainActor () -> Void)?
 	#if os(iOS)
-		/// Formulas are drawn on its pixels, in its light.
+		/// Formulas are drawn on its pixels, in its light, within the room it has, once that is known.
 		@Environment(\.displayScale) private var displayScale
 		@Environment(\.colorScheme) private var scheme
+		@State private var room: CGFloat?
 	#endif
 
 	#if os(macOS)
@@ -48,15 +49,16 @@ struct MarkdownView: View, Equatable {
 			.font(.text(size))
 			.foregroundStyle(Color.ink)
 			.frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
+			// The room its lines are laid out in: a formula wider than it is set smaller.
+			.onGeometryChange(for: CGFloat.self, of: \.size.width) { if abs($0 - (room ?? 0)) > 0.5 { room = $0 } }
 		}
 	#endif
 
 	#if os(iOS)
-		/// A line's words at `size` before the owner's choice of size, its formulas drawn.
-		/// A line's words at `size` before the owner's choice of size, in `color`, `inset` from the conversation's
-		/// edge, formulas drawn.
+		/// A line's words at `size` before the owner's choice of size, in `color`, `inset` from the edge of the room its
+		/// text is laid out in, formulas drawn.
 		private func words(_ styled: AttributedString, size: CGFloat, color: Color = .ink, inset: CGFloat = 0) -> Text {
-			Self.words(styled, size: size * Look.shared.size, scale: displayScale, room: Formula.room - inset, color: color, scheme: scheme)
+			Self.words(styled, size: size * Look.shared.size, scale: displayScale, room: (room ?? Formula.room) - inset, color: color, scheme: scheme)
 		}
 
 		@ViewBuilder private func view(of block: MarkdownBlock, isWet: Bool) -> some View {
