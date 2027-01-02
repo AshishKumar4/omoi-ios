@@ -287,6 +287,61 @@ import Testing
 	await remote.forget()
 }
 
+/// A terminal gone back to shows how its program looked as it was left, only to look at: what is typed there goes once its
+/// picture is here, if that still asks the same.
+@Test @MainActor func aTerminalGoneBackToShowsHowItWasLeft() async throws {
+	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[]}"#])
+	let remote = computer(link)
+	await remote.start()
+	try await until("the list") { remote.isCurrent }
+	func pane(_ number: Int, pid: Int) throws -> Terminal.Pane { try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%\#(number)","pid":\#(pid),"tty":"/dev/pts/1","active":true}"#.utf8)) }
+	func open(_ number: Int, pid: Int = 10) throws -> Screen {
+		let screen = Screen(try pane(number, pid: pid), in: remote, sizes: false)
+		screen.open(columns: 40, rows: 2)
+		return screen
+	}
+	func show(_ text: String, in screen: Screen) throws {
+		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(try #require(screen.view))","n":1,"size":[40,2],"styles":{"1":{"f":2}},"rows":[[0,["\#(text)",1]]],"cursor":[0,\#(text.count),0,true],"lines":[0,0],"typed":0}"#.utf8)))
+	}
+	func seen(_ screen: Screen) -> String? { screen.before?.lines.first?.runs.map(\.text).joined() }
+	for (now, arrives) in [("Key: ", true), ("$ ", false)] {
+		let screen = try open(1)
+		#expect(seen(screen) == (arrives ? nil : "Key: "))
+		try show("Key: ", in: screen)
+		#expect(screen.before == nil, "its own picture is here")
+		screen.close()
+		// Left again before anything came: what is known of it stays.
+		try open(1).close()
+		let again = try open(1)
+		#expect(seen(again) == "Key: " && again.before?.styles[1] != nil)
+		#expect(again.columns == 0 && again.shownText.isEmpty && !again.hasShown, "nothing of it is live")
+		let before = link.count(with: "input")
+		#expect(again.send([.text("secret")]) && again.ahead == nil)
+		#expect(link.count(with: "input") == before, "it waits for the picture")
+		try show(now, in: again)
+		#expect(again.before == nil && again.lost == (arrives ? 0 : 1), "\(now)")
+		if arrives { try await until("what was typed") { link.count(with: "input") == before + 1 } }
+		again.close()
+		if arrives { #expect(try seen(open(1)) == "Key: ") }
+	}
+	// Another program in the same pane, and one that ended, have no picture of it.
+	#expect(try open(1, pid: 11).before == nil)
+	let ending = try open(2)
+	try show("bye", in: ending)
+	ending.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(try #require(ending.view))","n":2,"end":"gone"}"#.utf8)))
+	ending.close()
+	#expect(try open(2).before == nil)
+	// As many as a person goes back and forth between, and none of a computer that was removed.
+	for number in 10..<40 {
+		let screen = try open(number)
+		try show("\(number)", in: screen)
+		screen.close()
+	}
+	#expect(try open(10).before == nil && seen(try open(39)) == "39")
+	await remote.forget()
+	#expect(try open(39).before == nil)
+}
+
 /// What a program conceals is in the cells all the same, for copying: it is no letter the program shows, and what is typed
 /// there never shows.
 @Test @MainActor func whatAProgramConcealsNeverShows() async throws {

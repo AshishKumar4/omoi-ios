@@ -116,6 +116,7 @@ final class ScreenView: NSView, NSTextInputClient {
 		guard let screen else { return }
 		// Whole is all that shows: of a pane larger than the part, only some does.
 		painter.begin(whole: dirty.contains(visibleRect))
+		if screen.columns == 0, let before = screen.before { return painter.draw(before, rows: Self.fitting(bounds.size, cell: cell).rows, in: context) }
 		let first = firstShown
 		let visible = Self.fitting(bounds.size, cell: cell).rows + 1
 		var missing: Int?

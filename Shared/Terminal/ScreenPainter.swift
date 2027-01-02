@@ -96,6 +96,16 @@ import SwiftUI
 		}
 	}
 
+	/// How a program looked as its terminal was left, from the top, until it shows itself: faint, since none of it is live.
+	/// Of one with more than `rows`, the part with the cursor.
+	func draw(_ before: Screen.Picture, rows: Int, in context: CGContext) {
+		context.saveGState()
+		defer { context.restoreGState() }
+		context.setAlpha(0.45)
+		let lift = min(max(0, before.lines.count - rows), max(0, (before.cursor?.y ?? 0) - rows + 1))
+		for (index, line) in before.lines.dropFirst(lift).prefix(rows + 1).enumerated() { draw(line, styles: before.styles, at: CGFloat(index) * cell.height, in: context) }
+	}
+
 	/// Columns of a line in a color over the text, as a selection or what was found.
 	func mark(_ columns: Range<Int>, at y: CGFloat, color: Color, in context: CGContext) {
 		guard !columns.isEmpty else { return }

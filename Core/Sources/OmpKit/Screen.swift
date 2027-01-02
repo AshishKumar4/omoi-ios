@@ -86,6 +86,8 @@ public final class Screen {
 	public let follows: Bool
 	/// It has shown since it was opened.
 	public private(set) var hasShown = false
+	/// How the program looked as its terminal was closed: only to look at, until its first picture is here.
+	@ObservationIgnored public private(set) var before: Picture?
 	/// Why it ended; nothing follows.
 	public private(set) var ended: String?
 	/// How often the program rang.
@@ -155,6 +157,9 @@ public final class Screen {
 		self.remote = remote
 		self.sizes = sizes
 		self.follows = follows
+		before = remote.pictures.first { $0.pane == pane.named }
+		// What the user types is for what they see there, as after a lost connection.
+		left = before?.place
 	}
 
 	/// Shows the pane at this size; with `sizes`, the window takes it.
@@ -191,7 +196,7 @@ public final class Screen {
 	/// Another program runs in the pane: what shows is not its own, and what is typed before it shows is for nobody.
 	private func forgetPicture() {
 		(columns, rows, lines, cursor, modes, history, pictured) = (0, 0, [], nil, .init(), [:], nil)
-		(left, hasShown, echo, isReplaced) = (nil, false, TypedAhead(), true)
+		(left, before, hasShown, echo, isReplaced) = (nil, nil, false, TypedAhead(), true)
 		onChange?(Change(all: true))
 	}
 
@@ -329,8 +334,24 @@ public final class Screen {
 		if !kept.isEmpty { remote.typingLost = .init(pane: pane) }
 		kept = []
 		closings += 1
+		// One left before it showed anything keeps the picture from before; one that ended has none.
+		if ended != nil || columns > 0 { remote.pictures.removeAll { $0.pane == pane.named } }
+		if ended == nil, columns > 0 {
+			remote.pictures = remote.pictures.suffix(Self.picturesKept - 1) + [Picture(pane: pane.named, lines: lines, styles: styles, cursor: cursor, place: left ?? place)]
+		}
 		shut()
 	}
+
+	/// What a terminal showed of a program.
+	public struct Picture {
+		let pane: Terminal.Pane.Named
+		public let lines: [TerminalLine]
+		public let styles: [Int: TerminalStyle]
+		public let cursor: ScreenStep.Cursor?
+		fileprivate let place: Place?
+	}
+
+	private static let picturesKept = 16
 
 	/// Gives the size back while the app is in the background; what waits goes once it is open again.
 	public func rest() { shut() }
@@ -408,7 +429,7 @@ public final class Screen {
 		if let clip = step.clip { onClip?(clip) }
 		if step.bell == true { bells += 1 }
 		if let sizes = step.sizes { self.sizes = sizes }
-		(hasShown, isReplaced) = (true, false)
+		(hasShown, isReplaced, before) = (true, false, nil)
 		if let end = step.end {
 			echo.clear()
 			if let view { remote.screens[view] = nil }

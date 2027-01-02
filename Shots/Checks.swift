@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), everyPaneShows(), textShowsOnItsGround(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), everyPaneShows(), textShowsOnItsGround(), aTerminalLeftShowsAtOnce(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -101,6 +101,47 @@ import UniformTypeIdentifiers
 			guard most > 4 else { return fail("ground", "\(appearance == .aqua ? "light" : "dark"): text shows \(most) to 1 on its ground") }
 		}
 		print("check ground: ok")
+		return true
+	}
+
+	/// Back in a terminal, its last picture shows before the computer answered, and its own once it did.
+	private static func aTerminalLeftShowsAtOnce() -> Bool {
+		let (window, workspace, link) = make("@1")
+		defer { window.close() }
+		guard let computer = lastComputer, let content = window.contentView else { return fail("left", "no window") }
+		func show(_ id: String) {
+			workspace.open(.terminal(computer: computer.id, id: id))
+			settle(window)
+			settle(window)
+		}
+		/// How strongly the strongest text of the terminal shows, and in how many dots.
+		func look() -> (dots: Int, most: CGFloat)? {
+			guard let pane = content.firstDescendant(ScreenView.self), let picture = composited(content, scale: 1) else { return nil }
+			let place = pane.convert(pane.bounds, to: content).intersection(content.bounds)
+			let top = content.isFlipped ? place.minY : content.bounds.height - place.maxY
+			func color(_ x: CGFloat, _ y: CGFloat) -> NSColor? { picture.colorAt(x: Int(x), y: Int(y))?.usingColorSpace(.deviceRGB) }
+			guard let ground = color(place.maxX - 6, top + place.height - 6) else { return nil }
+			var (dots, most): (Int, CGFloat) = (0, 0)
+			// Below the line that says it is opening.
+			for y in stride(from: top + 60, to: top + place.height - 2, by: 1) {
+				for x in stride(from: place.minX + 2, to: place.maxX - 2, by: 1) {
+					guard let dot = color(x, y) else { continue }
+					let away = abs(dot.redComponent - ground.redComponent) + abs(dot.greenComponent - ground.greenComponent) + abs(dot.blueComponent - ground.blueComponent)
+					if away > 0.2 { dots += 1 }
+					most = max(most, away)
+				}
+			}
+			return (dots, most)
+		}
+		show("@2")
+		link.hold("view")
+		show("@1")
+		guard let waiting = look(), waiting.dots > 300 else { return fail("left", "nothing shows before the computer answered: \(look().map { "\($0.dots) dots" } ?? "no terminal")") }
+		link.letGo()
+		settle(window)
+		settle(window)
+		guard let live = look(), live.dots > 300, live.most > waiting.most * 1.5 else { return fail("left", "its own picture does not stand out: \(waiting) before, \(look().map { "\($0)" } ?? "none") after") }
+		print("check left: ok")
 		return true
 	}
 
