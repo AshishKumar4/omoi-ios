@@ -199,22 +199,9 @@ public actor Connection {
 		}
 	}
 
-	/// How long after the one before it a try begins. A line that fell silent, as an airplane's, answers none of those begun
-	/// meanwhile for a while after it is back: the next one is never more than some five seconds away, or the time the
-	/// line takes to greet.
+	/// How long after the one before it a try begins (`wait`). A line that fell silent, as an airplane's, answers none of
+	/// those begun meanwhile for a while after it is back: the next one is never far.
 	static let racing: [Duration] = [.milliseconds(1200), .milliseconds(2300), .milliseconds(4500), .seconds(5)]
-
-	/// When the tries of a round begin after its first, on a line that greets in `paced`: each gets that time before the
-	/// next one, since on a slow line a try beside another only costs.
-	private func tries(paced: Duration, within patience: Duration) -> [Duration] {
-		guard let last = racing.last else { return [] }
-		var (at, times) = (max(racing[0], paced * 1.5), [Duration]())
-		while at < patience {
-			times.append(at)
-			at += max(times.count < racing.count ? racing[times.count] : last, paced)
-		}
-		return times
-	}
 
 	public func start() {
 		guard running == nil else { return }
@@ -397,17 +384,17 @@ public actor Connection {
 				// Stopped: the link may already be that of the next start.
 				if Task.isCancelled { return }
 				drop()
-				if let reason = (error as? LocalizedError)?.errorDescription { emit.yield(.problem(reason)) }
 				if case LinkError.refused(let message) = error {
+					emit.yield(.problem(message))
 					set(.refused(message))
 					running = nil
 					watching?.cancel()
 					watching = nil
 					return
 				}
+				outOfReach(error)
 			}
 			if Task.isCancelled { return }
-			set(.offline)
 			failures += 1
 			// The first try again goes at once: a link that was live, or a check that found it dead, wants it back now. Where
 			// nothing answers, as on an airplane's line that comes and goes, it is never longer than a few seconds from one
@@ -480,38 +467,40 @@ public actor Connection {
 		return Spare(link: link, isOpen: true)
 	}
 
-	/// The first try that reaches the computer. One with no greeting after each time of `racing` gets another beside it,
-	/// over a way the app's network mends first (`NetworkPath`); the first greeted is kept, and the others are closed
-	/// before they prove anything, since the PC lets a newer connection of this phone replace the older one.
-	/// - Parameter counting: its tries count as misses when none is greeted. Those of a spare do not: one let go because
-	///   the live link answered tells nothing of the way.
+	/// The first try that reaches the computer. One begins after the other (`racing`) until one is greeted, over a way the
+	/// app's network mends first (`NetworkPath`), and each has its whole time: on a slow line, one cut off as others end
+	/// could have been the one. The first greeted is kept, and the others are closed before they prove anything, since the
+	/// PC lets a newer connection of this phone replace the older one. It fails once every try it began has.
+	/// - Parameter counting: its tries count as misses when none is greeted, and it tells when the computer is out of reach.
+	///   Those of a spare do not: one let go because the live link answered tells nothing of the way.
 	private func reach(counting: Bool) async throws -> any Link {
 		let (opening, before, start, paced) = (opening, misses, ContinuousClock.now, greetedIn)
 		// Its greeting gets twice the line's usual time more than any line's 30 s: on a plane one in five connections took
-		// 9 s before the first word of TLS, and those given up after 12 s began it all again. All tries end with the first
-		// one's time, and others begin: waiting for the last one's left half a minute without a new one.
+		// 9 s before the first word of TLS, and those given up after 12 s began it all again.
 		let patience = patience + (paced ?? .zero) * 2
 		enum Try: Sendable {
 			case greeted(any Link, number: Int)
-			/// Nothing yet after a time of `racing`.
+			/// The time of the next one.
 			case due
 			case over
 		}
 		return try await withThrowingTaskGroup(of: Try.self) { group in
-			func begin(_ number: Int) {
+			var (started, trying) = (0, 0)
+			func begin() {
+				let (number, now) = (started, ContinuousClock.now)
 				LinkLog.note("link try n=\(number) misses=\(before + number)")
-				group.addTask { .greeted(try await opening(before + number, start + patience), number: number) }
-			}
-			begin(0)
-			for wait in tries(paced: paced ?? .zero, within: patience) {
+				(started, trying) = (started + 1, trying + 1)
+				group.addTask { .greeted(try await opening(before + number, now + patience), number: number) }
+				guard let wait = wait(after: number, of: start.duration(to: now), paced: paced ?? .zero) else { return }
 				group.addTask {
-					do { try await Task.sleep(until: start + wait) } catch { return .over }
+					do { try await Task.sleep(until: now + wait) } catch { return .over }
 					return .due
 				}
 			}
-			var (started, trying) = (1, 1)
+			begin()
 			var greeted: (any Link)?
 			var failure: (any Error)?
+			var isTold = false
 			while let next = await group.nextResult() {
 				switch next {
 				case .success(.greeted(let link, let number)):
@@ -524,9 +513,7 @@ public actor Connection {
 					if number == 0 { greetedIn = start.duration(to: .now) }
 					greeted = link
 					group.cancelAll()
-				case .success(.due) where greeted == nil && trying > 0:
-					begin(started)
-					(started, trying) = (started + 1, trying + 1)
+				case .success(.due) where greeted == nil && trying > 0: begin()
 				case .success: break
 				case .failure(let error):
 					trying -= 1
@@ -537,6 +524,11 @@ public actor Connection {
 					} else if failure == nil {
 						failure = error
 					}
+					// Others still try: once the first has had its time, the user hears that the computer is not reached.
+					if counting, trying > 0, !isTold, start.duration(to: .now) >= patience {
+						isTold = true
+						outOfReach(error)
+					}
 					if trying == 0, greeted == nil { group.cancelAll() }
 				}
 			}
@@ -544,6 +536,20 @@ public actor Connection {
 			guard let greeted else { throw failure ?? CancellationError() }
 			return greeted
 		}
+	}
+
+	/// How long after a try the next one begins, `silence` after the first; none where one goes at a time. On a slow line
+	/// a try beside another only costs: each gets the time the line takes to greet. A computer long away is asked less
+	/// often, and still found within a twentieth of the time it was.
+	private func wait(after number: Int, of silence: Duration, paced: Duration) -> Duration? {
+		guard let last = racing.last else { return nil }
+		if number == 0 { return max(racing[0], paced * 1.5) }
+		return max(number < racing.count ? racing[number] : min(max(last, silence / 20), last * 3), paced)
+	}
+
+	private func outOfReach(_ error: any Error) {
+		if let reason = (error as? LocalizedError)?.errorDescription { emit.yield(.problem(reason)) }
+		set(.offline)
 	}
 
 	private func set(_ next: State) {
