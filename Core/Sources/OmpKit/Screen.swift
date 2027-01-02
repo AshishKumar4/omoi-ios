@@ -209,10 +209,11 @@ public final class Screen {
 
 	// MARK: What is typed, before the computer shows it
 
-	private static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+	/// The time in ms, by which the core tells a letter's round trip. A test sets its own.
+	var clock: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
 
 	/// What shows over the screen: what was typed and is still on its way.
-	public var ahead: AheadText? { echo.ahead(nowMs: Self.now) }
+	public var ahead: AheadText? { echo.ahead(nowMs: clock()) }
 
 	/// The cursor as the user sees it: behind what they typed.
 	public var shownCursor: ScreenStep.Cursor? {
@@ -229,7 +230,7 @@ public final class Screen {
 	}
 
 	private func guess(_ input: [ScreenInput]) {
-		let (now, before) = (Self.now, ahead)
+		let (now, before) = (clock(), ahead)
 		for item in input {
 			guard let seen else { return }
 			switch item {
@@ -246,7 +247,7 @@ public final class Screen {
 				try? await Task.sleep(for: .seconds(1))
 				guard let self else { return }
 				let before = ahead
-				echo.expire(nowMs: Self.now)
+				echo.expire(nowMs: clock())
 				if ahead != before || before == nil { onChange?(Change()) }
 			}
 			self?.looksAgain = nil
@@ -269,7 +270,7 @@ public final class Screen {
 		// the shell its prompt left behind, would stand in its history.
 		guard keptSince.duration(to: .now) < Self.patience, left == nil || left == place else { return dropKept() }
 		// Where the cursor is after all of it, only the screen tells.
-		echo.other(nowMs: Self.now)
+		echo.other(nowMs: clock())
 		go(kept)
 		kept = []
 	}
@@ -372,7 +373,7 @@ public final class Screen {
 		}
 		// Another size, pane or screen: what was typed shows in none of its lines.
 		if change.all || (step.modes != nil && self.modes.alternate != wasAlternate) { echo.clear() }
-		if let seen { echo.stepped(seen: seen, nowMs: Self.now) }
+		if let seen { echo.stepped(seen: seen, nowMs: clock()) }
 		if let clip = step.clip { onClip?(clip) }
 		if step.bell == true { bells += 1 }
 		if let sizes = step.sizes { self.sizes = sizes }

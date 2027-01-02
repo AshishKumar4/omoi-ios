@@ -171,6 +171,9 @@ import Testing
 	try await until("the list") { remote.isCurrent }
 	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
 	let screen = Screen(pane, in: remote, sizes: false)
+	// A machine with much to do stretches every wait, and with them the round trip the core learns from them.
+	var now: UInt64 = 1_000
+	screen.clock = { now }
 	screen.open(columns: 40, rows: 2)
 	var n = 0
 	func shows(_ text: String, _ more: String = "") throws {
@@ -181,26 +184,31 @@ import Testing
 	try shows("$ ", #","size":[40,2]"#)
 	for letter in ["g", "i"] { screen.send([.text(letter)]) }
 	#expect(screen.ahead == nil && screen.shownCursor?.x == 2)
-	try await Task.sleep(for: .milliseconds(80))
+	now += 80
 	try shows("$ g")
 	#expect(screen.ahead == nil && screen.shownCursor?.x == 3)
 	try shows("$ gi")
 	screen.send([.text("x"), .key("BSpace"), .text("t")])
 	screen.send([.text(" l")])
 	#expect(screen.ahead == AheadText(line: 5, column: 4, text: "t l", cursor: 7) && screen.shownCursor?.x == 7)
-	try await Task.sleep(for: .milliseconds(80))
+	now += 80
 	try shows("$ git")
 	#expect(screen.ahead?.text == " l" && screen.shownCursor?.x == 7)
-	try await Task.sleep(for: .milliseconds(80))
+	now += 80
 	try shows("$ git l")
 	#expect(screen.ahead == nil && screen.shownCursor?.x == 7)
 
 	screen.send([.text("o"), .key("Enter"), .text("secret")])
 	#expect(screen.ahead?.text == "o")
-	try await Task.sleep(for: .milliseconds(200))
+	// A step within the round trip can be from before Enter: what is typed then does not show.
+	now += 40
+	try shows("$ ")
+	screen.send([.text("p")])
+	#expect(screen.ahead == nil)
+	now += 160
 	try shows("$ ")
 	for letter in ["l", "s"] { screen.send([.text(letter)]) }
-	try await Task.sleep(for: .milliseconds(80))
+	now += 80
 	try shows("$ ls")
 	screen.send([.text("x")])
 	#expect(screen.ahead?.text == "x")
@@ -221,12 +229,14 @@ import Testing
 	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
 	for (style, shows) in [(0, true), (9, false)] {
 		let screen = Screen(pane, in: remote, sizes: false)
+		var now: UInt64 = 1_000
+		screen.clock = { now }
 		screen.open(columns: 40, rows: 2)
 		let view = try #require(screen.view)
 		func step(_ json: String) throws { screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)",\#(json)}"#.utf8))) }
 		try step(#""n":1,"size":[40,2],"styles":{"9":{"a":"h"}},"rows":[[0,["$ "]]],"cursor":[0,2,0,true],"lines":[0,0]"#)
 		for letter in ["a", "b"] { screen.send([.text(letter)]) }
-		try await Task.sleep(for: .milliseconds(80))
+		now += 80
 		try step(#""n":2,"rows":[[0,["$ ",0,"ab",\#(style)]]],"cursor":[0,4,0,true]"#)
 		#expect(screen.cells(0).joined() == "$ ab")
 		screen.send([.text("c")])
