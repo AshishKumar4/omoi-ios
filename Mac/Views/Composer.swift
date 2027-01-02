@@ -28,7 +28,6 @@ struct Composer: View {
 	let yieldsKeyboard: Bool
 	let controls: () -> Void
 	private let drafts = Drafts.shared
-	@State private var stopping = false
 	/// How wide the field's box is: a narrow one shows less beside the text.
 	@State private var width: CGFloat = 600
 	@State private var isPickingPhotos = false
@@ -55,16 +54,16 @@ struct Composer: View {
 
 	private var isShown: Bool { kept?.isShown == true }
 	private var isFocused: Bool { !yieldsKeyboard && kept?.hasFocus == true }
-	private var isWorking: Bool { session.status.working == true && session.isCurrent }
 	private var isEmpty: Bool { pictures.isEmpty && text.allSatisfy(\.isWhitespace) }
 	/// The comments that go with the next message.
 	private var remarks: Remarks { Remarks.of(key) }
 
-	private var invitation: String {
+	/// What the empty field says, but for what the session does.
+	private var invitation: String? {
 		let count = remarks.all.count
 		if dictation.isOn { return dictation.isListening ? "Listening" : "Getting ready to listen" }
 		if count > 0 { return width < 420 ? "Add a reply" : "Add a reply, or press Return to send \(count == 1 ? "the comment" : "the \(count) comments")" }
-		return (isWorking ? "Steer" : "Message") + (width < 420 ? "" : " \(name)")
+		return nil
 	}
 
 	/// Commands that fit what is typed, while that is one word.
@@ -104,7 +103,7 @@ struct Composer: View {
 			}
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
 				Text("›").font(.system(size: 15, weight: .bold, design: .monospaced)).foregroundStyle(Color.accent)
-				TextField(invitation, text: typed, axis: .vertical)
+				TextField("", text: typed, axis: .vertical)
 					.textFieldStyle(.plain)
 					.font(.system(size: 14))
 					.lineLimit(1...12)
@@ -128,31 +127,16 @@ struct Composer: View {
 					}
 					.onPasteCommand(of: [.image, .fileURL]) { _ in here.attach(.general, on: host) }
 					.accessibilityLabel("Message")
+					// Not the field's own: a field whose words change lays itself out anew.
+					.overlay(alignment: .leadingFirstTextBaseline) { if text.isEmpty { Invitation(session: session, says: invitation, name: width < 420 ? nil : name) } }
 				// A narrow field keeps its room for the text: the model is in the controls, paste and drop attach too.
 				if width >= 260 {
 					microphone
 					attach
 				}
-				if width >= 420 {
-					Button(action: controls) {
-						Text(session.status.model?.name ?? "").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.faint).lineLimit(1)
-					}
-					.buttonStyle(.plain)
-					.help("Session controls")
-				}
+				if width >= 420 { ModelButton(session: session, controls: controls) }
 				// Also while a draft is written: the toolbar has no Stop.
-				if isWorking {
-					Button("Stop", systemImage: "stop.fill") {
-						stopping = true
-						Task {
-							_ = try? await session.run(Wire.Command.Abort())
-							stopping = false
-						}
-					}
-					.labelStyle(.iconOnly).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.bad).buttonStyle(.plain)
-					.disabled(stopping)
-					.help("Stop (⌘.)")
-				}
+				StopButton(session: session)
 				if !isEmpty || !remarks.all.isEmpty {
 					Button("Send", systemImage: "arrow.up") { send() }
 						.labelStyle(.iconOnly).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.inverse)
@@ -283,6 +267,58 @@ struct Composer: View {
 		choosing = nil
 		origin.take(Pasted.read(files), on: host)
 	}
+}
+
+// What the session does changes with each message: these read it, and the field around them stays as it is.
+
+/// What an empty field says: `says`, or whether what is written starts the session's work or steers it.
+private struct Invitation: View {
+	let session: Session
+	let says: String?
+	let name: String?
+
+	var body: some View {
+		Text(says ?? (session.isAtWork ? "Steer" : "Message") + (name.map { " \($0)" } ?? ""))
+			.font(.system(size: 14)).foregroundStyle(.placeholder).lineLimit(1)
+			.allowsHitTesting(false).accessibilityHidden(true)
+	}
+}
+
+private struct ModelButton: View {
+	let session: Session
+	let controls: () -> Void
+
+	var body: some View {
+		Button(action: controls) {
+			Text(session.status.model?.name ?? "").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.faint).lineLimit(1)
+		}
+		.buttonStyle(.plain)
+		.help("Session controls")
+	}
+}
+
+private struct StopButton: View {
+	let session: Session
+	@State private var stopping = false
+
+	var body: some View {
+		if session.isAtWork {
+			Button("Stop", systemImage: "stop.fill") {
+				stopping = true
+				Task {
+					_ = try? await session.run(Wire.Command.Abort())
+					stopping = false
+				}
+			}
+			.labelStyle(.iconOnly).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.bad).buttonStyle(.plain)
+			.disabled(stopping)
+			.help("Stop (⌘.)")
+		}
+	}
+}
+
+extension Session {
+	fileprivate var isAtWork: Bool { status.working == true && isCurrent }
 }
 
 /// What was written in each conversation of each computer and not sent, for as long as the app runs. A draft stays with
