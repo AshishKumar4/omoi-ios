@@ -47,6 +47,14 @@ final class ScreenView: NSView, NSTextInputClient {
 	private var cursorLine: Int?
 	private let painter = ScreenPainter(size: 13)
 
+	/// A view is asked to draw beside itself too, since macOS 14: its ground would lie over the pane next to it.
+	override init(frame: NSRect) {
+		super.init(frame: frame)
+		clipsToBounds = true
+	}
+
+	@available(*, unavailable) required init?(coder _: NSCoder) { nil }
+
 	override var isFlipped: Bool { true }
 	override var acceptsFirstResponder: Bool { true }
 	override var isOpaque: Bool { true }

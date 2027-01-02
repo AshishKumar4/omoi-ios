@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), everyPaneShows(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -35,6 +35,40 @@ import UniformTypeIdentifiers
 		settle(window)
 		guard inputs(link) == typed else { return fail("keys", "input went on into the terminal: \(inputs(link) - typed) frames") }
 		print("check keys: ok")
+		return true
+	}
+
+	/// Each pane of a window shows what its program wrote, whichever was added last, before and after the keyboard moves
+	/// from one to the other.
+	private static func everyPaneShows() -> Bool {
+		for moves in [false, true] {
+			let (window, _, _) = make("@2")
+			defer { window.close() }
+			settle(window)
+			guard let content = window.contentView else { return fail("panes", "no window") }
+			let panes = content.descendants(ScreenView.self)
+			guard panes.count == 2 else { return fail("panes", "\(panes.count) panes of two") }
+			if moves, let other = panes.first(where: { !$0.isActive }) {
+				window.makeFirstResponder(other)
+				settle(window)
+			}
+			let places = panes.map { ($0.screen?.pane.id ?? "", $0.convert($0.bounds, to: content).intersection(content.bounds)) }
+			guard let picture = composited(content, scale: 1) else { return fail("panes", "no picture") }
+			for (id, place) in places {
+				let top = content.isFlipped ? place.minY : content.bounds.height - place.maxY
+				func color(_ x: CGFloat, _ y: CGFloat) -> NSColor? { picture.colorAt(x: Int(x), y: Int(y))?.usingColorSpace(.deviceRGB) }
+				guard place.width > 100, place.height > 100, let ground = color(place.maxX - 6, top + place.height - 6) else { return fail("panes", "\(id) has no place: \(place)") }
+				var drawn = 0
+				for y in stride(from: top + 2, to: top + place.height - 2, by: 1) {
+					for x in stride(from: place.minX + 2, to: place.maxX - 2, by: 1) {
+						guard let dot = color(x, y) else { continue }
+						if abs(dot.redComponent - ground.redComponent) + abs(dot.greenComponent - ground.greenComponent) + abs(dot.blueComponent - ground.blueComponent) > 0.4 { drawn += 1 }
+					}
+				}
+				guard drawn > 300 else { return fail("panes", "\(id) shows \(drawn) dots\(moves ? ", after the keyboard went to the other one" : "")") }
+			}
+		}
+		print("check panes: ok")
 		return true
 	}
 
