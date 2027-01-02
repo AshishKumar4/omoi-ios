@@ -23,11 +23,14 @@ final class HandLink: Link, Sendable {
 	private let isAlive: Bool
 	/// Whether it answers once reached, as a PC's link does; one that does not answers once opened, as a process.
 	private let greets: Bool
+	/// What opening it waits for, as the proof does for the network.
+	private let opening: @Sendable () async -> Void
 
-	init(first: [String], alive: Bool = true, greets: Bool = true, respond: @escaping @Sendable (Data) -> [String] = { _ in [] }) {
+	init(first: [String], alive: Bool = true, greets: Bool = true, respond: @escaping @Sendable (Data) -> [String] = { _ in [] }, opening: @escaping @Sendable () async -> Void = {}) {
 		self.first = first
 		self.isAlive = alive
 		self.greets = greets
+		self.opening = opening
 		self.respond = respond
 	}
 
@@ -36,6 +39,7 @@ final class HandLink: Link, Sendable {
 			$0.isOpen = true
 			$0.opens += 1
 		}
+		await opening()
 		give(first)
 	}
 

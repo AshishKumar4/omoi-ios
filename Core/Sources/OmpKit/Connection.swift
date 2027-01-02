@@ -446,7 +446,8 @@ public actor Connection {
 		defer { limit.cancel() }
 		do {
 			if !reached.isOpen { try await withTaskCancellationHandler { try await link.open() } onCancel: { link.close() } }
-			try Task.checkCancellation()
+			// The same while it proved itself.
+			if reaching.isCancelled || Task.isCancelled { throw CancellationError() }
 		} catch {
 			link.close()
 			throw error

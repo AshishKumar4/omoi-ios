@@ -312,6 +312,21 @@ private let list = #"{"t":"sessions","sessions":[{"pid":7,"sessionId":"a","proje
 	await remote.forget()
 }
 
+/// The phone takes another way while the one over the old way proves itself: it is not taken either.
+@Test @MainActor func oneProvedOverTheWayBeforeIsNotTaken() async throws {
+	let isLeft = Mutex(false)
+	let old = HandLink(first: [ready, list], opening: { while !isLeft.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) } })
+	let new = HandLink(first: [ready, list])
+	let (remote, connection) = reached(Tries([.link(old), .link(new)]), racing: [])
+	await remote.start()
+	try await until("the first proves itself") { old.wasOpened }
+	await connection.check(within: 1, isNewRoute: true)
+	isLeft.withLock { $0 = true }
+	try await until("online over the new way") { new.wasOpened && remote.isCurrent }
+	#expect(old.isClosed)
+	await remote.forget()
+}
+
 /// Once a silent line is back, the next try is never far, whenever that is: five seconds, or the time the line takes to
 /// greet, to the end of a round too, where the next one begins. And a slow line gets its time before another beside it.
 @Test(arguments: [0, 1.39, 4, 9]) func theNextTryIsNeverFar(paced: Double) {
