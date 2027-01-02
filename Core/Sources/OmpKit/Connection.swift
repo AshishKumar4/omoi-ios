@@ -387,8 +387,9 @@ public actor Connection {
 			if Task.isCancelled { return }
 			set(.offline)
 			failures += 1
-			// The first try again goes at once: a link that was live, or a check that found it dead, wants it back now.
-			let delay = failures < 2 ? 0 : min(0.25 * pow(2, Double(failures - 2)), 15)
+			// The first try again goes at once: a link that was live, or a check that found it dead, wants it back now. A
+			// line that comes and goes, as an airplane's, is never waited for longer than a few seconds once it is there.
+			let delay = failures < 2 ? 0 : min(0.25 * pow(2, Double(failures - 2)), 5)
 			pause = Task { try? await Task.sleep(for: .seconds(delay)) }
 			await pause?.value
 		}
