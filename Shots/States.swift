@@ -32,6 +32,10 @@ import SwiftUI
 			let (desk, workspace) = one(state: "text")
 			return (desk, workspace)
 		}
+		// Formulas in TeX, drawn: in the lines of a paragraph, a list, a quote and a table, on lines of their own, wider
+		// than the room, and one that cannot be laid out.
+		shoot("formulas") { one(state: "formulas") }
+		shoot("formulas-narrow", size: CGSize(width: 900, height: 900)) { one(state: "formulas") }
 		shoot("split") {
 			let (desk, workspace) = one()
 			workspace.split(.across)

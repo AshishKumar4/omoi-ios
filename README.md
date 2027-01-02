@@ -106,4 +106,4 @@ The live tests need a test copy of OMP with a scripted model, which is not in th
 
 ## License
 
-MIT. The themes come from [Oh My Pi](https://github.com/can1357/oh-my-pi), also MIT ([its license](LICENSE-oh-my-pi)). `scripts/tailscale.sh` builds [libtailscale](https://github.com/tailscale/libtailscale), which has its own license.
+MIT. The themes come from [Oh My Pi](https://github.com/can1357/oh-my-pi), also MIT ([its license](LICENSE-oh-my-pi)). Formulas are laid out by [RaTeX](https://github.com/erweixin/RaTeX) (MIT) in the shared core of Omoi, and drawn with the [KaTeX](https://katex.org) fonts it carries, under the SIL Open Font License 1.1. `scripts/tailscale.sh` builds [libtailscale](https://github.com/tailscale/libtailscale), which has its own license.

@@ -146,7 +146,7 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 		container.maximumNumberOfLines = lineLimit ?? 0
 		container.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
 		content.attributedString = text
-		setAccessibilityValue(text.string)
+		setAccessibilityValue(text.source)
 		needsDisplay = true
 		window?.invalidateCursorRects(for: self)
 	}

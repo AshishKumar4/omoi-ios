@@ -316,6 +316,37 @@
 				let entry: [String: Any] = ["type": "message", "id": "t", "timestamp": time(-14), "message": ["role": "assistant", "content": [["type": "text", "text": text]]]]
 				let json = String(decoding: try! JSONSerialization.data(withJSONObject: entry), as: UTF8.self)
 				remote.demo(2, entries: "[\(past),\(json)]", status: status(false), reply: nil, tools: [:])
+			case "formulas":
+				// Formulas in TeX: in a paragraph, a list, a quote and a table, on lines of their own, one wider than any
+				// room, one that cannot be laid out, and money and a shell's variable that only look like them.
+				let text = #"""
+					## The gate
+
+					For each $k \ge 2$ the update proposes a candidate, and the step is $\Delta = z_{\text{cand}} - z_{\text{in}}$. The gate
+					$$\gamma_k = \sigma\!\left(\frac{\mathrm{RMSNorm}(z_{\text{in}})^\top w_{\text{in}}(\tau_k) + \dots}{\sqrt{d}} + b(\tau_k)\right), \qquad z_{\text{new}} = z_{\text{in}} + \gamma_k\,\Delta$$
+					decides how much of it is kept.
+
+					- With $\gamma_k \to 0$ the input stays as it is
+					- With $\gamma_k \to 1$ it is replaced: $z_{\text{new}} = z_{\text{cand}}$
+
+					> The gate is $\sigma(x) = \frac{1}{1 + e^{-x}}$, so it never reaches $0$ or $1$.
+
+					| Step | Gate | Cost |
+					|---|---|---:|
+					| $k = 2$ | $\gamma_2 \approx 0.31$ | $O(d^2)$ |
+					| $k = 3$ | $\gamma_3 \approx 0.74$ | $O(d^2)$ |
+
+					The loss over all steps:
+
+					$$
+					\mathcal{L} = \sum_{k=2}^{K} \left( \lVert z_{\text{new}}^{(k)} - z^{\star} \rVert_2^2 + \lambda \, \gamma_k \log \gamma_k + (1 - \gamma_k) \log (1 - \gamma_k) \right) + \beta \sum_{i=1}^{d} \left| w_{\text{in},i} \right| + \frac{\eta}{2} \sum_{k=2}^{K} \lVert b(\tau_k) \rVert^2 + \mu \sum_{k=2}^{K} \left( \gamma_k - \bar{\gamma} \right)^2
+					$$
+
+					One I could not write: $\unknownmacro{z}$. A run costs $5 and $10, with `$HOME` unset.
+					"""#
+				let entry: [String: Any] = ["type": "message", "id": "f", "timestamp": time(-14), "message": ["role": "assistant", "content": [["type": "text", "text": text]]]]
+				let json = String(decoding: try! JSONSerialization.data(withJSONObject: entry), as: UTF8.self)
+				remote.demo(2, entries: "[\(past),\(json)]", status: status(false), reply: nil, tools: [:])
 			case "done": remote.demo(2, entries: "[\(past)]", status: status(false), reply: nil, tools: [:])
 			case "think":
 				remote.demo(

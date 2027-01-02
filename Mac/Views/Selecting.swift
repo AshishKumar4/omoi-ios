@@ -460,7 +460,7 @@ extension EnvironmentValues {
 		for key in order {
 			guard let range = ranges[key], range.length > 0, let text = texts[key]?.text, NSMaxRange(range) <= text.length else { continue }
 			if let previous { result += key.isBeside(previous) ? "\t" : key.isBelow(previous) ? "\n" : "\n\n" }
-			result += (text.string as NSString).substring(with: range)
+			result += text.source(in: range)
 			previous = key
 		}
 		return result

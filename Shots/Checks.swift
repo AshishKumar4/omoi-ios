@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), everyPaneShows(), textShowsOnItsGround(), aTerminalLeftShowsAtOnce(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside(), picturesShow(), linksOfAReplyOpen()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), everyPaneShows(), textShowsOnItsGround(), aTerminalLeftShowsAtOnce(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside(), picturesShow(), linksOfAReplyOpen(), formulasAreDrawnAndCopiedAsWritten()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -1929,6 +1929,77 @@ import UniformTypeIdentifiers
 		settle(window)
 		settle(window)
 		return (window, remote, host.descendants(NSScrollView.self).max { $0.frame.width < $1.frame.width }, status)
+	}
+
+	/// A reply's formulas are drawn where they stand, light or dark, in the text's own color: one in a line sits on the
+	/// line's baseline, one of its own stands between the lines of its paragraph. What is selected over them copies their
+	/// TeX as written, and that is what is read aloud of them.
+	private static func formulasAreDrawnAndCopiedAsWritten() -> Bool {
+		let inline = #"$k \ge 2$"#
+		let step = #"$\Delta = z_{\text{cand}} - z_{\text{in}}$"#
+		let gate = #"$$\gamma_k = \sigma\!\left(\frac{a}{\sqrt{d}}\right), \qquad z = \gamma_k\,\Delta$$"#
+		// As JSON: each backslash doubled.
+		let json = { (text: String) in text.replacing("\\", with: "\\\\") }
+		let reply = "\(json(inline)) is where the gate begins, and the step is \(json(step)). The gate\\n\(json(gate))\\nmixes it in."
+		for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+			let remote = Remote(name: "studio", copy: "check-\(UUID().uuidString)", connection: Connection(watching: []) { Scripted.link() })
+			let said = #"{"type":"message","id":"f1","timestamp":"2026-12-29T10:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"\#(reply)"}]}}"#
+			remote.demo(11, entries: "[\(said)]", status: #"{"title":"The gate","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
+			let computer = Computer(.here, remote: remote)
+			Task { await remote.start() }
+			let workspace = Workspace()
+			workspace.open(.session(computer: computer.id, conversation: nil, pid: 11))
+			let host = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+			let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+			defer { window.close() }
+			window.appearance = NSAppearance(named: appearance)
+			window.contentView = host
+			settle(window)
+			settle(window)
+			let light = appearance == .aqua ? "light" : "dark"
+			let pieces = host.descendants(PieceView.self).filter { !$0.isHiddenOrHasHiddenAncestor }
+			guard let line = pieces.first(where: { $0.text.source.contains(inline) }), let block = pieces.first(where: { $0.text.source == gate }), let selecting = line.selecting else {
+				return fail("formulas", "\(light): no formula shows: \(pieces.map { $0.text.source.prefix(30) })")
+			}
+			// Drawn, not written: each formula is one letter of its text.
+			guard !line.text.string.contains("\\ge"), block.text.length == 1 else { return fail("formulas", "\(light): a formula shows as its source") }
+			guard line.accessibilityValue() as? String == line.text.source else { return fail("formulas", "\(light): what is read aloud is not the TeX") }
+			selecting.select(from: (line, 0), to: (block, 1))
+			let copied = selecting.selected
+			selecting.letGo()
+			guard copied.contains(inline), copied.contains(step), copied.hasSuffix(gate) else { return fail("formulas", "\(light): copied “\(copied)”") }
+			// Between the lines of its paragraph, below the first and above the last, taller than a line.
+			let (shown, around) = (block.convert(block.bounds, to: nil), pieces.filter { $0.text.source.hasPrefix(inline) || $0.text.source == "mixes it in." }.map { $0.convert($0.bounds, to: nil) })
+			guard around.count == 2, around.allSatisfy({ !$0.intersects(shown) }), shown.height > 1.6 * line.firstBaselineOffsetFromTop else {
+				return fail("formulas", "\(light): the block stands at \(shown), its paragraph at \(around)")
+			}
+			// The first formula's ink, in the picture: there, in the text's color, and from the line's baseline down by as much
+			// as its ≥ hangs below it.
+			guard let content = window.contentView, let picture = composited(content, scale: 2) else { return fail("formulas", "no picture") }
+			let letter = (line.text.string as NSString).range(of: "\u{FFFC}")
+			guard let place = line.rects(of: letter).first.map({ line.convert($0, to: content) }) else { return fail("formulas", "\(light): the formula has no place") }
+			let top = content.isFlipped ? place.minY : content.bounds.height - place.maxY
+			let left = line.convert(CGPoint.zero, to: content).x
+			func brightness(_ x: CGFloat, _ y: CGFloat) -> CGFloat? {
+				guard let dot = picture.colorAt(x: Int(x * 2), y: Int(y * 2))?.usingColorSpace(.sRGB) else { return nil }
+				return 0.2126 * dot.redComponent + 0.7152 * dot.greenComponent + 0.0722 * dot.blueComponent
+			}
+			guard let ground = brightness(left - 6, top + place.height / 2) else { return fail("formulas", "no ground") }
+			var (inked, bottom): (Int, CGFloat) = (0, 0)
+			for y in stride(from: top, to: top + place.height, by: 0.5) {
+				for x in stride(from: place.minX, to: place.maxX, by: 0.5) where abs((brightness(x, y) ?? ground) - ground) > 0.4 {
+					inked += 1
+					bottom = max(bottom, y)
+				}
+			}
+			let first = line.convert(CGPoint(x: 0, y: line.firstBaselineOffsetFromTop), to: content)
+			let baseline = content.isFlipped ? first.y : content.bounds.height - first.y
+			let em = Lettering.text(16.5).pointSize
+			guard inked > 40 else { return fail("formulas", "\(light): the formula is not drawn: \(inked) dots of ink") }
+			guard abs(bottom - (baseline + 0.136 * em)) < 1.5 else { return fail("formulas", "\(light): its ink ends at \(bottom), the line's baseline is at \(baseline)") }
+		}
+		print("check formulas: ok")
+		return true
 	}
 
 	private static func make(_ terminal: String) -> (NSWindow, Workspace, ScriptedLink) {
