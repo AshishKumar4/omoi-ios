@@ -106,8 +106,9 @@ struct ThoughtRow: View {
 	#if os(macOS)
 		@Environment(\.row) private var row
 	#else
-		/// Formulas are drawn on its pixels.
+		/// Formulas are drawn on its pixels, in its light.
 		@Environment(\.displayScale) private var displayScale
+		@Environment(\.colorScheme) private var scheme
 	#endif
 
 	var body: some View {
@@ -121,7 +122,7 @@ struct ThoughtRow: View {
 				let _ = letters.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: 3), range: NSRange(location: 0, length: letters.length))
 				TextPiece(key: PieceKey(row: row ?? "", path: [0]), text: letters, source: "your thoughts", lineLimit: limit, clicked: isLong && !isLive ? { reveal { isOpen.toggle() } } : nil)
 			#else
-				MarkdownView.words(shown, size: 14.5 * Look.shared.size, scale: displayScale)
+				MarkdownView.words(shown, size: 14.5 * Look.shared.size, scale: displayScale, room: Formula.room - 13, color: .of(.thought), scheme: scheme)
 					.italic()
 					.font(.text(14.5))
 					.lineSpacing(3)

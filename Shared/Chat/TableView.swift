@@ -13,8 +13,9 @@ struct TableView: View {
 		@Environment(\.row) private var row
 	#else
 		@State private var room = Self.usualRoom
-		/// Formulas are drawn on its pixels.
+		/// Formulas are drawn on its pixels, in its light.
 		@Environment(\.displayScale) private var displayScale
+		@Environment(\.colorScheme) private var scheme
 	#endif
 	@Environment(\.dynamicTypeSize) private var textSize
 
@@ -234,7 +235,7 @@ struct TableView: View {
 			HStack(alignment: .firstTextBaseline, spacing: 0) {
 				ForEach(columns, id: \.self) { column in
 					let isRight = trailing.contains(UInt32(column))
-					cell(column < row.count ? row[column] : "", isHead: index == 0, isOneLine: isOneLine, isRight: isRight)
+					cell(column < row.count ? row[column] : "", isHead: index == 0, isOneLine: isOneLine, isRight: isRight, width: widths[column])
 						.frame(width: widths[column], alignment: isRight ? .trailing : .leading)
 						.padding(.horizontal, Self.side)
 				}
@@ -244,13 +245,14 @@ struct TableView: View {
 			.overlay(alignment: .top) { if index > 1 { Rectangle().fill(Color.hair).frame(height: 0.7) } }
 		}
 
-		/// A cell's words, `size` points high before the owner's choice of size, formulas drawn.
-		private func words(_ text: String, codeSize: CGFloat, size: CGFloat) -> Text {
-			MarkdownView.words(MarkdownView.inline(text, codeSize: codeSize), size: size * Look.shared.size, scale: displayScale)
+		/// A cell's words, `size` points high before the owner's choice of size, in `color`, formulas drawn within
+		/// `room`.
+		private func words(_ text: String, codeSize: CGFloat, size: CGFloat, color: Color = .ink, room: CGFloat? = nil) -> Text {
+			MarkdownView.words(MarkdownView.inline(text, codeSize: codeSize), size: size * Look.shared.size, scale: displayScale, room: room ?? Formula.room - 26, color: color, scheme: scheme)
 		}
 
-		private func cell(_ text: String, isHead: Bool, isOneLine: Bool, isRight: Bool) -> some View {
-			words(text, codeSize: size - 3.5, size: size - 2).font(.text(size - 2, isHead ? .semibold : .regular)).lineSpacing(2.5).foregroundStyle(isHead ? Color.of(.yellow) : .ink)
+		private func cell(_ text: String, isHead: Bool, isOneLine: Bool, isRight: Bool, width: CGFloat) -> some View {
+			words(text, codeSize: size - 3.5, size: size - 2, color: isHead ? .of(.yellow) : .ink, room: width).font(.text(size - 2, isHead ? .semibold : .regular)).lineSpacing(2.5).foregroundStyle(isHead ? Color.of(.yellow) : .ink)
 				.fixedSize(horizontal: false, vertical: true)
 				.lineLimit(isOneLine ? 1 : nil)
 				.multilineTextAlignment(isRight ? .trailing : .leading)
@@ -275,7 +277,7 @@ struct TableView: View {
 		// MARK: List
 
 		private func entry(_ name: String, _ value: String) -> some View {
-			Text("\(words(name, codeSize: size - 4, size: size - 3.5).font(.text(size - 3.5, .semibold)).foregroundStyle(Color.of(.yellow)))  \(words(value, codeSize: size - 3.5, size: size - 2))")
+			Text("\(words(name, codeSize: size - 4, size: size - 3.5, color: .of(.yellow)).font(.text(size - 3.5, .semibold)).foregroundStyle(Color.of(.yellow)))  \(words(value, codeSize: size - 3.5, size: size - 2))")
 				.font(.text(size - 2)).lineSpacing(3).foregroundStyle(Color.ink)
 		}
 

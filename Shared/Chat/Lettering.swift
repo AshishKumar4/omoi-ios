@@ -14,7 +14,7 @@ import SwiftUI
 		for run in styled.runs {
 			#if os(macOS)
 				if let written = run[FormulaKey.self], let formula = Formula.of(written.tex, display: false) {
-					result.append(formula.letter(source: String(styled[run.range].characters), font: font, color: color))
+					result.append(formula.letter(source: String(styled[run.range].characters), font: font, color: color, link: run.link))
 					continue
 				}
 			#endif

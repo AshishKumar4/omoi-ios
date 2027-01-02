@@ -18,8 +18,9 @@ struct MarkdownView: View, Equatable {
 	/// A click on its text that selects nothing.
 	var clicked: (@MainActor () -> Void)?
 	#if os(iOS)
-		/// Formulas are drawn on its pixels.
+		/// Formulas are drawn on its pixels, in its light.
 		@Environment(\.displayScale) private var displayScale
+		@Environment(\.colorScheme) private var scheme
 	#endif
 
 	#if os(macOS)
@@ -52,24 +53,28 @@ struct MarkdownView: View, Equatable {
 
 	#if os(iOS)
 		/// A line's words at `size` before the owner's choice of size, its formulas drawn.
-		private func words(_ styled: AttributedString, size: CGFloat) -> Text { Self.words(styled, size: size * Look.shared.size, scale: displayScale) }
+		/// A line's words at `size` before the owner's choice of size, in `color`, `inset` from the conversation's
+		/// edge, formulas drawn.
+		private func words(_ styled: AttributedString, size: CGFloat, color: Color = .ink, inset: CGFloat = 0) -> Text {
+			Self.words(styled, size: size * Look.shared.size, scale: displayScale, room: Formula.room - inset, color: color, scheme: scheme)
+		}
 
 		@ViewBuilder private func view(of block: MarkdownBlock, isWet: Bool) -> some View {
 			switch block {
 			case .paragraph(let text): words(isWet ? Self.drying(Self.inline(text)) : Self.inline(text), size: size).lineSpacing(4.5)
 			case .heading(let level, let text):
 				let high = level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5
-				words(Self.inline(text), size: high).font(.text(high, .bold)).foregroundStyle(Self.heading(level)).padding(.top, 7)
+				words(Self.inline(text), size: high, color: Self.heading(level)).font(.text(high, .bold)).foregroundStyle(Self.heading(level)).padding(.top, 7)
 			case .item(let depth, let marker, let text):
 				HStack(alignment: .firstTextBaseline, spacing: 9) {
 					if marker == "•" { Circle().fill(Color.accent.opacity(depth > 0 ? 0.55 : 1)).frame(width: 5.5, height: 5.5).offset(y: -3) } else {
 						Text(marker).font(.mono(size - 2.5, .semibold)).foregroundStyle(Color.accent).frame(minWidth: 19, alignment: .leading)
 					}
-					words(Self.inline(text), size: size).lineSpacing(3.5)
+					words(Self.inline(text), size: size, inset: CGFloat(depth) * 18 + 30).lineSpacing(3.5)
 				}
 				.padding(.leading, CGFloat(depth) * 18 + 2)
 			case .quote(let text):
-				words(Self.inline(text), size: size).italic().lineSpacing(3.5).foregroundStyle(Color.quiet).padding(.leading, 13)
+				words(Self.inline(text), size: size, color: .quiet, inset: 13).italic().lineSpacing(3.5).foregroundStyle(Color.quiet).padding(.leading, 13)
 					.overlay(alignment: .leading) { Capsule().fill(Color.accent.opacity(0.7)).frame(width: 3) }
 			case .code(let language, let code, let isNested): CodeBlock(language: language, code: code).padding(.leading, isNested ? 20 : 0)
 			case .table(let rows, let trailing): TableView(rows: rows, trailing: trailing, size: size)
@@ -101,7 +106,7 @@ struct MarkdownView: View, Equatable {
 	/// it is not drawn (`FormulaKey`).
 	static func inline(_ text: String, codeSize: CGFloat = 14) -> AttributedString {
 		var styled = AttributedString()
-		for run in inlineRuns(text: text) {
+		for (index, run) in inlineRuns(text: text).enumerated() {
 			var part = AttributedString(run.text)
 			var intent: InlinePresentationIntent = []
 			if run.strong { intent.insert(.stronglyEmphasized) }
@@ -111,9 +116,11 @@ struct MarkdownView: View, Equatable {
 			if !intent.isEmpty { part.inlinePresentationIntent = intent }
 			let file = run.file.map { FileLink($0, isFound: !run.fileIsLink) }
 			if let tex = run.tex {
-				part[FormulaKey.self] = InlineFormula(tex: tex, isDisplay: run.isDisplay)
+				part[FormulaKey.self] = InlineFormula(tex: tex, isDisplay: run.isDisplay, run: index)
 				part.font = .mono(codeSize)
 				part.foregroundColor = .of(.green)
+				// In a link's words, it leads where they lead.
+				part.link = run.link.flatMap(URL.init(string:)) ?? file?.url
 			} else if let link = run.link.flatMap(URL.init(string:)) {
 				part.link = link
 				part.foregroundColor = .of(.link)
@@ -133,18 +140,25 @@ struct MarkdownView: View, Equatable {
 
 	#if os(iOS)
 		/// A line's words as SwiftUI sets them, `size` points high, each formula drawn where it stands on the line's
-		/// baseline, in the text's own color; one that cannot be drawn stays as it was written.
-		static func words(_ styled: AttributedString, size: CGFloat, scale: CGFloat) -> Text {
+		/// baseline, in the text's own color (`color`, as `scheme` has it, where TeX asked for tints). One wider than
+		/// `room` is set smaller to fit it; one that would be too small so, or that a link's words hold (a picture in a
+		/// text leads nowhere), or that cannot be drawn, stays as it was written.
+		static func words(_ styled: AttributedString, size: CGFloat, scale: CGFloat, room: CGFloat, color: Color, scheme: ColorScheme) -> Text {
 			var (text, plain) = (Text(verbatim: ""), AttributedString())
 			for run in styled.runs {
-				guard let written = run[FormulaKey.self], let formula = Formula.of(written.tex, display: false), let image = formula.image(tex: written.tex, em: size, scale: scale) else {
+				var fits: (formula: Formula, em: CGFloat, image: CGImage)?
+				if let written = run[FormulaKey.self], run.link == nil, let formula = Formula.of(written.tex, display: false) {
+					let em = size * min(1, room / max(formula.width * size, 1))
+					if em >= size * Formula.least, let image = formula.image(tex: written.tex, em: em, scale: scale, color: color, scheme: scheme) { fits = (formula, em, image) }
+				}
+				guard let fits else {
 					plain += styled[run.range]
 					continue
 				}
 				if !plain.characters.isEmpty { text = Text("\(text)\(Text(plain))") }
 				plain = AttributedString()
-				let source = String(styled[run.range].characters)
-				text = Text("\(text)\(Text(Image(image, scale: scale, label: Text(source)).renderingMode(.template)).baselineOffset(-formula.depth * size))")
+				let drawn = Image(fits.image, scale: scale, label: Text(String(styled[run.range].characters)))
+				text = Text("\(text)\(Text(fits.formula.tints.isEmpty ? drawn.renderingMode(.template) : drawn.renderingMode(.original)).baselineOffset(-fits.formula.depth * fits.em))")
 			}
 			return plain.characters.isEmpty ? text : Text("\(text)\(Text(plain))")
 		}
