@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), everyPaneShows(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), everyPaneShows(), textShowsOnItsGround(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -69,6 +69,38 @@ import UniformTypeIdentifiers
 			}
 		}
 		print("check panes: ok")
+		return true
+	}
+
+	/// The head of a list of processes, black on green as its program writes it, can be read in light and dark.
+	private static func textShowsOnItsGround() -> Bool {
+		for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+			let (window, _, _) = make("@2")
+			defer { window.close() }
+			window.appearance = NSAppearance(named: appearance)
+			settle(window)
+			settle(window)
+			guard let content = window.contentView, let pane = content.descendants(ScreenView.self).first(where: { $0.screen?.lines.first?.runs.contains { $0.text.contains("COMMAND") } ?? false }) else { return fail("ground", "no list of processes") }
+			guard let picture = composited(content, scale: 2) else { return fail("ground", "no picture") }
+			let place = pane.convert(pane.bounds, to: content)
+			let top = content.isFlipped ? place.minY : content.bounds.height - place.maxY
+			func brightness(_ x: CGFloat, _ y: CGFloat) -> CGFloat? {
+				guard let dot = picture.colorAt(x: Int(x * 2), y: Int(y * 2))?.usingColorSpace(.sRGB) else { return nil }
+				let parts = [dot.redComponent, dot.greenComponent, dot.blueComponent].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+				return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+			}
+			// Left of the first word, whose line begins with a space.
+			guard let ground = brightness(place.minX + 3, top + 8) else { return fail("ground", "no ground") }
+			var most: CGFloat = 1
+			for y in stride(from: top + 3, to: top + 16, by: 0.5) {
+				for x in stride(from: place.minX + 8, to: place.minX + 200, by: 0.5) {
+					guard let dot = brightness(x, y) else { continue }
+					most = max(most, (max(dot, ground) + 0.05) / (min(dot, ground) + 0.05))
+				}
+			}
+			guard most > 4 else { return fail("ground", "\(appearance == .aqua ? "light" : "dark"): text shows \(most) to 1 on its ground") }
+		}
+		print("check ground: ok")
 		return true
 	}
 

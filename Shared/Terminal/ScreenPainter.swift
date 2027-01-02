@@ -82,8 +82,7 @@ import SwiftUI
 			let cells = run.cells
 			let x = CGFloat(column) * cell.width
 			let span = CGRect(x: x, y: y, width: CGFloat(cells * width) * cell.width, height: cell.height)
-			var (foreground, background) = (style.foreground.map(TerminalColors.color) ?? TerminalColors.foreground, style.background.map(TerminalColors.color))
-			if style.traits.contains(.reverse) { (foreground, background) = (background ?? TerminalColors.background, foreground) }
+			var (foreground, background) = TerminalColors.drawn(style, isText: !run.isPicture)
 			if style.traits.contains(.dim) { foreground = foreground.withAlphaComponent(0.55) }
 			if let background {
 				context.setFillColor(background.cgColor)
@@ -275,5 +274,17 @@ import SwiftUI
 		context.move(to: CGPoint(x: span.minX, y: y))
 		context.addLine(to: CGPoint(x: span.maxX, y: y))
 		context.strokePath()
+	}
+}
+
+private extension TerminalLine.Run {
+	/// Made of blocks, lines and the parts of a status line: its colors are those of a picture.
+	var isPicture: Bool {
+		text.unicodeScalars.allSatisfy { scalar in
+			switch scalar.value {
+			case 0x20, 0x2500...0x259F, 0x2800...0x28FF, 0xE0A0...0xE0D7, 0x1FB00...0x1FBFF: true
+			default: false
+			}
+		}
 	}
 }
