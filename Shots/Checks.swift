@@ -1761,14 +1761,14 @@ import UniformTypeIdentifiers
 		window.contentView = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
 		defer { window.close() }
 		guard let content = window.contentView else { return fail("pictures", "no window") }
-		/// Dots in the blue of the line each of them has, as the screen shows them.
+		/// Dots in the blue of the line each of them has, as the screen shows them: once, since it takes the view apart.
 		func lines() -> Int {
-			guard let picture = composited(content, scale: 1) else { return 0 }
+			guard let picture = composited(content, scale: 1), let bytes = picture.bitmapData else { return 0 }
 			var count = 0
-			for y in stride(from: 0, to: picture.pixelsHigh, by: 2) {
-				for x in stride(from: 260, to: picture.pixelsWide, by: 2) {
-					guard let dot = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-					if dot.blueComponent - dot.redComponent > 0.6, dot.blueComponent - dot.greenComponent > 0.3 { count += 1 }
+			for y in 0..<picture.pixelsHigh {
+				for x in 275..<picture.pixelsWide {
+					let dot = bytes + y * picture.bytesPerRow + x * 4
+					if Int(dot[2]) - Int(dot[0]) > 153, Int(dot[2]) - Int(dot[1]) > 76 { count += 1 }
 				}
 			}
 			return count
@@ -1776,10 +1776,13 @@ import UniformTypeIdentifiers
 		func height() -> CGFloat { content.firstDescendant(NSTableView.self)?.bounds.height ?? 0 }
 		settle(window)
 		let before = height()
-		guard waits(window, until: { lines() > 1500 }) else { return fail("pictures", "the pictures do not show: \(lines()) dots of their lines") }
-		settle(window)
+		for _ in 0..<5 { settle(window) }
+		let after = height()
+		guard abs(after - before) < 1, before > 0 else { return fail("pictures", "the conversation grew from \(before) to \(after) as they came") }
+		let shown = lines()
 		picture(window, "check-pictures")
-		guard abs(height() - before) < 1, before > 0 else { return fail("pictures", "the conversation grew from \(before) to \(height()) as they came") }
+		// The large one has some 1100, the small ones together 700, links and icons as many: without either, it is less.
+		guard shown > 2000 else { return fail("pictures", "the pictures do not show: \(shown) dots of their lines") }
 		print("check pictures: ok")
 		return true
 	}

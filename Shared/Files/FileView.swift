@@ -26,7 +26,7 @@ struct FileView: View {
 
 	var body: some View {
 		switch read.state {
-		case .reading(let have, let size) where read.url == nil: FileProgress(name: fileNameOf(path: read.path), have: have, size: size) { read.giveUp() }
+		case .reading(let have, let size) where read.url == nil: FileProgress(name: fileNameOf(path: read.path), have: have, size: size, isWaiting: read.isWaiting) { read.giveUp() }
 		case .failed(let why) where read.url == nil: FileProblem(name: fileNameOf(path: read.path), why: why) { read.reload() }
 		case .givenUp where read.url == nil: FileProblem(name: fileNameOf(path: read.path), why: "Given up. It was not read.") { read.reload() }
 		default:
@@ -138,11 +138,12 @@ struct PictureView: View {
 	}
 }
 
-/// How much of a file came, and a way to give it up.
+/// How much of a file came, that it waits for the computer, and a way to give it up.
 struct FileProgress: View {
 	let name: String
 	let have: Int64
 	let size: Int64?
+	var isWaiting = false
 	let giveUp: () -> Void
 
 	var body: some View {
@@ -154,6 +155,7 @@ struct FileProgress: View {
 			} else {
 				ProgressView().controlSize(.small)
 			}
+			if isWaiting { Text("The connection broke. It goes on once the computer is back.").font(.system(size: 12)).foregroundStyle(Color.attention).multilineTextAlignment(.center) }
 			Button("Give Up", action: giveUp).buttonStyle(.bordered)
 		}
 		.padding(30)

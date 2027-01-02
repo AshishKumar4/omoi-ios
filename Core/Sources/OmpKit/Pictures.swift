@@ -61,14 +61,12 @@ extension FileCache {
 	@concurrent func keep(_ data: Data, as name: String) async -> URL? {
 		guard let part = try? part() else { return nil }
 		do {
-			try part.handle.write(contentsOf: data)
-			try part.handle.close()
-			let file = try publish(part.url, facts: FileFacts(size: Int64(data.count), mtime: 0), of: name)
+			try data.write(to: part)
+			let file = try publish(part, facts: FileFacts(size: Int64(data.count), mtime: 0), of: name)
 			trim(to: Self.picturesBytes)
 			return file
 		} catch {
-			try? part.handle.close()
-			try? FileManager.default.removeItem(at: part.url)
+			try? FileManager.default.removeItem(at: part)
 			return nil
 		}
 	}

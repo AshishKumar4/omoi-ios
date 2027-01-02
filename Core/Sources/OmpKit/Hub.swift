@@ -219,6 +219,8 @@ public struct HubRequest: Encodable, Sendable {
 	public var later: Bool?
 	/// Of `read`: the size and time of the copy the app keeps; while they hold, no bytes come again.
 	public var have: FileFacts?
+	/// Of `read`: what the app has of one that broke off; while the file is still that one, the bytes go on from there.
+	public var part: FileStart?
 	/// Of a `read` of a picture: the entry it is of, its place there, and the most pixels of its longer side.
 	public var entry: String?
 	public var index: Int?
@@ -248,8 +250,8 @@ public struct HubRequest: Encodable, Sendable {
 	public static func lines(of view: String, from: Int, to: Int) -> Self { .init(op: "lines", v: view, from: from, to: to) }
 	/// A folder's entries, in pieces (`Connection.pieces`).
 	public static func list(_ path: String) -> Self { .init(op: "list", path: path) }
-	/// A file's bytes, in pieces; none while `have` still holds.
-	public static func read(_ path: String, have: FileFacts?) -> Self { .init(op: "read", path: path, have: have) }
+	/// A file's bytes, in pieces; none while `have` still holds, and those after `part` while that does.
+	public static func read(_ path: String, have: FileFacts?, part: FileStart? = nil) -> Self { .init(op: "read", path: path, have: have, part: part) }
 	/// Gives up the list or read of that request.
 	public static func stop(reading id: String) -> Self { .init(op: "stop", read: id) }
 	/// The `index`th picture of an entry of a session that is open, its longer side at most `most` pixels, in pieces.

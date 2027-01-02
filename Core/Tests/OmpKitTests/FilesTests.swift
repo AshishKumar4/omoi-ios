@@ -18,6 +18,8 @@ final class FilePC: Sendable {
 		var path: String
 		/// What it carried of the copy the app keeps: `size@mtime`.
 		var have: String?
+		/// What it carried of a read that broke off: where it goes on.
+		var at: Int?
 	}
 
 	private struct State {
@@ -56,6 +58,7 @@ final class FilePC: Sendable {
 	var pongs: [Int] { state.withLock { $0.pongs } }
 	func bytes(_ path: String) -> Data? { state.withLock { $0.files[path]?.bytes } }
 	func hold(_ path: String) { state.withLock { _ = $0.holds.insert(path) } }
+	func release(_ path: String) { state.withLock { _ = $0.holds.remove(path) } }
 	func breakNext(_ path: String) { state.withLock { _ = $0.breaks.insert(path) } }
 	func beforeSame(_ act: @escaping @Sendable () -> Void) { state.withLock { $0.beforeSame = act } }
 
@@ -66,6 +69,8 @@ final class FilePC: Sendable {
 			state.files[path] = File(bytes: bytes, mtime: mtime)
 		}
 	}
+
+	func remove(_ path: String) { state.withLock { _ = $0.files.removeValue(forKey: path) } }
 
 	/// What the computer tells the app that watches it.
 	func changed(_ path: String) -> String {
@@ -83,9 +88,9 @@ final class FilePC: Sendable {
 		}
 	}
 
-	private static func frames(of file: File, at path: String, id: String) -> [String] {
-		let head = #"{"t":"read","id":"\#(id)","path":"\#(path)","kind":"file","size":\#(file.bytes.count),"mtime":\#(file.mtime)\#(file.bytes.isEmpty ? #","end":true"# : "")}"#
-		let pieces = stride(from: 0, to: file.bytes.count, by: 30_000).map { at in
+	private static func frames(of file: File, at path: String, id: String, from: Int = 0) -> [String] {
+		let head = #"{"t":"read","id":"\#(id)","path":"\#(path)","kind":"file","size":\#(file.bytes.count),"mtime":\#(file.mtime),"mark":"\#(file.mtime)"\#(from > 0 ? #","at":\#(from)"# : "")\#(file.bytes.isEmpty ? #","end":true"# : "")}"#
+		let pieces = stride(from: from, to: file.bytes.count, by: 30_000).map { at in
 			let piece = file.bytes[at..<min(at + 30_000, file.bytes.count)]
 			let end = at + piece.count >= file.bytes.count ? #","end":true"# : ""
 			return #"{"t":"read","id":"\#(id)","at":\#(at),"data":"\#(piece.base64EncodedString())"\#(end)}"#
@@ -120,14 +125,14 @@ final class FilePC: Sendable {
 			return [done]
 		case "read":
 			let path = request["path"] as? String ?? ""
-			let have = request["have"] as? [String: Any]
+			let (have, part) = (request["have"] as? [String: Any], request["part"] as? [String: Any])
 			let (frames, beforeSame): ([String], (@Sendable () -> Void)?) = state.withLock { state in
-				state.reads.append(Read(id: id, path: path, have: have.map { "\($0["size"] ?? "")@\($0["mtime"] ?? "")" }))
+				state.reads.append(Read(id: id, path: path, have: have.map { "\($0["size"] ?? "")@\($0["mtime"] ?? "")" }, at: part?["at"] as? Int))
 				if state.holds.contains(path) { return ([], nil) }
 				guard let file = state.files[path] else { return ([#"{"t":"read","id":"\#(id)","error":"Nothing is at this path"}"#], nil) }
 				let head = #""t":"read","id":"\#(id)","path":"\#(path)","kind":"file","size":\#(file.bytes.count),"mtime":\#(file.mtime)"#
 				if (have?["size"] as? Int) == file.bytes.count, (have?["mtime"] as? Double) == file.mtime { return (["{\(head),\"same\":true,\"end\":true}"], state.beforeSame) }
-				let frames = Self.frames(of: file, at: path, id: id)
+				let frames = Self.frames(of: file, at: path, id: id, from: part?["mark"] as? String == "\(file.mtime)" ? part?["at"] as? Int ?? 0 : 0)
 				if state.breaks.remove(path) != nil {
 					return (Array(frames.prefix(2)) + [#"{"t":"read","id":"\#(id)","error":"It changed while it was read.","changed":true}"#], nil)
 				}
@@ -144,6 +149,8 @@ final class FilePC: Sendable {
 private final class Reach: Sendable {
 	private let links: Mutex<[HandLink]>
 	init(_ links: [HandLink]) { self.links = Mutex(links) }
+	/// It is reached no more.
+	func leave() { links.withLock { $0 = [] } }
 	func next() throws -> any Link {
 		try links.withLock { links in
 			guard !links.isEmpty else { throw LinkError.disconnected }
@@ -182,6 +189,11 @@ private final class Reach: Sendable {
 	/// The parts of reads the app writes to disk as they come, of this computer.
 	private func parts(of remote: Remote) -> [String] {
 		((try? FileManager.default.contentsOfDirectory(atPath: remote.fileCache.folder.path)) ?? []).filter { $0.hasPrefix(".part-") }
+	}
+
+	/// How much of the one read there is came to disk.
+	private func written(to remote: Remote) -> Int? {
+		parts(of: remote).first.flatMap { try? FileManager.default.attributesOfItem(atPath: remote.fileCache.folder.appending(path: $0).path)[.size] as? Int }
 	}
 
 	/// The `end` of a file's last piece is yes or no, that of a terminal's screen is a word: reading one as the other ended
@@ -256,9 +268,7 @@ private final class Reach: Sendable {
 		let id = try #require(pc.reads.last?.id)
 		let piece = Data(repeating: 7, count: 30_000).base64EncodedString()
 		link.give([#"{"t":"read","id":"\#(id)","path":"\#(path)","kind":"file","size":3000000000,"mtime":5}"#] + (0..<40).map { #"{"t":"read","id":"\#(id)","at":\#($0 * 30_000),"data":"\#(piece)"}"# })
-		try await wait("the pieces on disk") {
-			parts(of: remote).first.map { (try? FileManager.default.attributesOfItem(atPath: remote.fileCache.folder.appending(path: $0).path)[.size] as? Int) == 1_200_000 } == true
-		}
+		try await wait("the pieces on disk") { written(to: remote) == 1_200_000 }
 		try await wait("how much came") { if case .reading(_, 3_000_000_000?) = film.state { true } else { false } }
 		#expect(film.url == nil && film.head == nil)
 		if let before, let now = Self.resident() { #expect(now - before < 200 << 20, "memory grew by \(now - before) bytes") }
@@ -369,6 +379,58 @@ private final class Reach: Sendable {
 		#expect(pc.watched == [Self.path, Self.path])
 		read.close()
 		await remote.forget()
+	}
+
+	/// The line breaks while a file comes: what came stays, and once the computer is back only the rest of it comes. Changed
+	/// meanwhile, or of another machine at the same address, it is read from the first byte on; gone meanwhile, it says so.
+	/// Given up while the computer is away, it is not read by itself.
+	@Test func aReadGoesOnWhereTheLineBroke() async throws {
+		let other = Data((0..<70_000).map { UInt8($0 % 249) })
+		/// Breaks the line after 60000 bytes of 70000, and lets the computer come back, or stay away.
+		func broken(_ pc: FilePC, back: FilePC?, meanwhile: () -> Void = {}) async throws -> (remote: Remote, read: FileRead) {
+			pc.hold(Self.path)
+			let first = link(pc)
+			let reach = Reach([first] + (back.map { [link($0)] } ?? []))
+			let remote = Remote(name: "pc", copy: "files-test-\(UUID().uuidString)", connection: Connection(watching: []) { try reach.next() })
+			await remote.start()
+			try await wait("the computer") { remote.state == .online && remote.features.contains("files") }
+			let read = remote.file(Self.path)
+			try await wait("the read asked") { pc.reads.count == 1 }
+			first.give(Array(pc.frames(of: Self.path, id: pc.reads[0].id).prefix(3)))
+			try await wait("two pieces") { written(to: remote) == 60_000 }
+			meanwhile()
+			pc.release(Self.path)
+			if back == nil { reach.leave() }
+			first.close()
+			return (remote, read)
+		}
+
+		for (name, back, bytes, at) in [
+			("the same file", nil, Self.bytes, 60_000), ("another file", nil, other, 60_000), ("another machine", FilePC(machine: "m2", files: [Self.path: other]), other, nil),
+		] as [(String, FilePC?, Data, Int?)] {
+			let pc = FilePC(files: [Self.path: Self.bytes])
+			let (remote, read) = try await broken(pc, back: back ?? pc) { if back == nil, bytes != Self.bytes { pc.change(Self.path, to: bytes) } }
+			try await wait("\(name), whole") { read.state == .whole }
+			#expect(!read.isWaiting && read.url.map { (try? Data(contentsOf: $0)) == bytes } == true, "\(name)")
+			#expect((back ?? pc).reads.last?.at == at, "\(name)")
+			#expect(parts(of: remote).isEmpty, "\(name)")
+			read.close()
+			await remote.forget()
+		}
+
+		let gone = FilePC(files: [Self.path: Self.bytes])
+		let (remote, read) = try await broken(gone, back: gone) { gone.remove(Self.path) }
+		try await wait("that it is gone") { if case .failed = read.state { true } else { false } }
+		#expect(!read.isWaiting && parts(of: remote).isEmpty)
+		read.close()
+		await remote.forget()
+
+		let (away, waiting) = try await broken(FilePC(files: [Self.path: Self.bytes]), back: nil)
+		try await wait("that it waits") { waiting.isWaiting && waiting.state == .reading(have: 60_000, size: 70_000) }
+		waiting.giveUp()
+		#expect(waiting.state == .givenUp && !waiting.isWaiting && parts(of: away).isEmpty)
+		waiting.close()
+		await away.forget()
 	}
 
 	/// A copy changed or removed here is never taken for the computer's: it is read again whole. Nor is one of another

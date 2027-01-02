@@ -126,6 +126,8 @@ public final class Remote {
 	@ObservationIgnored public private(set) var fileCache: FileCache
 	/// Who watches the files and folders shown, each by its token.
 	@ObservationIgnored var watchers: [UUID: FileWatcher] = [:]
+	/// How often it was reached: a read that broke off tells by it whether the computer came back since it began.
+	@ObservationIgnored var reaches = 0
 	/// The name this device keeps what it knows of the computer under.
 	@ObservationIgnored private let copyName: String
 	@ObservationIgnored private let copy: LocalCopy

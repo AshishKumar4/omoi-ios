@@ -13,6 +13,12 @@ public struct FileFacts: Codable, Hashable, Sendable {
 	public init(size: Int64, mtime: Double) { (self.size, self.mtime) = (size, mtime) }
 }
 
+/// The first `at` bytes of a file, and how the computer marked the file as they came.
+public struct FileStart: Encodable, Hashable, Sendable {
+	public var mark: String
+	public var at: UInt64
+}
+
 /// A file or folder that is there, as the computer resolved it: the answer of `stat` for each path, and of `watch`.
 public struct FileFound: Decodable, Hashable, Sendable {
 	public var path: String
@@ -134,11 +140,11 @@ public struct FileCache: Sendable {
 	}
 
 	/// A new file to write a read into, beside the copies: it takes the copy's place once whole.
-	func part() throws -> (url: URL, handle: FileHandle) {
+	func part() throws -> URL {
 		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 		let part = folder.appending(path: ".part-" + UUID().uuidString)
 		guard FileManager.default.createFile(atPath: part.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
-		return (part, try FileHandle(forWritingTo: part))
+		return part
 	}
 
 	/// What was written to `part` is the copy of `path` now, with its facts, in the copy's place at once: a view that
@@ -174,10 +180,27 @@ public struct FileCache: Sendable {
 	}
 }
 
+/// What came of a file so far, on disk: a read whose line broke goes on from it. Let go, it is gone.
+private final class FileBegun: Sendable {
+	/// Where the whole file will be kept: of one machine.
+	let cache: FileCache
+	let url: URL
+	let fetch: FileFetch
+	/// How large the file is, as its head told.
+	let size: Int64
+
+	init(_ fetch: FileFetch, of size: Int64, in cache: FileCache) throws { (self.cache, url, self.fetch, self.size) = (cache, try cache.part(), fetch, size) }
+
+	deinit { try? FileManager.default.removeItem(at: url) }
+
+	var start: FileStart? { fetch.part().map { FileStart(mark: $0.mark, at: $0.at) } }
+}
+
 /// A file of a computer as a view shows it: on its way, with how much came; whole, as the app's copy of it on disk and
 /// its first bytes; a folder; or why not. It is watched from the start, and read again when the computer tells of a
-/// change, also one told while it was read or while the computer was away. Its bytes go to disk as they come, off the
-/// main actor: however large the file, the app holds only its first bytes.
+/// change, also one told while it was read or while the computer was away. A read whose line breaks keeps what came, and
+/// goes on from there once the computer is back. Its bytes go to disk as they come, off the main actor: however large the
+/// file, the app holds only its first bytes.
 @MainActor @Observable public final class FileRead {
 	public enum State: Equatable, Sendable {
 		case reading(have: Int64, size: Int64?)
@@ -192,6 +215,8 @@ public struct FileCache: Sendable {
 	nonisolated public static let previewBytes = 1 << 20
 
 	public private(set) var state = State.reading(have: 0, size: nil)
+	/// The line broke while it was read: it goes on once the computer is back.
+	public private(set) var isWaiting = false
 	/// Where it is, as asked, and once the computer said so, links followed.
 	public private(set) var path: String
 	/// The app's copy of the whole file, for the system to show. What leaves the app is a copy of its own (`export`).
@@ -217,6 +242,8 @@ public struct FileCache: Sendable {
 	/// Each read's number: what a read that was given up still says is not heard.
 	@ObservationIgnored private var reads = 0
 	@ObservationIgnored private let asked: String
+	/// What came before the line broke.
+	@ObservationIgnored private var begun: FileBegun?
 
 	init(_ path: String, on remote: Remote) {
 		(self.path, asked, self.remote) = (path, path, remote)
@@ -225,7 +252,10 @@ public struct FileCache: Sendable {
 
 	private func heard(_ change: FileChange, isAnswer: Bool) {
 		isGone = change.kind == nil && url != nil
-		if told.hear(stamp: change.stamp, isAnswer: isAnswer) { load() }
+		let isNews = told.hear(stamp: change.stamp, isAnswer: isAnswer)
+		// Whatever the computer says, it is back: a read that waits goes on. What the user gave up is not read again only
+		// because of that.
+		if isWaiting || isNews && !(isAnswer && state == .givenUp) { load() }
 	}
 
 	/// What a read comes to.
@@ -233,7 +263,9 @@ public struct FileCache: Sendable {
 		case whole(FetchedFile, URL, Data)
 		case folder(String)
 		case failed(String)
-		/// The link went, or the computer stopped sending it.
+		/// The line broke: what came until then.
+		case broken(FileBegun?)
+		/// It was given up.
 		case ended
 	}
 
@@ -241,10 +273,13 @@ public struct FileCache: Sendable {
 	func load() {
 		guard let remote else { return }
 		task?.cancel()
-		if !isAgain { state = .reading(have: 0, size: nil) }
+		// Another machine at the same address has files of its own.
+		let begun = begun.flatMap { $0.cache.folder == remote.fileCache.folder ? $0 : nil }
+		(self.begun, isWaiting) = (nil, false)
+		if !isAgain { state = Self.reading(begun) }
 		told.begin()
 		reads += 1
-		let (number, asked, cache, connection) = (reads, asked, remote.fileCache, remote.connection)
+		let (number, asked, cache, connection, reaches) = (reads, asked, remote.fileCache, remote.connection, remote.reaches)
 		task = Task { [weak self] in
 			#if DEBUG
 				if let demo = remote.demoFile?(asked) {
@@ -252,7 +287,7 @@ public struct FileCache: Sendable {
 					return
 				}
 			#endif
-			let fetched = await Self.fetch(asked, cache: cache, from: connection) { [weak self] have, size in self?.came(have, of: size, in: number) }
+			let fetched = await Self.fetch(asked, begun: begun, cache: cache, from: connection) { [weak self] have, size in self?.came(have, of: size, in: number) }
 			guard !Task.isCancelled, let self else { return }
 			task = nil
 			switch fetched {
@@ -265,11 +300,21 @@ public struct FileCache: Sendable {
 				// A change that did not take leaves what showed.
 				if told.end(stamp: told.shown()) { return load() }
 				state = url == nil ? .failed(why) : .whole
+			case .broken(let begun):
+				self.begun = begun
+				let isNews = told.end(stamp: told.shown())
+				// It came back before this was told. Else it answers its watch once it is, and the read goes on.
+				if isNews || self.remote.map({ $0.reaches != reaches }) == true { return load() }
+				(state, isWaiting) = url == nil ? (Self.reading(begun), true) : (.whole, false)
 			case .ended:
 				if told.end(stamp: told.shown()) { return load() }
 				state = url == nil ? .givenUp : .whole
 			}
 		}
+	}
+
+	private static func reading(_ begun: FileBegun?) -> State {
+		.reading(have: Int64(begun?.start?.at ?? 0), size: begun?.size)
 	}
 
 	private func came(_ have: Int64, of size: Int64, in read: Int) {
@@ -279,59 +324,63 @@ public struct FileCache: Sendable {
 
 	/// Reads the file at `path` into the cache, off the main actor: with the facts of the copy kept, whose bytes do not
 	/// come again while they hold; a copy the computer says holds that is not whole here is read again whole, and so is a
-	/// file that changed while it was read, once. `came` hears how large it is, then how much came.
-	@concurrent private nonisolated static func fetch(_ path: String, cache: FileCache, from connection: Connection, came: @escaping @MainActor @Sendable (Int64, Int64) -> Void) async -> Fetched {
-		var (keeps, again) = (true, false)
-		while !Task.isCancelled {
+	/// file that changed while it was read, once. Of one whose line broke, `begun`, only the rest comes while it is still
+	/// the same file. `came` hears how large it is, then how much came.
+	@concurrent private nonisolated static func fetch(
+		_ path: String, begun: FileBegun?, cache: FileCache, from connection: Connection, came: @escaping @MainActor @Sendable (Int64, Int64) -> Void
+	) async -> Fetched {
+		var (begun, keeps, again) = (begun, true, false)
+		reads: while !Task.isCancelled {
 			let have = keeps ? cache.facts(of: path) : nil
-			let frames = await connection.pieces(.read(path, have: have))
-			let fetch = FileFetch()
-			var part: (url: URL, handle: FileHandle)?
-			defer {
-				if let part {
-					try? part.handle.close()
-					try? FileManager.default.removeItem(at: part.url)
-				}
-			}
+			let frames = await connection.pieces(.read(path, have: have, part: begun?.start))
+			let fetch = begun?.fetch ?? FileFetch()
+			var writing: FileHandle?
+			defer { try? writing?.close() }
 			var told = ContinuousClock.now
 			do {
-				reading: for try await frame in frames {
+				for try await frame in frames {
 					switch fetch.take(frame: frame) {
 					case .nothing: continue
 					case .folder(let path): return .folder(path)
 					case .failed(let why): return .failed(why)
 					case .changed where !again:
-						again = true
-						break reading
+						(begun, again) = (nil, true)
+						continue reads
 					case .changed: return .failed("The file changes while it is read. It is read again once it is still.")
 					case .same(let file):
 						guard cache.facts(of: path) == FileFacts(size: Int64(file.size), mtime: file.mtime) else {
-							keeps = false
-							break reading
+							(begun, keeps) = (nil, false)
+							continue reads
 						}
 						let url = cache.url(of: path)
 						return .whole(file, url, try FileCache.head(of: url, bytes: FileRead.previewBytes))
 					case .bytes(let bytes, let have, let size, let whole):
-						if part == nil { part = try cache.part() }
-						if !bytes.isEmpty { try part?.handle.write(contentsOf: bytes) }
-						if let whole, let written = part {
-							try written.handle.close()
+						// The head makes the part; of another file now, it says another size.
+						let part = try begun.flatMap { $0.size == Int64(size) ? $0 : nil } ?? FileBegun(fetch, of: Int64(size), in: cache)
+						begun = part
+						if writing == nil {
+							// The head: as many of the bytes that came before count as it says, and the rest goes after them.
+							writing = try FileHandle(forWritingTo: part.url)
+							try writing?.truncate(atOffset: have)
+						}
+						if !bytes.isEmpty { try writing?.write(contentsOf: bytes) }
+						if let whole {
+							try writing?.close()
 							// Its first bytes from what was written: the copy may be another read's by then.
-							let head = try FileCache.head(of: written.url, bytes: FileRead.previewBytes)
-							let url = try cache.publish(written.url, facts: FileFacts(size: Int64(whole.size), mtime: whole.mtime), of: path)
-							part = nil
+							let head = try FileCache.head(of: part.url, bytes: FileRead.previewBytes)
+							let url = try cache.publish(part.url, facts: FileFacts(size: Int64(whole.size), mtime: whole.mtime), of: path)
 							return .whole(whole, url, head)
 						}
 						// How large it is as soon as its head tells, how much came at most ten times a second after.
-						if have == 0 || ContinuousClock.now - told > .milliseconds(100) {
+						if bytes.isEmpty || ContinuousClock.now - told > .milliseconds(100) {
 							told = .now
 							Task { @MainActor in came(Int64(have), Int64(size)) }
 						}
 					}
 				}
-				if !again, keeps { return .ended }
+				return .ended
 			} catch {
-				return Task.isCancelled ? .ended : error is LinkError ? .ended : .failed(error.localizedDescription)
+				return Task.isCancelled ? .ended : error is LinkError ? .broken(begun) : .failed(error.localizedDescription)
 			}
 		}
 		return .ended
@@ -370,7 +419,7 @@ public struct FileCache: Sendable {
 	/// Nothing more of it comes.
 	public func giveUp() {
 		task?.cancel()
-		task = nil
+		(task, begun, isWaiting) = (nil, nil, false)
 		_ = told.end(stamp: told.shown())
 		state = url == nil ? .givenUp : .whole
 	}
@@ -381,9 +430,7 @@ public struct FileCache: Sendable {
 	/// It shows no more: nothing more is read or watched for it, and it holds none of its bytes.
 	public func close() {
 		task?.cancel()
-		task = nil
-		watching = nil
-		head = nil
+		(task, begun, watching, head) = (nil, nil, nil, nil)
 	}
 }
 
@@ -568,6 +615,7 @@ extension Remote {
 	/// What the app watches, asked for again on a new connection: the computer knew only the one before, and what it
 	/// answers now tells what changed while it was away.
 	func watchAgain() {
+		reaches += 1
 		for token in watchers.keys { askWatch(token) }
 	}
 }
