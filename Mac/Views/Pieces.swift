@@ -259,9 +259,15 @@ final class PieceView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
 		return NSRange(location: line.location, length: line.length - (ends ? 1 : 0))
 	}
 
-	func link(at index: Int) -> URL? {
-		guard index < text.length else { return nil }
-		return text.attribute(.link, at: index, effectiveRange: nil) as? URL
+	/// The link whose letters are at `point`. The letter nearest it is the next one from the middle of each on, also past the
+	/// last of a link.
+	func link(at point: CGPoint) -> URL? {
+		var found: URL?
+		text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { link, range, stop in
+			guard let url = link as? URL, rects(of: range).contains(where: { $0.insetBy(dx: -1, dy: 0).contains(point) }) else { return }
+			(found, stop.pointee) = (url, true)
+		}
+		return found
 	}
 
 	// MARK: The hand

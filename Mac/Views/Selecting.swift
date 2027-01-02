@@ -166,7 +166,7 @@ extension EnvironmentValues {
 		whole = [:]
 		select(in: pieces)
 		let moved = followHand(from: event, in: scroller, of: window)
-		guard moved || unit != .letter || extends else { return click(at: start, in: piece) }
+		guard moved || unit != .letter || extends else { return click(at: start, in: piece, link: piece.link(at: piece.convert(event.locationInWindow, from: nil))) }
 		offer()
 	}
 
@@ -175,6 +175,9 @@ extension EnvironmentValues {
 		guard let window = scroller.window, followHand(from: event, in: scroller, of: window, starts: { self.begin(at: event.locationInWindow, in: scroller) }) else { return }
 		if hasSelection { offer() } else { letGo() }
 	}
+
+	/// A press on a trackpad moves the pointer by a point or two: nearer than this it is still a click.
+	private static let slack: CGFloat = 4
 
 	/// Selects to where the hand is until it lets go; true once it moved. Held beyond the edge, the conversation scrolls
 	/// on. That is the reader's own scrolling, and the list is told so: one that follows the end would else go back there.
@@ -186,6 +189,7 @@ extension EnvironmentValues {
 		while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]), next.type != .leftMouseUp {
 			if next.type == .leftMouseDragged {
 				if !moved {
+					guard hypot(next.locationInWindow.x - event.locationInWindow.x, next.locationInWindow.y - event.locationInWindow.y) >= Self.slack else { continue }
 					starts()
 					tell(NSScrollView.willStartLiveScrollNotification)
 				}
@@ -200,10 +204,10 @@ extension EnvironmentValues {
 	}
 
 	/// A click without a drag: a comment opens, a link opens, and anything else lets go of what was selected.
-	private func click(at spot: Spot, in piece: PieceView) {
+	private func click(at spot: Spot, in piece: PieceView, link: URL?) {
 		if let remark = remarks.all.first(where: { $0.marks[spot.piece].map { NSLocationInRange(spot.index, $0) } == true }) { return open(remark) }
 		letGo()
-		if let link = piece.link(at: spot.index) {
+		if let link {
 			// As the conversation's view opens links: a file of the computer beside it, the web in the browser.
 			piece.opens?(link)
 		} else {
