@@ -7,10 +7,17 @@ import SwiftUI
 	static func text(_ size: CGFloat, _ weight: PlatformFont.Weight = .regular) -> PlatformFont { .systemFont(ofSize: size * Look.shared.size, weight: weight) }
 	static func mono(_ size: CGFloat, _ weight: PlatformFont.Weight = .regular) -> PlatformFont { .monospacedSystemFont(ofSize: size * Look.shared.size, weight: weight) }
 
-	/// `styled` in `font` and `color`, where its own runs do not ask for code, emphasis, a color or a link.
+	/// `styled` in `font` and `color`, where its own runs do not ask for code, emphasis, a color or a link. On the Mac a
+	/// formula is drawn in the line, in `color`; elsewhere, and where it cannot be drawn, it stays as written, as code.
 	static func letters(_ styled: AttributedString, font: PlatformFont, color: Color, codeSize: CGFloat = 14) -> NSMutableAttributedString {
 		let result = NSMutableAttributedString()
 		for run in styled.runs {
+			#if os(macOS)
+				if let written = run[FormulaKey.self], let formula = Formula.of(written.tex, display: false) {
+					result.append(formula.letter(source: String(styled[run.range].characters), font: font, color: color))
+					continue
+				}
+			#endif
 			let intent = run.inlinePresentationIntent ?? []
 			var face = intent.contains(.code) ? mono(codeSize) : font
 			if intent.contains(.stronglyEmphasized) { face = face.bold }

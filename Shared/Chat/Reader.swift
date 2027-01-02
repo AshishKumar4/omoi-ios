@@ -434,6 +434,8 @@ private struct ReaderSheet: View {
 				case .code(let language, let code, let isNested): add(code.painted(as: Language(language)), .mono(12.5), spacing: 2.5, indent: isNested ? 28 : 8, breaks: .byCharWrapping)
 				case .table(let rows, _): add(rows.map { MarkdownView.inline($0.joined(separator: "  |  ")) }.reduce(into: AttributedString()) { $0 += ($0.characters.isEmpty ? "" : "\n") + $1 }, .text(size - 2))
 				case .rule: ranges.append(NSRange(location: page.length, length: 0))
+				// As written, to select in and copy from as it is; formulas in a line are so as well.
+				case .math(_, let source): add(AttributedString(source), .mono(12.5), spacing: 2.5, indent: 8, breaks: .byCharWrapping)
 				}
 			}
 		}

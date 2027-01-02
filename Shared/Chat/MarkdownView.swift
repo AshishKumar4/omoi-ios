@@ -17,6 +17,10 @@ struct MarkdownView: View, Equatable {
 	var source: String?
 	/// A click on its text that selects nothing.
 	var clicked: (@MainActor () -> Void)?
+	#if os(iOS)
+		/// Formulas are drawn on its pixels.
+		@Environment(\.displayScale) private var displayScale
+	#endif
 
 	#if os(macOS)
 		var body: some View {
@@ -47,25 +51,30 @@ struct MarkdownView: View, Equatable {
 	#endif
 
 	#if os(iOS)
+		/// A line's words at `size` before the owner's choice of size, its formulas drawn.
+		private func words(_ styled: AttributedString, size: CGFloat) -> Text { Self.words(styled, size: size * Look.shared.size, scale: displayScale) }
+
 		@ViewBuilder private func view(of block: MarkdownBlock, isWet: Bool) -> some View {
 			switch block {
-			case .paragraph(let text): Text(isWet ? Self.drying(Self.inline(text)) : Self.inline(text)).lineSpacing(4.5)
+			case .paragraph(let text): words(isWet ? Self.drying(Self.inline(text)) : Self.inline(text), size: size).lineSpacing(4.5)
 			case .heading(let level, let text):
-				Text(Self.inline(text)).font(.text(level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5, .bold)).foregroundStyle(Self.heading(level)).padding(.top, 7)
+				let high = level < 2 ? size + 5 : level == 2 ? size + 2.5 : size + 0.5
+				words(Self.inline(text), size: high).font(.text(high, .bold)).foregroundStyle(Self.heading(level)).padding(.top, 7)
 			case .item(let depth, let marker, let text):
 				HStack(alignment: .firstTextBaseline, spacing: 9) {
 					if marker == "•" { Circle().fill(Color.accent.opacity(depth > 0 ? 0.55 : 1)).frame(width: 5.5, height: 5.5).offset(y: -3) } else {
 						Text(marker).font(.mono(size - 2.5, .semibold)).foregroundStyle(Color.accent).frame(minWidth: 19, alignment: .leading)
 					}
-					Text(Self.inline(text)).lineSpacing(3.5)
+					words(Self.inline(text), size: size).lineSpacing(3.5)
 				}
 				.padding(.leading, CGFloat(depth) * 18 + 2)
 			case .quote(let text):
-				Text(Self.inline(text)).italic().lineSpacing(3.5).foregroundStyle(Color.quiet).padding(.leading, 13)
+				words(Self.inline(text), size: size).italic().lineSpacing(3.5).foregroundStyle(Color.quiet).padding(.leading, 13)
 					.overlay(alignment: .leading) { Capsule().fill(Color.accent.opacity(0.7)).frame(width: 3) }
 			case .code(let language, let code, let isNested): CodeBlock(language: language, code: code).padding(.leading, isNested ? 20 : 0)
 			case .table(let rows, let trailing): TableView(rows: rows, trailing: trailing, size: size)
 			case .rule: Rectangle().fill(Color.hair).frame(height: 1).padding(.vertical, 4)
+			case .math(let tex, let source): FormulaBlock(tex: tex, source: source, size: size).padding(.vertical, 2)
 			}
 		}
 
@@ -85,47 +94,60 @@ struct MarkdownView: View, Equatable {
 	/// As in OMP's terminal: a hue for each depth.
 	static func heading(_ level: UInt32) -> Color { .of(level < 2 ? .magenta : level == 2 ? .yellow : .blue2) }
 
-	/// Emphasis, code and links in the colors OMP's terminal gives them. A file of the computer that a link names, or
-	/// code written as a file's name, is a link of its own (`FileLink`): a click opens it beside the conversation.
+	/// Emphasis, code, links and formulas in the colors OMP's terminal gives them, as the shared core reads the line. A
+	/// file of the computer that a link names, or code written as a file's name, is a link of its own (`FileLink`): a
+	/// click opens it beside the conversation. A formula keeps its TeX as written and is set as code, as it shows where
+	/// it is not drawn (`FormulaKey`).
 	static func inline(_ text: String, codeSize: CGFloat = 14) -> AttributedString {
-		let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-		var styled = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
-		for run in styled.runs {
-			let opens = run.link.map { $0.scheme?.hasPrefix("http") == true || $0.scheme == "mailto" } ?? false
-			// What a link names on the computer, or code written as a file's name, which may name none.
-			let file = opens ? nil : run.link.flatMap { fileLinkTarget(address: $0.absoluteString) }.map { FileLink($0, isFound: false) }
-				?? (run.inlinePresentationIntent?.contains(.code) == true ? fileCodeTarget(code: String(styled[run.range].characters)).map { FileLink($0, isFound: true) } : nil)
-			if run.inlinePresentationIntent?.contains(.code) == true {
-				styled[run.range].font = .mono(codeSize)
-				styled[run.range].foregroundColor = .of(.green)
-				if !opens { styled[run.range].link = file?.url }
-				if file != nil { styled[run.range].underlineStyle = .single }
-			} else if run.link != nil {
-				if !opens { styled[run.range].link = file?.url }
-				styled[run.range].foregroundColor = .of(opens ? .link : .green)
-				styled[run.range].underlineStyle = opens || file != nil ? .single : nil
-			} else if let intent = run.inlinePresentationIntent, intent.contains(.stronglyEmphasized) || intent.contains(.emphasized) {
-				styled[run.range].foregroundColor = .of(.magenta)
+		var styled = AttributedString()
+		for run in inlineRuns(text: text) {
+			var part = AttributedString(run.text)
+			var intent: InlinePresentationIntent = []
+			if run.strong { intent.insert(.stronglyEmphasized) }
+			if run.emphasis { intent.insert(.emphasized) }
+			if run.code || run.tex != nil { intent.insert(.code) }
+			if run.strike { intent.insert(.strikethrough) }
+			if !intent.isEmpty { part.inlinePresentationIntent = intent }
+			let file = run.file.map { FileLink($0, isFound: !run.fileIsLink) }
+			if let tex = run.tex {
+				part[FormulaKey.self] = InlineFormula(tex: tex, isDisplay: run.isDisplay)
+				part.font = .mono(codeSize)
+				part.foregroundColor = .of(.green)
+			} else if let link = run.link.flatMap(URL.init(string:)) {
+				part.link = link
+				part.foregroundColor = .of(.link)
+				part.underlineStyle = .single
+			} else if run.code || file != nil {
+				if run.code { part.font = .mono(codeSize) }
+				part.foregroundColor = .of(.green)
+				part.link = file?.url
+				if file != nil { part.underlineStyle = .single }
+			} else if run.strong || run.emphasis {
+				part.foregroundColor = .of(.magenta)
 			}
+			styled += part
 		}
-		return text.contains("://") ? linked(styled) : styled
+		return styled
 	}
 
-	private static let links = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-	/// Addresses that stand in the text as they are.
-	private static func linked(_ text: AttributedString) -> AttributedString {
-		var text = text
-		let plain = String(text.characters)
-		for match in links?.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) ?? [] {
-			guard let url = match.url, url.scheme?.hasPrefix("http") == true, let range = Range(match.range, in: text) else { continue }
-			guard text[range].runs.allSatisfy({ $0.link == nil && $0.inlinePresentationIntent?.contains(.code) != true }) else { continue }
-			text[range].link = url
-			text[range].foregroundColor = .of(.link)
-			text[range].underlineStyle = .single
+	#if os(iOS)
+		/// A line's words as SwiftUI sets them, `size` points high, each formula drawn where it stands on the line's
+		/// baseline, in the text's own color; one that cannot be drawn stays as it was written.
+		static func words(_ styled: AttributedString, size: CGFloat, scale: CGFloat) -> Text {
+			var (text, plain) = (Text(verbatim: ""), AttributedString())
+			for run in styled.runs {
+				guard let written = run[FormulaKey.self], let formula = Formula.of(written.tex, display: false), let image = formula.image(tex: written.tex, em: size, scale: scale) else {
+					plain += styled[run.range]
+					continue
+				}
+				if !plain.characters.isEmpty { text = Text("\(text)\(Text(plain))") }
+				plain = AttributedString()
+				let source = String(styled[run.range].characters)
+				text = Text("\(text)\(Text(Image(image, scale: scale, label: Text(source)).renderingMode(.template)).baselineOffset(-formula.depth * size))")
+			}
+			return plain.characters.isEmpty ? text : Text("\(text)\(Text(plain))")
 		}
-		return text
-	}
+	#endif
 }
 
 private struct CodeBlock: View {
@@ -274,7 +296,7 @@ private struct CodeBlock: View {
 			var parts: [Part] = []
 			for (index, block) in MarkdownBlock.blocks(of: text).enumerated() {
 				switch block {
-				case .code, .table: parts.append(.block(index, block))
+				case .code, .table, .math: parts.append(.block(index, block))
 				default:
 					if case .words(let blocks)? = parts.last { parts[parts.count - 1] = .words(blocks + [(index, block)]) } else { parts.append(.words([(index, block)])) }
 				}
@@ -337,7 +359,7 @@ private struct CodeBlock: View {
 					marks.append(.bar(CGRect(x: 0, y: y + 4, width: room, height: 1), .hair))
 					y += 9
 				// They have views of their own.
-				case .code, .table: break
+				case .code, .table, .math: break
 				}
 			}
 			guard !fills else { return Placement(cells: cells, marks: marks, size: CGSize(width: room, height: y)) }
@@ -360,8 +382,52 @@ private struct CodeBlock: View {
 				CodeBlock(language: language, code: code, key: PieceKey(row: row ?? "", path: [index])).padding(.leading, isNested ? 20 : 0).commentsOnWhole([[index]])
 			case .table(let rows, let trailing):
 				TableView(rows: rows, trailing: trailing, size: size, block: index).commentsOnWhole(MacText.Part.block(index, block).paths)
+			case .math(let tex, let source): MathBlock(tex: tex, source: source, size: size, key: PieceKey(row: row ?? "", path: [index])).commentsOnWhole([[index]])
 			default: EmptyView()
 			}
+		}
+	}
+#endif
+
+#if os(macOS)
+	/// A formula on lines of its own, in the room of the conversation: as wide as it is, a little smaller where it is a
+	/// little too wide, and moving sideways where it is wider. It is a piece of the conversation as a paragraph is: what
+	/// is selected over it copies its TeX as written.
+	private struct MathBlock: View {
+		let tex: String
+		let source: String
+		let size: CGFloat
+		let key: PieceKey
+
+		@MainActor private static let letters = Remembered<NSAttributedString>()
+
+		var body: some View {
+			// Read here, so that another size or theme sets it anew.
+			let look = "\(size)\u{0}\(Look.shared.size)\u{0}\(Look.shared.themes)"
+			let letters = Self.letters("\(look)\u{0}\(tex)") {
+				let font = Lettering.text(size)
+				let letter = Formula.of(tex, display: true).map { $0.letter(source: source, font: font, color: .ink) }
+					?? Lettering.letters(AttributedString(source), font: Lettering.mono(size - 2.5), color: .of(.green))
+				let centered = NSMutableAttributedString(attributedString: letter)
+				centered.addAttribute(.paragraphStyle, value: Lettering.paragraph(spacing: 0, alignment: letter.length == 1 ? .center : .natural), range: NSRange(location: 0, length: centered.length))
+				return centered
+			}
+			PlacedTexts { [key] in Self.placed(letters, key: key, in: $0) }
+		}
+
+		/// In the room, where it fits at the least size a formula is shrunk to; else all of it, moving sideways.
+		private static func placed(_ letters: NSAttributedString, key: PieceKey, in room: CGFloat) -> Placement {
+			let whole = Measurer.room(of: letters, width: nil).size
+			let (above, below): (CGFloat, CGFloat) = (4, 4)
+			if whole.width * Formula.least <= room {
+				let set = Measurer.room(of: letters, width: room).size
+				let cell = Placement.Cell(key: key, text: letters, source: nil, frame: CGRect(x: 0, y: above, width: room, height: set.height))
+				return Placement(cells: [cell], size: CGSize(width: room, height: set.height + above + below))
+			}
+			// A line set in exactly its own width can break by a rounding.
+			let cell = Placement.Cell(key: key, text: letters, source: nil, frame: CGRect(x: 0, y: above, width: whole.width + 2, height: whole.height))
+			let size = CGSize(width: room, height: whole.height + above + below)
+			return Placement(cells: [], size: size, rest: (0, Placement(cells: [cell], size: CGSize(width: whole.width + 2, height: size.height))))
 		}
 	}
 #endif

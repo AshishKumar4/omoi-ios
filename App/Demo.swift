@@ -3,7 +3,7 @@
 	import OmpRpc
 	import SwiftUI
 
-	/// One state of the design, chosen with OMP_DEMO: home, chat, back, back-home, replied, feedback, comments, stopped, hours, text, think, done, open, island, new, rename;
+	/// One state of the design, chosen with OMP_DEMO: home, chat, back, back-home, replied, feedback, comments, stopped, hours, text, formulas, think, done, open, island, new, rename;
 	/// terminals, terminal, terminal-wide, terminal-panes, terminal-top; file-pdf, file-markdown, file-code, files.
 	struct DemoScreen: View {
 		let name: String

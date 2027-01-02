@@ -1,0 +1,268 @@
+import OmpKit
+import SwiftUI
+
+#if os(macOS)
+	import AppKit
+#else
+	import UIKit
+#endif
+
+/// A formula written in a line of Markdown: its TeX, and whether it was written to stand on a line of its own (in a list,
+/// a quote or a table it stands in the line all the same).
+struct InlineFormula: Hashable, Sendable {
+	let tex: String
+	let isDisplay: Bool
+}
+
+/// The runs of a text that are formulas; their characters are the formula as written, marks and all.
+enum FormulaKey: AttributedStringKey {
+	typealias Value = InlineFormula
+	static let name = "omoi.formula"
+}
+
+extension NSAttributedString.Key {
+	/// What a drawn formula is as text: all of it as written. It is what is copied, quoted and read aloud of it.
+	static let formulaSource = NSAttributedString.Key("omoi.formulaSource")
+}
+
+extension NSAttributedString {
+	/// The words of `range` as they were written: each drawn formula as its TeX with its marks.
+	func source(in range: NSRange) -> String {
+		var text = ""
+		enumerateAttribute(.formulaSource, in: range) { value, part, _ in
+			// Each formula is one character; two alike side by side are one part.
+			if let source = value as? String { text += String(repeating: source, count: part.length) } else { text += (string as NSString).substring(with: part) }
+		}
+		return text
+	}
+
+	/// All of it as it was written.
+	var source: String { source(in: NSRange(location: 0, length: length)) }
+}
+
+/// A formula as the shared core lays it out, made into paths once. In em of the text it stands in: `x` right and `y`
+/// down from its top left corner, its baseline at `height`. It never changes, whoever draws it.
+final class Formula: @unchecked Sendable {
+	let width: CGFloat
+	/// How far it stands above its baseline.
+	let height: CGFloat
+	/// How far it hangs below it.
+	let depth: CGFloat
+	/// What it paints, by the tint TeX asked for; none is the color of the text around it.
+	let layers: [Layer]
+
+	struct Layer {
+		let tint: Tint?
+		/// Glyphs and boxes.
+		let filled: CGPath
+		/// Large delimiters and the signs of roots, filled even-odd.
+		let evenOdd: CGPath
+		/// Lines, each as wide as it says.
+		let strokes: [(path: CGPath, width: CGFloat)]
+	}
+
+	@MainActor private static let kept = Remembered<Formula?>()
+	/// The outline of each glyph, 1 em high: a formula paints copies of them.
+	@MainActor private static var outlines: [UInt64: CGPath] = [:]
+
+	/// The formula of `tex`, in a line or on one of its own (`display`); none where the core cannot lay it out, and it
+	/// shows as its source.
+	@MainActor static func of(_ tex: String, display: Bool) -> Formula? {
+		kept((display ? "D" : "T") + tex) { mathDrawing(tex: tex, display: display).map(Formula.init) }
+	}
+
+	@MainActor private init(_ drawing: MathDrawing) {
+		(width, height, depth) = (CGFloat(drawing.width), CGFloat(drawing.height), CGFloat(drawing.depth))
+		var layers: [UInt32?: (filled: CGMutablePath, evenOdd: CGMutablePath, strokes: [(path: CGPath, width: CGFloat)])] = [:]
+		var order: [UInt32?] = []
+		func layer(_ ink: UInt32?) -> UInt32? {
+			if layers[ink] == nil {
+				layers[ink] = (CGMutablePath(), CGMutablePath(), [])
+				order.append(ink)
+			}
+			return ink
+		}
+		for mark in drawing.marks {
+			switch mark {
+			case .glyph(let face, let code, let x, let y, let size, let ink):
+				let key = layer(ink)
+				let place = CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y)).scaledBy(x: CGFloat(size), y: CGFloat(size))
+				layers[key]?.filled.addPath(Self.outline(face: face, code: code), transform: place)
+			case .rule(let x, let y, let width, let height, let ink):
+				layers[layer(ink)]?.filled.addRect(CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height)))
+			case .path(let x, let y, let steps, let stroke, let ink):
+				let key = layer(ink)
+				let path = Self.path(steps, transform: CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y)))
+				if let stroke { layers[key]?.strokes.append((path: path, width: CGFloat(stroke))) } else { layers[key]?.evenOdd.addPath(path) }
+			}
+		}
+		self.layers = order.compactMap { ink in layers[ink].map { Layer(tint: ink.flatMap { Tint(rawValue: Int($0)) }, filled: $0.filled, evenOdd: $0.evenOdd, strokes: $0.strokes) } }
+	}
+
+	@MainActor private static func outline(face: UInt8, code: UInt32) -> CGPath {
+		let key = UInt64(face) << 32 | UInt64(code)
+		if let found = outlines[key] { return found }
+		let made = path(mathOutline(face: face, code: code), transform: .identity)
+		outlines[key] = made
+		return made
+	}
+
+	private static func path(_ steps: [MathStep], transform: CGAffineTransform) -> CGPath {
+		let path = CGMutablePath()
+		for step in steps {
+			switch step {
+			case .move(let x, let y): path.move(to: CGPoint(x: CGFloat(x), y: CGFloat(y)), transform: transform)
+			case .line(let x, let y): path.addLine(to: CGPoint(x: CGFloat(x), y: CGFloat(y)), transform: transform)
+			case .curve(let x1, let y1, let x2, let y2, let x, let y):
+				path.addCurve(to: CGPoint(x: CGFloat(x), y: CGFloat(y)), control1: CGPoint(x: CGFloat(x1), y: CGFloat(y1)), control2: CGPoint(x: CGFloat(x2), y: CGFloat(y2)), transform: transform)
+			case .close: path.closeSubpath()
+			}
+		}
+		return path
+	}
+
+	/// As small as a formula of its own too wide for the room is set, before it moves sideways instead.
+	static let least: CGFloat = 0.8
+
+	/// How large an em is for it to fit `size`, where it was shrunk to fit a line.
+	func em(in size: CGSize) -> CGFloat { height + depth > 0 ? size.height / (height + depth) : width > 0 ? size.width / width : 1 }
+
+	/// Paints it from `origin`, its top left corner, `em` points to an em: in `color`, or the color of a tint where TeX
+	/// asked for one.
+	func draw(in context: CGContext, at origin: CGPoint, em: CGFloat, color: CGColor, tint: (Tint) -> CGColor) {
+		context.saveGState()
+		context.translateBy(x: origin.x, y: origin.y)
+		context.scaleBy(x: em, y: em)
+		for layer in layers {
+			let ink = layer.tint.map(tint) ?? color
+			context.setFillColor(ink)
+			context.addPath(layer.filled)
+			context.fillPath(using: .winding)
+			context.addPath(layer.evenOdd)
+			context.fillPath(using: .evenOdd)
+			context.setStrokeColor(ink)
+			for stroke in layer.strokes {
+				context.setLineWidth(stroke.width)
+				context.addPath(stroke.path)
+				context.strokePath()
+			}
+		}
+		context.restoreGState()
+	}
+}
+
+#if os(macOS)
+	/// A formula in a line of text: on the line's baseline, as high and as deep as it is, in the text's own color, which
+	/// is asked for each time it is drawn, light or dark. It is drawn from its paths, sharp at any scale. A line too
+	/// narrow for it gets it smaller, and never wider.
+	final class FormulaAttachment: NSTextAttachment {
+		private let formula: Formula
+		/// How large the text's letters are.
+		private let size: CGFloat
+		private let color: NSColor
+		private let tints: [Tint: NSColor]
+
+		@MainActor init(_ formula: Formula, size: CGFloat, color: NSColor) {
+			(self.formula, self.size, self.color) = (formula, size, color)
+			tints = Dictionary(uniqueKeysWithValues: formula.layers.compactMap(\.tint).map { ($0, NSColor(Color.of($0))) })
+			super.init(data: nil, ofType: nil)
+		}
+
+		required init?(coder _: NSCoder) { nil }
+
+		private func bounds(in room: CGFloat) -> CGRect {
+			let wide = formula.width * size
+			let em = room > 0 && wide > room ? size * room / wide : size
+			return CGRect(x: 0, y: -formula.depth * em, width: formula.width * em, height: (formula.height + formula.depth) * em)
+		}
+
+		override func attachmentBounds(for _: [NSAttributedString.Key: Any], location _: any NSTextLocation, textContainer _: NSTextContainer?, proposedLineFragment: CGRect, position _: CGPoint) -> CGRect {
+			bounds(in: proposedLineFragment.width)
+		}
+
+		override func attachmentBounds(for _: NSTextContainer?, proposedLineFragment: CGRect, glyphPosition _: CGPoint, characterIndex _: Int) -> CGRect { bounds(in: proposedLineFragment.width) }
+
+		override func image(for bounds: CGRect, attributes _: [NSAttributedString.Key: Any], location _: any NSTextLocation, textContainer _: NSTextContainer?) -> NSImage? { image(bounds.size) }
+
+		override func image(forBounds imageBounds: CGRect, textContainer _: NSTextContainer?, characterIndex _: Int) -> NSImage? { image(imageBounds.size) }
+
+		private func image(_ size: CGSize) -> NSImage {
+			let (formula, color, tints) = (formula, color, tints)
+			return NSImage(size: size, flipped: true) { rect in
+				guard let context = NSGraphicsContext.current?.cgContext else { return false }
+				// Asked now, in the light it is drawn in.
+				formula.draw(in: context, at: rect.origin, em: formula.em(in: rect.size), color: color.cgColor) { tints[$0]?.cgColor ?? color.cgColor }
+				return true
+			}
+		}
+	}
+
+	extension Formula {
+		/// The formula as one character of a text, set in `font`; the character is its source to whoever copies or reads it.
+		@MainActor func letter(source: String, font: NSFont, color: Color) -> NSAttributedString {
+			let letter = NSMutableAttributedString(attributedString: NSAttributedString(attachment: FormulaAttachment(self, size: font.pointSize, color: NSColor(color))))
+			letter.addAttributes([.font: font, .foregroundColor: NSColor(color), .formulaSource: source], range: NSRange(location: 0, length: letter.length))
+			return letter
+		}
+	}
+#else
+	extension Formula {
+		@MainActor private static let images = Remembered<CGImage?>()
+
+		/// Drawn at `em` points to an em on the screen's pixels, in one color: the text it stands in gives it its own.
+		@MainActor func image(tex: String, em: CGFloat, scale: CGFloat) -> CGImage? {
+			let size = CGSize(width: max(1, ceil(width * em)), height: max(1, ceil((height + depth) * em)))
+			let format = UIGraphicsImageRendererFormat()
+			format.scale = scale
+			return Self.images("\(em)\u{0}\(scale)\u{0}\(tex)") {
+				UIGraphicsImageRenderer(size: size, format: format).image { drawing in
+					draw(in: drawing.cgContext, at: .zero, em: em, color: UIColor.black.cgColor) { _ in UIColor.black.cgColor }
+				}.cgImage
+			}
+		}
+	}
+#endif
+
+extension Formula {
+	/// The formula as SwiftUI paints it, where `shading` is the text's own color.
+	func paint(in context: inout GraphicsContext, em: CGFloat, shading: GraphicsContext.Shading, tint: (Tint) -> Color) {
+		context.scaleBy(x: em, y: em)
+		for layer in layers {
+			let ink = layer.tint.map { GraphicsContext.Shading.color(tint($0)) } ?? shading
+			context.fill(Path(layer.filled), with: ink)
+			context.fill(Path(layer.evenOdd), with: ink, style: FillStyle(eoFill: true))
+			for stroke in layer.strokes { context.stroke(Path(stroke.path), with: ink, lineWidth: stroke.width) }
+		}
+	}
+}
+
+#if os(iOS)
+	/// A formula on lines of its own, as wide as it is; one a little too wide for the room is set a little smaller, a wider
+	/// one moves sideways, and never widens the conversation. One the core cannot lay out shows its source as code.
+	struct FormulaBlock: View {
+		let tex: String
+		let source: String
+		let size: CGFloat
+
+		var body: some View {
+			if let formula = Formula.of(tex, display: true), formula.width > 0 {
+				let em = size * Look.shared.size
+				let (wide, high) = (formula.width * em, (formula.height + formula.depth) * em)
+				let (tints, ink) = (Dictionary(uniqueKeysWithValues: formula.layers.compactMap(\.tint).map { ($0, Color.of($0)) }), Color.ink)
+				// As wide as the room lets it be, up to its own width; its height follows.
+				let drawn = Canvas { context, room in formula.paint(in: &context, em: room.width / formula.width, shading: .style(.foreground)) { tints[$0] ?? ink } }
+					.aspectRatio(wide / max(high, 1), contentMode: .fit)
+				ViewThatFits(in: .horizontal) {
+					drawn.frame(minWidth: wide * Formula.least, idealWidth: wide * Formula.least, maxWidth: wide)
+					ScrollView(.horizontal) { drawn.frame(width: wide, height: high).padding(.vertical, 2) }.scrollIndicators(.hidden)
+				}
+				.frame(maxWidth: .infinity)
+				.foregroundStyle(Color.ink)
+				.accessibilityElement()
+				.accessibilityLabel(source)
+			} else {
+				Text(source).font(.mono(size - 2.5)).foregroundStyle(Color.of(.green)).frame(maxWidth: .infinity, alignment: .leading)
+			}
+		}
+	}
+#endif

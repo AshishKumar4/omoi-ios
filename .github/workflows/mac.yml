@@ -364,7 +364,7 @@ jobs:
           }
           for look in dark light; do
             xcrun simctl ui "$phone" appearance $look
-            for state in home chat back back-home replied feedback comments stopped hours text think done open agents controls usage settings new rename terminals terminal terminal-wide terminal-panes terminal-top file-pdf file-markdown file-code files; do
+            for state in home chat back back-home replied feedback comments stopped hours text formulas think done open agents controls usage settings new rename terminals terminal terminal-wide terminal-panes terminal-top file-pdf file-markdown file-code files; do
               SIMCTL_CHILD_OMP_DEMO=$state xcrun simctl launch --terminate-running-process "$phone" dev.omp-remote.app >/dev/null
               picture "out/pictures/phone-$state-$look.png"
             done
