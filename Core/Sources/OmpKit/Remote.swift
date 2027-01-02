@@ -88,8 +88,8 @@ public final class Remote {
 	}
 	/// The screens open now, by the name each view has on the wire.
 	@ObservationIgnored var screens: [String: Screen] = [:]
-	/// Screens closed lately, the newest last: looked at again, one shows its last picture until the new one is there.
-	@ObservationIgnored var leftScreens: [Screen] = []
+	/// The last pictures of terminals closed lately, the newest last: a new screen of one shows it until its own is there.
+	@ObservationIgnored var pictures: [Screen.Picture] = []
 	private var list: [Int: HubSession] = [:]
 	var open: [Int: Session] = [:]
 	/// How many sessions are followed at once, for whatever reason. The computer lets a client have eight open: one is left
@@ -652,7 +652,7 @@ public final class Remote {
 	/// Removes everything this phone kept of the PC, its files too.
 	public func forget() async {
 		await connection.stop()
-		(rested, leftScreens) = ([], [])
+		(rested, pictures) = ([], [])
 		copy.remove()
 		await FileCache.remove(of: copyName)
 	}

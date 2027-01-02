@@ -108,8 +108,11 @@ public final class Screen {
 	private var keptSince = ContinuousClock.now
 	/// What waited longer is not sent: the user has long given up on it.
 	static let patience = Duration.seconds(20)
-	/// Where the user saw the cursor when the connection went away: what they type then is for what stands there.
+	/// Where the user saw the cursor when the connection went away, or the terminal was left: what they type then is for
+	/// what stands there.
 	private var left: Place?
+	/// Another program took the pane over since it was opened, and did not show itself yet.
+	private var isReplaced = false
 
 	/// What was typed is for: this process, and where its cursor stood in this opening.
 	struct Aim {
@@ -142,16 +145,9 @@ public final class Screen {
 		self.remote = remote
 		self.sizes = sizes
 		self.follows = follows
-	}
-
-	/// The screen of a pane that is about to be opened: as the user left it, if that is not long ago.
-	public static func of(_ pane: Terminal.Pane, in remote: Remote, sizes: Bool, follows: Bool = false) -> Screen {
-		guard let index = remote.leftScreens.lastIndex(where: { $0.pane.named == pane.named && $0.follows == follows }) else {
-			return Screen(pane, in: remote, sizes: sizes, follows: follows)
-		}
-		let screen = remote.leftScreens.remove(at: index)
-		(screen.pane, screen.sizes) = (pane, sizes)
-		return screen
+		guard let picture = remote.pictures.first(where: { $0.pane == pane.named }) else { return }
+		((columns, rows), lines, styles, cursor, modes, (first, top)) = (picture.size, picture.lines, picture.styles, picture.cursor, picture.modes, picture.numbers)
+		left = place
 	}
 
 	/// Shows the pane at this size; with `sizes`, the window takes it.
@@ -176,13 +172,20 @@ public final class Screen {
 		if let pane {
 			if pane.named != self.pane.named {
 				dropKept()
-				(left, hasShown, echo) = (nil, false, TypedAhead())
+				forgetPicture()
 			}
 			self.pane = pane
 		}
 		guard let wanted else { return }
 		sizes = false
 		open(columns: wanted.columns, rows: wanted.rows)
+	}
+
+	/// Another program runs in the pane: what shows is not its own, and what is typed before it shows is for nobody.
+	private func forgetPicture() {
+		(columns, rows, lines, cursor, modes, history, pictured) = (0, 0, [], nil, .init(), [:], nil)
+		(left, hasShown, echo, isReplaced) = (nil, false, TypedAhead(), true)
+		onChange?(Change(all: true))
 	}
 
 	public func resize(columns: Int, rows: Int) {
@@ -215,7 +218,7 @@ public final class Screen {
 			return true
 		}
 		let typed = input.filter { if case .mouse = $0 { false } else { true } }
-		guard !typed.isEmpty else { return false }
+		guard !typed.isEmpty, !isReplaced else { return false }
 		if kept.isEmpty { keptSince = .now }
 		kept += typed
 		return true
@@ -296,7 +299,9 @@ public final class Screen {
 
 	private var place: Place? {
 		guard let cursor else { return nil }
-		return Place(text: cells(top + cursor.y).prefix(max(0, cursor.x)).joined(), column: cursor.x, isAlternate: modes.alternate == true)
+		// What stands nowhere is blank: a line comes without the blanks at its end.
+		let cells = cells(top + cursor.y).prefix(max(0, cursor.x))
+		return Place(text: cells.joined() + String(repeating: " ", count: max(0, cursor.x - cells.count)), column: cursor.x, isAlternate: modes.alternate == true)
 	}
 
 	private func go(_ input: [ScreenInput]) {
@@ -320,20 +325,34 @@ public final class Screen {
 		kept = []
 		shut()
 		(onChange, onClip, onLost) = (nil, nil, nil)
-		if hasShown { left = place }
-		hasShown = false
-		guard pictured != nil, ended == nil else { return }
-		history = history.filter { $0.key >= top - Self.linesLeft }
-		remote.leftScreens = remote.leftScreens.suffix(Self.screensLeft - 1) + [self]
+		if let picture { remote.pictures = remote.pictures.filter { $0.pane != picture.pane }.suffix(Self.picturesKept - 1) + [picture] }
 	}
 
-	/// How many screens are kept once closed, and the lines of history of each: some 100 KB.
-	private static let (screensLeft, linesLeft) = (16, 200)
+	/// What a screen shows of a program, for the next one that shows it.
+	struct Picture {
+		var pane: Terminal.Pane.Named
+		var size: (columns: Int, rows: Int)
+		var lines: [TerminalLine]
+		var styles: [Int: TerminalStyle]
+		var cursor: ScreenStep.Cursor?
+		var modes: ScreenStep.Modes
+		var numbers: (first: Int, top: Int)
+	}
+
+	private static let picturesKept = 16
+
+	/// The picture now; none of a program that ended, or that never showed.
+	private var picture: Picture? {
+		guard ended == nil, columns > 0 else { return nil }
+		return Picture(pane: pane.named, size: (columns, rows), lines: lines, styles: styles, cursor: cursor, modes: modes, numbers: (first, top))
+	}
 
 	/// Gives the size back while the app is in the background; what waits goes once it is open again.
 	public func rest() { shut() }
 
 	private func shut() {
+		// Nothing tells any more what became of what is on its way.
+		echo.clear()
 		guard let view else { return }
 		self.view = nil
 		remote.screens[view] = nil
@@ -397,7 +416,7 @@ public final class Screen {
 		if let clip = step.clip { onClip?(clip) }
 		if step.bell == true { bells += 1 }
 		if let sizes = step.sizes { self.sizes = sizes }
-		hasShown = true
+		(hasShown, isReplaced) = (true, false)
 		if let end = step.end {
 			if let view { remote.screens[view] = nil }
 			view = nil

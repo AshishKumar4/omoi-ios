@@ -180,7 +180,7 @@ final class TerminalWindowView: NSView {
 	}
 
 	private func add(_ pane: Terminal.Pane) {
-		let screen = Screen.of(pane, in: remote, sizes: sizes && isActive && pane.id == keyboard)
+		let screen = Screen(pane, in: remote, sizes: sizes && isActive && pane.id == keyboard)
 		let view = ScreenView()
 		view.fontSize = fontSize
 		view.screen = screen

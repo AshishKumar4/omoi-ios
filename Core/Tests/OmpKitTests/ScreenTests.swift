@@ -211,8 +211,12 @@ import Testing
 	try shows("Password: ", #","typed":6"#)
 	screen.send([.text("q")])
 	#expect(screen.ahead == nil)
-	// At the prompt again, it shows from the first letter.
+	// Nor at a prompt that reads as one before, until letters show there anew: it can be for a password as well.
 	try shows("$ ", #","typed":7"#)
+	screen.send([.text("ls")])
+	#expect(screen.ahead == nil)
+	now += 160
+	try shows("$ ls", #","typed":8"#)
 	screen.send([.text("x")])
 	#expect(screen.ahead?.text == "x")
 	screen.disconnected()
@@ -230,29 +234,37 @@ import Testing
 	await remote.start()
 	try await until("the list") { remote.isCurrent }
 	let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"/dev/pts/1","active":true}"#.utf8))
-	func open(_ text: String) throws -> Screen {
-		let screen = Screen.of(pane, in: remote, sizes: false)
+	func open(_ pane: Terminal.Pane) -> Screen {
+		let screen = Screen(pane, in: remote, sizes: false)
 		screen.open(columns: 40, rows: 2)
 		return screen
 	}
 	func show(_ text: String, hint: String, in screen: Screen) throws {
 		let view = try #require(screen.view)
-		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,2],"rows":[[0,["\#(text)   \#(hint)"]]],"cursor":[0,\#(text.count),0,true],"lines":[0,0],"typed":0}"#.utf8)))
+		screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(view)","n":1,"size":[40,2],"rows":[[0,["\#(text)\#(hint)"]]],"cursor":[0,\#(text.count),0,true],"lines":[0,0],"typed":0}"#.utf8)))
 	}
-	for (left, now, arrives) in [("> go", "> go", true), ("Password: ", "$ ", false)] {
-		let first = try open(left)
-		try show(left, hint: "a hint", in: first)
+	// A line comes without the blanks at its end, and with them once something stands behind them.
+	for (left, hint, now, arrives) in [("> go", "", "> go", true), ("$ ", "", "$ ", true), ("Password: ", "", "$ ", false)] {
+		let first = open(pane)
+		try show(left, hint: hint, in: first)
 		first.close()
 		let before = link.count(with: "input")
-		let again = try open(left)
-		#expect(!again.takesInput && again.shownText.hasPrefix(left), "its picture is there before the computer answers")
+		let again = open(pane)
+		#expect(!again.takesInput && again.shownText.hasPrefix(left.trimmingCharacters(in: .whitespaces)), "its picture is there before the computer answers")
 		again.send([.text("on")])
-		try show(now, hint: "another", in: again)
-		#expect(again.lost == (arrives ? 0 : 1))
+		try show(now, hint: "   another hint", in: again)
+		#expect(again.lost == (arrives ? 0 : 1), "\(left)")
 		if arrives { try await until("what was typed") { link.count(with: "input") == before + 1 } }
 		again.close()
-		remote.leftScreens = []
 	}
+	// Another program in its place: neither its picture nor what was typed for the one before is for it.
+	let screen = open(pane)
+	try show("> ", hint: "", in: screen)
+	let other = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":11,"tty":"/dev/pts/1","active":true}"#.utf8))
+	screen.reopen(other)
+	#expect(screen.shownText.isEmpty && !screen.send([.text("rm")]))
+	screen.close()
+	#expect(!open(other).shownText.contains(">"))
 	await remote.forget()
 }
 
