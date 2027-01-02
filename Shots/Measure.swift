@@ -405,52 +405,65 @@ import SwiftUI
 	/// The turn before it folds then: one of 30 steps and one of 300 show whether that grows with the turn. Then once
 	/// more while the system samples.
 	private static func sending() {
-		let words = "Run the payment tests again"
-		for (steps, isSampled) in [(30, false), (300, false), (300, true)] {
-			let hub = NumberedHub(changes: true, entries: work(turns: 10, steps: 0) + work(turns: 1, steps: steps, lines: 60, from: 11), isWorking: false)
-			let (window, session, _) = hub.opened(width: 1440, height: 900)
-			defer { window.close() }
-			// Open a while, as the owner's is: its rows are measured.
-			for _ in 0..<20 {
-				window.displayIfNeeded()
-				RunLoop.main.run(until: .now + 0.25)
-			}
-			guard let list = window.contentView?.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first, session.turns.count == 11 else { return print("measure send: FAILED: the conversation did not open") }
-			let sample = isSampled ? sampling("send", seconds: 8) : nil
-			// A busy Mac takes seconds to attach: sent before that, the profile shows an app at rest.
-			if isSampled { RunLoop.main.run(until: .now + 3) }
-			var frames: [(start: Double, took: Double)] = []
-			var inSight: Double?
-			var isRow: Double?
-			var height: CGFloat { list.documentView?.frame.height ?? 0 }
-			let was = height
-			let start = CACurrentMediaTime()
-			session.send(words)
-			let sent = (CACurrentMediaTime() - start) * 1000
-			while CACurrentMediaTime() - start < 3 {
-				let frame = CACurrentMediaTime()
-				RunLoop.main.run(mode: .default, before: .now)
-				window.displayIfNeeded()
-				CATransaction.flush()
-				let now = CACurrentMediaTime()
-				frames.append(((frame - start) * 1000, (now - frame) * 1000))
-				// The list grew by it, and its end is in sight.
-				let isLaidOut = height > was && height - list.contentView.bounds.maxY < 12
-				if inSight == nil, isLaidOut, session.outbox.contains(where: { $0.text == words }) || session.turns.last?.prompt?.text == words { inSight = (now - start) * 1000 }
-				if isRow == nil, let turn = session.turns.last, turn.prompt?.text == words, let top = list.offset(of: turn.id), top >= 0, top < list.contentView.bounds.height {
-					isRow = (now - start) * 1000
-				}
-			}
-			if let sample { while sample.isRunning { RunLoop.main.run(until: .now + 0.1) } }
-			guard !isSampled else { continue }
-			let (longest, slow) = (frames.map(\.took).max() ?? 0, frames.filter { $0.took > 16 })
-			let failed = (inSight ?? .infinity) > 50 || isRow == nil || longest > 50
-			let after = { (time: Double?) in time.map { String(format: "%.1f ms", $0) } ?? "never" }
-			print(String(format: "measure send after %d steps: %@message in sight after %@, a row after %@; longest frame %.1f ms, %d frames over 50 ms, %d over 16 ms, %.0f ms in those", steps, failed ? "FAILED: " : "", after(inSight), after(isRow), longest, frames.count { $0.took > 50 }, slow.count, slow.reduce(0) { $0 + $1.took }))
-			// Which of them is the longest: that of the message as it waits, or that of its row in the conversation.
-			let when = slow.map { String(format: "%.0f–%.0f", $0.start, $0.start + $0.took) }.joined(separator: ", ")
-			print(String(format: "measure send after %d steps, when: the send itself %.1f ms; frames over 16 ms at %@ ms", steps, sent, when))
+		// The first one warms up what every later one finds ready, and one run of a shared machine says little: five, and
+		// the one in the middle counts.
+		sent(after: 30, isPrinted: false)
+		for steps in [30, 300] {
+			let runs = (0..<5).compactMap { _ in sent(after: steps, isPrinted: true) }.sorted { $0.longest < $1.longest }
+			guard runs.count == 5 else { return }
+			let (middle, inSight, isRow) = (runs[2].longest, runs.map(\.inSight).sorted()[2], runs.map(\.isRow).sorted()[2])
+			let failed = inSight > 50 || isRow == .infinity || middle > 50
+			print(String(format: "measure send after %d steps: %@message in sight after %.1f ms, a row after %.1f ms; longest frame %.1f ms (%.1f–%.1f), the middle of 5", steps, failed ? "FAILED: " : "", inSight, isRow, middle, runs[0].longest, runs[4].longest))
 		}
+		sent(after: 300, isPrinted: false, isSampled: true)
+	}
+
+	/// One message sent at the end of a turn of that many steps: when it was in sight and when it was a row, and the
+	/// longest frame meanwhile, in ms.
+	@discardableResult
+	private static func sent(after steps: Int, isPrinted: Bool, isSampled: Bool = false) -> (inSight: Double, isRow: Double, longest: Double)? {
+		let words = "Run the payment tests again"
+		let hub = NumberedHub(changes: true, entries: work(turns: 10, steps: 0) + work(turns: 1, steps: steps, lines: 60, from: 11), isWorking: false)
+		let (window, session, _) = hub.opened(width: 1440, height: 900)
+		defer { window.close() }
+		// Open a while, as the owner's is: its rows are measured.
+		for _ in 0..<20 {
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.25)
+		}
+		guard let list = window.contentView?.descendants(TranscriptView.self).filter { !$0.isHiddenOrHasHiddenAncestor }.first, session.turns.count == 11 else {
+			print("measure send: FAILED: the conversation did not open")
+			return nil
+		}
+		let sample = isSampled ? sampling("send", seconds: 8) : nil
+		// A busy Mac takes seconds to attach: sent before that, the profile shows an app at rest.
+		if isSampled { RunLoop.main.run(until: .now + 3) }
+		var frames: [(start: Double, took: Double)] = []
+		var (inSight, isRow) = (Double.infinity, Double.infinity)
+		var height: CGFloat { list.documentView?.frame.height ?? 0 }
+		let was = height
+		let start = CACurrentMediaTime()
+		session.send(words)
+		let sent = (CACurrentMediaTime() - start) * 1000
+		while CACurrentMediaTime() - start < 2 {
+			let frame = CACurrentMediaTime()
+			RunLoop.main.run(mode: .default, before: .now)
+			window.displayIfNeeded()
+			CATransaction.flush()
+			let now = CACurrentMediaTime()
+			frames.append(((frame - start) * 1000, (now - frame) * 1000))
+			// The list grew by it, and its end is in sight.
+			let isLaidOut = height > was && height - list.contentView.bounds.maxY < 12
+			if inSight == .infinity, isLaidOut, session.outbox.contains(where: { $0.text == words }) || session.turns.last?.prompt?.text == words { inSight = (now - start) * 1000 }
+			if isRow == .infinity, let turn = session.turns.last, turn.prompt?.text == words, let top = list.offset(of: turn.id), top >= 0, top < list.contentView.bounds.height { isRow = (now - start) * 1000 }
+		}
+		if let sample { while sample.isRunning { RunLoop.main.run(until: .now + 0.1) } }
+		if isPrinted {
+			// Which of them is the longest: that of the message as it waits, or that of its row in the conversation.
+			let when = frames.filter { $0.took > 16 }.map { String(format: "%.0f–%.0f", $0.start, $0.start + $0.took) }.joined(separator: ", ")
+			print(String(format: "measure send after %d steps, one: the send itself %.1f ms, in sight at %.0f, a row at %.0f; frames over 16 ms at %@ ms", steps, sent, inSight, isRow, when))
+		}
+		return (inSight, isRow, frames.map(\.took).max() ?? 0)
 	}
 
 	/// Entries of a conversation, in JSON, oldest first: `turns` questions from `first` on, each answered after `steps`
