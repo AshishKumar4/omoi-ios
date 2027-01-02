@@ -1583,8 +1583,9 @@ import UniformTypeIdentifiers
 	}
 
 	/// A click on a file the conversation names, written as code, opens it beside the conversation, once the computer
-	/// said it is there: the conversation stays in its part, and the file shows its text in a part of its own. A click on
-	/// another then takes the same part.
+	/// said it is there: the conversation stays in its part, and the file shows its text in a part of its own. It is the
+	/// one of the folder the session works in as it is clicked, also where the words stood there before it went to that
+	/// folder. A click on another then takes the same part.
 	private static func aFileLinkOpensBeside() -> Bool {
 		let remote = Demo.remote("chat")
 		let computer = Computer(.here, remote: remote)
@@ -1608,14 +1609,17 @@ import UniformTypeIdentifiers
 			return found.map { (piece, $0.0, $0.1) }
 		}.first
 		guard let (piece, range, link) = linked, let rect = piece.rects(of: range).first else { return fail("file link", "no text of the conversation names a file") }
+		let folder = "/home/a/media/packages/media/test"
+		remote.demo(2, movesTo: folder)
+		settle(window)
 		let point = piece.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
 		// The window hands a press to the view under it only when it is key, which none is here: the view gets it itself.
 		let pressed = window.contentView?.superview?.hitTest(point)
 		mouse(.leftMouseUp, at: point, in: window).map { NSApp.postEvent($0, atStart: false) }
 		mouse(.leftMouseDown, at: point, in: window).map { pressed?.mouseDown(with: $0) }
-		let wanted = remote.whole(link.path, in: "/home/a/media")
+		let wanted = remote.whole(link.path, in: folder)
 		guard waits(window, until: { workspace.parts.contains { $0.item?.path == wanted } }) else {
-			return fail("file link", "a click on \(link.path) opened nothing: the parts show \(workspace.parts.map { String(describing: $0.item) })")
+			return fail("file link", "a click on \(link.path) did not open \(wanted ?? "a file"): the parts show \(workspace.parts.map { String(describing: $0.item) })")
 		}
 		guard workspace.parts.count == 2, workspace.parts.contains(where: { if case .session = $0.item { true } else { false } }) else {
 			return fail("file link", "the conversation is not beside the file: \(workspace.parts.map { String(describing: $0.item) })")

@@ -154,6 +154,14 @@
 			return String(now.1.dropFirst(last.1.count))
 		}
 
+		/// The session works in another folder from now on, as the computer's list tells it.
+		public func demo(_ pid: Int, movesTo folder: String) {
+			var next = sessions
+			guard let at = next.firstIndex(where: { $0.pid == pid }) else { return }
+			next[at].cwd = folder
+			show(next)
+		}
+
 		/// A session that starts and ends its work again and again.
 		public func demoTurns(_ pid: Int, every wait: Double) {
 			Task {
