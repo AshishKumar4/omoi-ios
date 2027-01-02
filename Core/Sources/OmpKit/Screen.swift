@@ -128,18 +128,21 @@ public final class Screen {
 		fileprivate var closings: Int
 	}
 
-	/// The line of the cursor as it reads, and the cursor in it: what stands behind it can be what the program asks.
+	/// Where the cursor stood, and how its line read: in another row, or a window of another size, it can be the next question
+	/// in the same words.
 	fileprivate struct Place: Equatable {
 		var text: String
+		var behind: String
 		var column: Int
 		var row: Int
 		var size: [Int]
 		var isAlternate: Bool
 
-		/// Not in another row, which can be the next question in the same words: only in a window of another size rows say
-		/// nothing.
-		static func == (a: Self, b: Self) -> Bool {
-			(a.text, a.column, a.isAlternate) == (b.text, b.column, b.isAlternate) && (a.row == b.row || a.size != b.size)
+		/// The same, but for what stands behind the cursor.
+		func isBeside(_ other: Place) -> Bool {
+			var other = other
+			other.behind = behind
+			return other == self
 		}
 	}
 	/// What is typed, shown at the cursor before the computer's answer has it: the shared core's rule.
@@ -158,13 +161,16 @@ public final class Screen {
 		self.sizes = sizes
 		self.follows = follows
 		before = remote.pictures.first { $0.pane == pane.named }
-		// What the user types is for what they see there, as after a lost connection.
-		left = before?.place
 	}
 
 	/// Shows the pane at this size; with `sizes`, the window takes it.
 	public func open(columns: Int, rows: Int) {
 		if hasShown { left = place }
+		// It shows where there is room for all of it. What the user types then is for what they see there, as after a lost
+		// connection.
+		if let picture = before {
+			if picture.columns <= columns, picture.rows <= rows { left = picture.place } else { before = nil }
+		}
 		wanted = (columns, rows)
 		shut()
 		Self.made += 1
@@ -297,9 +303,17 @@ public final class Screen {
 		guard !kept.isEmpty, takesInput else { return }
 		// A question that is gone, a program that ended or wrote on: what was typed was not for this. A password, sent to
 		// the shell its prompt left behind, would stand in its history.
-		guard keptSince.duration(to: .now) < Self.patience, left == nil || left == place else { return dropKept() }
+		guard keptSince.duration(to: .now) < Self.patience, left == nil || isStill(left) else { return dropKept() }
 		go(kept)
 		kept = []
+	}
+
+	/// The cursor stands where it did. What stands behind it can be what a program asks, so it counts; a session of omp
+	/// shows its proposals there, which come and go: letters go to it all the same, and nothing that sends them.
+	private func isStill(_ left: Place?) -> Bool {
+		guard let left, let place, left != place else { return left == place }
+		guard left.isBeside(place), remote.sessions.contains(where: { $0.tty == pane.tty && !pane.tty.isEmpty }) else { return false }
+		return kept.allSatisfy { if case .text(let text) = $0 { !text.contains(where: \.isNewline) } else { false } }
 	}
 
 	/// What waited was for something else, or waited too long.
@@ -311,7 +325,11 @@ public final class Screen {
 
 	private var place: Place? {
 		guard let cursor else { return nil }
-		return Place(text: cells(top + cursor.y).joined().replacing(/\s+$/, with: ""), column: cursor.x, row: cursor.y, size: [columns, rows], isAlternate: modes.alternate == true)
+		let cells = cells(top + cursor.y)
+		return Place(
+			text: cells.prefix(cursor.x).joined(), behind: cells.dropFirst(cursor.x).joined().replacing(/\s+$/, with: ""), column: cursor.x, row: cursor.y,
+			size: [columns, rows], isAlternate: modes.alternate == true
+		)
 	}
 
 	private func go(_ input: [ScreenInput]) {
@@ -337,7 +355,7 @@ public final class Screen {
 		// One left before it showed anything keeps the picture from before; one that ended has none.
 		if ended != nil || columns > 0 { remote.pictures.removeAll { $0.pane == pane.named } }
 		if ended == nil, columns > 0 {
-			remote.pictures = remote.pictures.suffix(Self.picturesKept - 1) + [Picture(pane: pane.named, lines: lines, styles: styles, cursor: cursor, place: left ?? place)]
+			remote.pictures = remote.pictures.suffix(Self.picturesKept - 1) + [Picture(pane: pane.named, columns: columns, lines: lines, styles: styles, place: left ?? place)]
 		}
 		shut()
 	}
@@ -345,10 +363,11 @@ public final class Screen {
 	/// What a terminal showed of a program.
 	public struct Picture {
 		let pane: Terminal.Pane.Named
+		let columns: Int
 		public let lines: [TerminalLine]
 		public let styles: [Int: TerminalStyle]
-		public let cursor: ScreenStep.Cursor?
 		fileprivate let place: Place?
+		var rows: Int { lines.count }
 	}
 
 	private static let picturesKept = 16
@@ -392,6 +411,8 @@ public final class Screen {
 			change.all = true
 		}
 		if step.lost == true { dropped += 1 }
+		// The picture from before goes, also where an opening that is refused brings no other.
+		if before != nil { change.all = true }
 		if pictured != view {
 			(history, first, top) = ([:], 0, 0)
 			// Its first picture comes whole. An opening that is refused brings none: what was kept is not the program's any more.

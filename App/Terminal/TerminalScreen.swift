@@ -240,7 +240,7 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 		context.translateBy(x: Self.margin - contentOffset.x, y: -contentOffset.y)
 		if screen.columns == 0, let before = screen.before {
 			context.translateBy(x: 0, y: Self.margin)
-			return painter.draw(before, rows: painter.fitting(CGSize(width: 0, height: bounds.height - Self.margin * 2)).rows, in: context)
+			return painter.draw(before, in: context)
 		}
 		let firstShown = screen.first + max(0, Int(floor((contentOffset.y - Self.margin) / cell.height)))
 		let count = Int(ceil(bounds.height / cell.height)) + 1

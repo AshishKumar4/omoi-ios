@@ -67,10 +67,19 @@ import SwiftUI
 	func begin(whole: Bool) {
 		if isWhole { screenful = drawn }
 		(isWhole, drawn) = (whole, 0)
+		colors = [:]
 		if whole { (olderShapes, shapes) = (shapes, [:]) }
 	}
 
 	// MARK: Lines
+
+	private struct ColorKey: Hashable {
+		let style: TerminalStyle
+		let isText: Bool
+	}
+
+	/// The colors of the styles of this drawing: in the next the light or the theme can be another.
+	private var colors: [ColorKey: (text: PlatformColor, ground: PlatformColor?)] = [:]
 
 	/// One line of cells, from the left edge, its top at `y`.
 	func draw(_ line: TerminalLine, styles: [Int: TerminalStyle], at y: CGFloat, in context: CGContext) {
@@ -82,7 +91,9 @@ import SwiftUI
 			let cells = run.cells
 			let x = CGFloat(column) * cell.width
 			let span = CGRect(x: x, y: y, width: CGFloat(cells * width) * cell.width, height: cell.height)
-			var (foreground, background) = TerminalColors.drawn(style, isText: !run.isPicture)
+			let key = ColorKey(style: style, isText: !run.isPicture)
+			var (foreground, background) = colors[key] ?? TerminalColors.drawn(style, isText: key.isText)
+			colors[key] = (foreground, background)
 			if style.traits.contains(.dim) { foreground = foreground.withAlphaComponent(0.55) }
 			if let background {
 				context.setFillColor(background.cgColor)
@@ -97,13 +108,11 @@ import SwiftUI
 	}
 
 	/// How a program looked as its terminal was left, from the top, until it shows itself: faint, since none of it is live.
-	/// Of one with more than `rows`, the part with the cursor.
-	func draw(_ before: Screen.Picture, rows: Int, in context: CGContext) {
+	func draw(_ before: Screen.Picture, in context: CGContext) {
 		context.saveGState()
 		defer { context.restoreGState() }
 		context.setAlpha(0.45)
-		let lift = min(max(0, before.lines.count - rows), max(0, (before.cursor?.y ?? 0) - rows + 1))
-		for (index, line) in before.lines.dropFirst(lift).prefix(rows + 1).enumerated() { draw(line, styles: before.styles, at: CGFloat(index) * cell.height, in: context) }
+		for (index, line) in before.lines.enumerated() { draw(line, styles: before.styles, at: CGFloat(index) * cell.height, in: context) }
 	}
 
 	/// Columns of a line in a color over the text, as a selection or what was found.
