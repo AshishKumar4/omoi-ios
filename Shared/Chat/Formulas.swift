@@ -166,6 +166,8 @@ final class Formula: @unchecked Sendable {
 			(self.formula, self.size, self.color) = (formula, size, color)
 			tints = Dictionary(uniqueKeysWithValues: formula.layers.compactMap(\.tint).map { ($0, NSColor(Color.of($0))) })
 			super.init(data: nil, ofType: nil)
+			// Drawn by TextKit from its image, in the text's own drawing: no view of its own.
+			allowsTextAttachmentView = false
 		}
 
 		required init?(coder _: NSCoder) { nil }

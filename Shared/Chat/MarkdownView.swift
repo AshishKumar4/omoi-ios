@@ -406,7 +406,8 @@ private struct CodeBlock: View {
 		var body: some View {
 			// Read here, so that another size or theme sets it anew.
 			let look = "\(size)\u{0}\(Look.shared.size)\u{0}\(Look.shared.themes)"
-			let letters = Self.letters("\(look)\u{0}\(tex)") {
+			// By all of it as written: what is copied of it.
+			let letters = Self.letters("\(look)\u{0}\(source)") {
 				let font = Lettering.text(size)
 				let letter = Formula.of(tex, display: true).map { $0.letter(source: source, font: font, color: .ink) }
 					?? Lettering.letters(AttributedString(source), font: Lettering.mono(size - 2.5), color: .of(.green))
