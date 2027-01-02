@@ -344,21 +344,23 @@ import Testing
 
 /// omp proposes words behind the cursor, and they change by themselves: letters typed at a terminal gone back to, or one
 /// whose connection was away, go to it all the same, but no Enter, which would send what the user has not seen. In any
-/// other program what stands there can be the question.
+/// other program what stands there can be the question, and so it can in the shell that a suspended omp left the pane to.
 @Test @MainActor func lettersGoBesideWhatOmpProposes() async throws {
 	let session = #"{"pid":7,"name":"media","tty":"/dev/pts/7","project":"/w","status":"idle","since":1,"runningAgents":0,"controllable":true}"#
 	let link = HandLink(first: [ready, #"{"t":"sessions","sessions":[\#(session)]}"#])
 	let remote = computer(link)
 	await remote.start()
 	try await until("the list") { remote.isCurrent }
-	for (tty, input, size, arrives) in [
-		("/dev/pts/7", [ScreenInput.text("fix"), .text(" it")], 40, true), ("/dev/pts/7", [.text("fix"), .key("Enter")], 40, false),
-		("/dev/pts/7", [.text("fix\n")], 40, false), ("/dev/pts/8", [.text("fix")], 40, false), ("/dev/pts/7", [.text("fix")], 30, false),
-	] {
+	for (tty, command, input, size, arrives) in [
+		("/dev/pts/7", "omp", [ScreenInput.text("fix"), .text(" it")], 40, true), ("/dev/pts/7", "omp", [.text("fix"), .key("Enter")], 40, false),
+		("/dev/pts/7", "omp", [.text("fix\n")], 40, false), ("/dev/pts/8", "gum", [.text("fix")], 40, false), ("/dev/pts/7", "omp", [.text("fix")], 30, false),
+		("/dev/pts/7", nil, [.text("fix")], 40, false),
+	] as [(String, String?, [ScreenInput], Int, Bool)] {
 		let pane = try JSONDecoder().decode(Terminal.Pane.self, from: Data(#"{"id":"s@1%1","pid":10,"tty":"\#(tty)","active":true}"#.utf8))
 		func show(_ behind: String, _ size: Int, in screen: Screen) throws {
 			screen.apply(try JSONDecoder().decode(ScreenStep.self, from: Data(#"{"v":"\#(try #require(screen.view))","n":1,"size":[\#(size),2],"rows":[[0,["> \#(behind)"]]],"cursor":[0,2,0,true],"lines":[0,0],"typed":0}"#.utf8)))
 		}
+		remote.demo(terminals: [Terminal(id: "s@1", group: "work", index: 0, command: command, cwd: "/w", activeAt: 1, layout: "", panes: [pane])])
 		let first = Screen(pane, in: remote, sizes: false)
 		first.open(columns: 40, rows: 2)
 		try show("ask anything", 40, in: first)
@@ -368,7 +370,7 @@ import Testing
 		let before = link.count(with: "input")
 		#expect(again.send(input))
 		try show("run the tests", size, in: again)
-		#expect(again.lost == (arrives ? 0 : 1), "\(tty) \(input) \(size)")
+		#expect(again.lost == (arrives ? 0 : 1), "\(tty) \(command ?? "the shell") \(input) \(size)")
 		if arrives { try await until("the letters") { link.count(with: "input") == before + 1 } }
 		again.close()
 		// Where there is no room for all of it, none of it shows, and what is typed is for whatever is there.
@@ -376,6 +378,13 @@ import Testing
 		small.open(columns: 20, rows: 2)
 		#expect(small.before == nil)
 		small.close()
+		// Nor once the room shrinks, as by the phone's keyboard.
+		let shrinks = Screen(pane, in: remote, sizes: false)
+		shrinks.open(columns: 40, rows: 2)
+		#expect(shrinks.before != nil || !arrives)
+		shrinks.hasRoom(columns: 40, rows: 1)
+		#expect(shrinks.before == nil)
+		shrinks.close()
 		remote.pictures = []
 	}
 	await remote.forget()

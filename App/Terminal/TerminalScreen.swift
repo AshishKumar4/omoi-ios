@@ -135,6 +135,7 @@ final class TerminalScreenView: UIScrollView, UIKeyInput, UIScrollViewDelegate, 
 		guard let screen else { return }
 		let fits = painter.fitting(CGSize(width: bounds.width - Self.margin * 2, height: bounds.height - Self.margin * 2))
 		if model.fits.map({ $0 != fits }) ?? true { model.fits = fits }
+		screen.hasRoom(columns: fits.columns, rows: fits.rows)
 		// Opened at the size it has here; a view that gives the window its size keeps giving it.
 		if screen.view == nil, screen.ended == nil, !screen.hasShown, bounds.height > 0 {
 			screen.open(columns: fits.columns, rows: fits.rows)

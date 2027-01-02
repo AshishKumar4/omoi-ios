@@ -207,6 +207,7 @@ final class TerminalWindowView: NSView {
 		room.frame = bounds.insetBy(dx: Self.padding.width, dy: Self.padding.height)
 		guard let cell = panes.values.first?.view.cell else { return }
 		let fit = ScreenView.fitting(room.bounds.size, cell: cell)
+		for entry in panes.values { entry.screen.hasRoom(columns: fit.columns, rows: fit.rows) }
 		// The pane with the keyboard gives the window its size; the others only look.
 		for entry in panes.values where entry.screen.view == nil && entry.screen.ended == nil { entry.screen.open(columns: fit.columns, rows: fit.rows) }
 		if let sizing, let screen = panes[sizing]?.screen, screen.sizes { screen.resize(columns: fit.columns, rows: fit.rows) }

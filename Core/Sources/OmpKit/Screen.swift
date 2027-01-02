@@ -206,6 +206,13 @@ public final class Screen {
 		onChange?(Change(all: true))
 	}
 
+	/// The view has this much room now: a picture from before that it does not hold whole is gone, and nothing is typed at it.
+	public func hasRoom(columns: Int, rows: Int) {
+		guard let before, before.columns > columns || before.rows > rows else { return }
+		(self.before, left) = (nil, nil)
+		onChange?(Change(all: true))
+	}
+
 	public func resize(columns: Int, rows: Int) {
 		guard let view, wanted.map({ $0 != (columns, rows) }) ?? true else { return }
 		wanted = (columns, rows)
@@ -312,8 +319,15 @@ public final class Screen {
 	/// shows its proposals there, which come and go: letters go to it all the same, and nothing that sends them.
 	private func isStill(_ left: Place?) -> Bool {
 		guard let left, let place, left != place else { return left == place }
-		guard left.isBeside(place), remote.sessions.contains(where: { $0.tty == pane.tty && !pane.tty.isEmpty }) else { return false }
+		guard left.isBeside(place), showsSession else { return false }
 		return kept.allSatisfy { if case .text(let text) = $0 { !text.contains(where: \.isNewline) } else { false } }
+	}
+
+	/// A session of omp is on the pane's terminal and in front there: suspended, it leaves the terminal to the shell, and the
+	/// list tells no command.
+	private var showsSession: Bool {
+		guard !pane.tty.isEmpty, remote.sessions.contains(where: { $0.tty == pane.tty }) else { return false }
+		return remote.terminals.contains { terminal in terminal.command != nil && terminal.panes.contains { $0.active && $0.named == pane.named } }
 	}
 
 	/// What waited was for something else, or waited too long.
