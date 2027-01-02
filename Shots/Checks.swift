@@ -1752,7 +1752,7 @@ import UniformTypeIdentifiers
 	/// The pictures an agent read show in its phase, closed as it is, those of a message in it, and that of a text as large as
 	/// it may be: no row grows as they come.
 	private static func picturesShow() -> Bool {
-		let desk = Desk(computers: [computer(.here, "chat")])
+		let desk = Desk(computers: [Computer(.here, remote: Demo.remote("chat"))])
 		let remote = desk.computers[0].remote
 		Demo.pictures(in: remote)
 		let workspace = Workspace()
