@@ -412,7 +412,9 @@ import SwiftUI
 			let runs = (0..<5).compactMap { _ in sent(after: steps, isPrinted: true) }.sorted { $0.longest < $1.longest }
 			guard runs.count == 5 else { return }
 			let (middle, inSight, isRow) = (runs[2].longest, runs.map(\.inSight).sorted()[2], runs.map(\.isRow).sorted()[2])
-			let failed = inSight > 50 || isRow == .infinity || middle > 50
+			// The middle counts for the times alone: a message that never showed, or never became a row, is one too many.
+			let isMissing = runs.contains { $0.inSight == .infinity || $0.isRow == .infinity }
+			let failed = isMissing || inSight > 50 || middle > 50
 			print(String(format: "measure send after %d steps: %@message in sight after %.1f ms, a row after %.1f ms; longest frame %.1f ms (%.1f–%.1f), the middle of 5", steps, failed ? "FAILED: " : "", inSight, isRow, middle, runs[0].longest, runs[4].longest))
 		}
 		sent(after: 300, isPrinted: false, isSampled: true)
@@ -445,7 +447,7 @@ import SwiftUI
 		let start = CACurrentMediaTime()
 		session.send(words)
 		let sent = (CACurrentMediaTime() - start) * 1000
-		while CACurrentMediaTime() - start < 2 {
+		while CACurrentMediaTime() - start < 3 {
 			let frame = CACurrentMediaTime()
 			RunLoop.main.run(mode: .default, before: .now)
 			window.displayIfNeeded()
