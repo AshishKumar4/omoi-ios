@@ -15,7 +15,7 @@ struct ConversationPane: View {
 		Opened(
 			computer: computer, session: session, workspace: workspace,
 			name: OmpKit.Title(session.status.title ?? row?.title, name: row?.name, folder: row?.folder ?? "Session").name,
-			folder: row?.folder, place: row?.cwd ?? row?.project, question: row?.question, isReadOnly: row?.controllable == false,
+			folder: row?.folder, question: row?.question, isReadOnly: row?.controllable == false,
 			freshness: computer.remote.freshness(of: session))
 	}
 }
@@ -29,8 +29,6 @@ private struct Opened: View {
 	let workspace: Workspace
 	let name: String
 	let folder: String?
-	/// Where it works: a path the conversation names is read from there.
-	let place: String?
 	let question: Question?
 	let isReadOnly: Bool
 	let freshness: Freshness
@@ -101,9 +99,11 @@ private struct Opened: View {
 	}
 
 	/// A file the conversation names opens beside it: at once where a link or a step names it, and where code does, once
-	/// the computer says it is there, as a folder where it is one. A path is read in the session's folder.
+	/// the computer says it is there, as a folder where it is one. A path is read in the folder the session works in as it
+	/// is clicked: the rows keep this action for longer than that folder stays the same.
 	private func open(_ file: FileLink) {
-		guard computer.remote.features.contains("files"), let path = computer.remote.whole(file.path, in: place) else { return NSSound.beep() }
+		let row = computer.remote.sessions.first { $0.pid == session.pid }
+		guard computer.remote.features.contains("files"), let path = computer.remote.whole(file.path, in: row?.cwd ?? row?.project) else { return NSSound.beep() }
 		let id = computer.id
 		guard file.isFound else { return workspace.openAside(.file(computer: id, path: path, lines: file.lines)) }
 		Task {
