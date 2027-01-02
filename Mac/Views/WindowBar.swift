@@ -32,6 +32,18 @@ import SwiftUI
 	/// The room for the title: a share of the window's, in steps.
 	private(set) var titleWidth: CGFloat = 380
 
+	/// Where the parts begin beside the sidebar, and the title's place in the bar, both from the window's edge.
+	@ObservationIgnored private var partsStart: CGFloat = 0
+	@ObservationIgnored private var placeStart: CGFloat = 0
+	/// How far into its place the title begins: over the part it names, not over the sidebar.
+	private(set) var titleInset: CGFloat = 0
+
+	func starts(parts: CGFloat? = nil, place: CGFloat? = nil) {
+		(partsStart, placeStart) = (parts ?? partsStart, place ?? placeStart)
+		let inset = max(0, (partsStart + 12 - placeStart).rounded())
+		if titleInset != inset { titleInset = inset }
+	}
+
 	/// The window has another width.
 	func fit(_ width: CGFloat) {
 		let share = min(520, max(120, (width * 0.3 / 20).rounded(.down) * 20))
@@ -296,14 +308,56 @@ private struct TitleLine: View {
 
 	var body: some View {
 		let (title, detail) = (bar.title, bar.detail)
+		// The inset is of the same room, so that the bar is as wide with the sidebar as without.
+		let room = max(60, bar.titleWidth - bar.titleInset)
 		return (Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
 			+ Text(detail.isEmpty ? "" : "   \(detail)").font(.system(size: 12)).foregroundStyle(.secondary))
 			.lineLimit(1)
 			.truncationMode(.tail)
 			// Its place is as wide for every title: another width lays the whole bar out again.
-			.frame(minWidth: 60, idealWidth: bar.titleWidth, maxWidth: bar.titleWidth, alignment: .leading)
+			.frame(minWidth: 60, idealWidth: room, maxWidth: room, alignment: .leading)
+			.padding(.leading, bar.titleInset)
+			.background(alignment: .leading) { LeadingEdge { bar.starts(place: $0) }.frame(width: 1) }
 			.help(detail.isEmpty ? title : "\(title) · \(detail)")
 			.accessibilityAddTraits(.isHeader)
+	}
+}
+
+/// Tells where it stands from the window's edge.
+private struct LeadingEdge: NSViewRepresentable {
+	let tell: @MainActor (CGFloat) -> Void
+
+	func makeNSView(context _: Context) -> Edge { Edge() }
+
+	func updateNSView(_ view: Edge, context _: Context) {
+		view.tell = tell
+		view.say()
+	}
+
+	final class Edge: NSView {
+		fileprivate var tell: (@MainActor (CGFloat) -> Void)?
+		private var told: CGFloat?
+
+		override func layout() {
+			super.layout()
+			say()
+		}
+
+		override func viewDidMoveToWindow() {
+			super.viewDidMoveToWindow()
+			say()
+		}
+
+		/// After the bar is laid out: what it changes lays it out again.
+		fileprivate func say() {
+			DispatchQueue.main.async { [weak self] in
+				guard let self, window != nil else { return }
+				let start = convert(bounds, to: nil).minX
+				guard start != told else { return }
+				told = start
+				tell?(start)
+			}
+		}
 	}
 }
 

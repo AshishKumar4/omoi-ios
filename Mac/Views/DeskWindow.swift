@@ -38,6 +38,7 @@ struct DeskWindow: View {
 				}
 		}
 		.animation(still ? nil : .smooth(duration: 0.2), value: sidebar)
+		.onChange(of: sidebar == .hidden ? 0 : sidebar == .slim ? 58 : workspace.sidebarWidth, initial: true) { _, width in bar.starts(parts: width) }
 		.background(Color.card)
 		.frame(minWidth: 640, minHeight: 420)
 		.onGeometryChange(for: CGSize.self) { $0.size } action: {
