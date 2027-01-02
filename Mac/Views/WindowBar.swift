@@ -35,7 +35,8 @@ import SwiftUI
 	/// Where the parts begin beside the sidebar, and the title's place in the bar, both from the window's edge.
 	@ObservationIgnored private var partsStart: CGFloat = 0
 	@ObservationIgnored private var placeStart: CGFloat = 0
-	/// How far into its place the title begins: over the part it names, not over the sidebar.
+	/// How far into its place the title begins: over the parts, beside the sidebar, not over it. With several parts it stays
+	/// there, whichever has the keyboard: a title that jumps is harder to find.
 	private(set) var titleInset: CGFloat = 0
 
 	func starts(parts: CGFloat? = nil, place: CGFloat? = nil) {
@@ -308,7 +309,7 @@ private struct TitleLine: View {
 
 	var body: some View {
 		let (title, detail) = (bar.title, bar.detail)
-		// The inset is of the same room, so that the bar is as wide with the sidebar as without.
+		// The inset is of the same room, so that the bar is hardly wider with the sidebar than without.
 		let room = max(60, bar.titleWidth - bar.titleInset)
 		return (Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
 			+ Text(detail.isEmpty ? "" : "   \(detail)").font(.system(size: 12)).foregroundStyle(.secondary))
