@@ -19,6 +19,8 @@ import SwiftUI
 		writing()
 		writing(isSampled: true)
 		sending()
+		beginning()
+		beginning(isSampled: true)
 		resting()
 	}
 
@@ -398,6 +400,37 @@ import SwiftUI
 			if took > 0.0005 { work += took }
 		}
 		return work * 1000
+	}
+
+	/// The agent begins and ends its work, and nothing else changes: the longest frame of each, which is part of every
+	/// send to a session at rest.
+	private static func beginning(isSampled: Bool = false) {
+		let hub = NumberedHub(changes: true, entries: work(turns: 10, steps: 0) + work(turns: 1, steps: 30, lines: 60, from: 11), isWorking: false)
+		let (window, session, _) = hub.opened(width: 1440, height: 900)
+		defer { window.close() }
+		for _ in 0..<20 {
+			window.displayIfNeeded()
+			RunLoop.main.run(until: .now + 0.25)
+		}
+		let sample = isSampled ? sampling("begin", seconds: 10) : nil
+		if isSampled { RunLoop.main.run(until: .now + 3) }
+		let longest = (0..<40).map { turn in
+			let isWorking = turn % 2 == 0
+			hub.tell(isWorking: isWorking)
+			var longest = 0.0
+			let start = CACurrentMediaTime()
+			while CACurrentMediaTime() - start < 0.2 {
+				let frame = CACurrentMediaTime()
+				RunLoop.main.run(mode: .default, before: .now)
+				window.displayIfNeeded()
+				CATransaction.flush()
+				longest = max(longest, (CACurrentMediaTime() - frame) * 1000)
+			}
+			if session.status.working != isWorking { print("measure begin: FAILED: the session did not turn") }
+			return longest
+		}
+		if let sample { while sample.isRunning { RunLoop.main.run(until: .now + 0.1) } }
+		if !isSampled { report("work begins or ends", longest, over: "20 of each") }
 	}
 
 	/// A message sent at the end of a long turn of work, as the owner sends it: every frame from Return until the list is

@@ -11,12 +11,12 @@ import Synchronization
 nonisolated final class NumberedHub: OmpKit.Link, Sendable {
 	static let pid = 7
 
-	private struct Waiting {
+	fileprivate struct Waiting {
 		var submission: String
 		var text: String
 	}
 
-	private struct State {
+	fileprivate struct State {
 		var line: [Waiting] = []
 		/// Taken by the agent, and not written down yet: out of the line, still among what the PC took.
 		var withAgent: [Waiting] = []
@@ -27,7 +27,7 @@ nonisolated final class NumberedHub: OmpKit.Link, Sendable {
 		var isClosed = false
 	}
 
-	private let state: Mutex<State>
+	fileprivate let state: Mutex<State>
 	/// How a change is answered: false when the agent has the message already.
 	private let isChanged: Bool
 	/// The conversation, oldest first, as entries in JSON, and their ids.
@@ -141,7 +141,7 @@ nonisolated final class NumberedHub: OmpKit.Link, Sendable {
 		receiver?.resume(returning: nil)
 	}
 
-	private func yield(_ frame: String) {
+	fileprivate func yield(_ frame: String) {
 		let data = Data(frame.utf8)
 		let receiver = state.withLock { state in
 			defer { state.receiver = nil }
@@ -164,7 +164,7 @@ nonisolated final class NumberedHub: OmpKit.Link, Sendable {
 		return #"{"sessionId":"a","title":"Fix the retry bug","working":\#(isWorking),"model":{"provider":"anthropic","id":"o","name":"Opus 5.6"},"taken":[\#(taken)],"waiting":[\#(waiting)],"steering":[\#(steering)]}"#
 	}
 
-	private func statusFrame() -> String { #"{"s":\#(Self.pid),"f":{"type":"status","status":\#(status())}}"# }
+	fileprivate func statusFrame() -> String { #"{"s":\#(Self.pid),"f":{"type":"status","status":\#(status())}}"# }
 
 	static let usual = [
 		#"{"type":"message","id":"u1","timestamp":"2026-12-30T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Retries charge twice when the provider times out. Fix it."}]}}"#,
@@ -173,6 +173,12 @@ nonisolated final class NumberedHub: OmpKit.Link, Sendable {
 }
 
 extension NumberedHub {
+	/// Its agent begins or ends its work, with nothing else said.
+	func tell(isWorking: Bool) {
+		state.withLock { $0.isWorking = isWorking }
+		yield(statusFrame())
+	}
+
 	/// Its session open in the app's window, as the owner sees it: the window, the session and the computer's id.
 	@MainActor func opened(width: CGFloat, height: CGFloat) -> (NSWindow, Session, String) {
 		let remote = Remote(name: "studio", copy: "hub-\(UUID().uuidString)", connection: Connection(watching: []) { self })
