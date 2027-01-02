@@ -39,6 +39,12 @@ struct PromptBubble: View {
 	/// Its text as it is, not selectable: a message that is not in the conversation yet.
 	var isPlain = false
 	@Environment(\.pictures) private var pictures
+	#if os(iOS)
+		/// The row's, of which the bubble takes what its words need.
+		@State private var width: CGFloat?
+	#endif
+	/// What stays free beside the widest bubble, and around its words.
+	private static let (free, inset) = (CGFloat(46), CGFloat(15))
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 8) {
@@ -51,14 +57,18 @@ struct PromptBubble: View {
 				PromptText(text: prompt.text, clicked: clicked, isPlain: isPlain)
 			}
 		}
-		.padding(.horizontal, 15)
+		.padding(.horizontal, Self.inset)
 		.padding(.vertical, 11)
 		.background {
 			let shape = UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 22, bottomTrailingRadius: 7, topTrailingRadius: 22, style: .continuous)
 			shape.fill(Color.accent.opacity(0.17))
 		}
-		.padding(.leading, 46)
+		.padding(.leading, Self.free)
 		.frame(maxWidth: .infinity, alignment: .trailing)
+		#if os(iOS)
+			.environment(\.textRoom, width.map { $0 - Self.free - Self.inset * 2 })
+			.onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+		#endif
 		.padding(.top, 18)
 		.padding(.bottom, 6)
 	}

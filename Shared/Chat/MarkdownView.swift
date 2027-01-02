@@ -18,10 +18,12 @@ struct MarkdownView: View, Equatable {
 	/// A click on its text that selects nothing.
 	var clicked: (@MainActor () -> Void)?
 	#if os(iOS)
-		/// Formulas are drawn on its pixels, in its light, within the room it has, once that is known.
+		/// Formulas are drawn on its pixels, in its light, within the room it has, once that is known: its own width where
+		/// it fills that, else what it is told.
 		@Environment(\.displayScale) private var displayScale
 		@Environment(\.colorScheme) private var scheme
-		@State private var room: CGFloat?
+		@Environment(\.textRoom) private var textRoom
+		@State private var width: CGFloat?
 	#endif
 
 	#if os(macOS)
@@ -50,7 +52,7 @@ struct MarkdownView: View, Equatable {
 			.foregroundStyle(Color.ink)
 			.frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
 			// The room its lines are laid out in: a formula wider than it is set smaller.
-			.onGeometryChange(for: CGFloat.self, of: \.size.width) { if abs($0 - (room ?? 0)) > 0.5 { room = $0 } }
+			.onGeometryChange(for: CGFloat.self, of: \.size.width) { if fills, abs($0 - (width ?? 0)) > 0.5 { width = $0 } }
 		}
 	#endif
 
@@ -58,7 +60,7 @@ struct MarkdownView: View, Equatable {
 		/// A line's words at `size` before the owner's choice of size, in `color`, `inset` from the edge of the room its
 		/// text is laid out in, formulas drawn.
 		private func words(_ styled: AttributedString, size: CGFloat, color: Color = .ink, inset: CGFloat = 0) -> Text {
-			Self.words(styled, size: size * Look.shared.size, scale: displayScale, room: (room ?? Formula.room) - inset, color: color, scheme: scheme)
+			Self.words(styled, size: size * Look.shared.size, scale: displayScale, room: ((fills ? width : textRoom) ?? Formula.room) - inset, color: color, scheme: scheme)
 		}
 
 		@ViewBuilder private func view(of block: MarkdownBlock, isWet: Bool) -> some View {
@@ -452,6 +454,10 @@ private struct CodeBlock: View {
 #endif
 
 extension EnvironmentValues {
+	#if os(iOS)
+		/// How wide a text may get that is no wider than its words: its own width does not say.
+		@Entry var textRoom: CGFloat?
+	#endif
 	/// Binds where a text goes back to the message field: called when the work begins (the change of a waiting message),
 	/// it gives the way into the field of the conversation shown then, which a text later takes, whatever shows by then.
 	@Entry var keepsInField: (@MainActor () -> @MainActor (String) -> Void)?
