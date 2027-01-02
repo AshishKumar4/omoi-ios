@@ -20,7 +20,7 @@ struct RowView: View {
 
 	@ViewBuilder private var content: some View {
 		switch row {
-		case .prompt(_, let prompt): PromptBubble(prompt: prompt)
+		case .prompt(let id, let prompt): PromptBubble(prompt: prompt, entry: id)
 		case .thoughts(_, let texts, let isNewest): ThoughtRow(text: texts.joined(separator: "\n\n"), isNewest: isNewest)
 		case .text(_, let text): SaidRow(text: text)
 		case .work(_, let items, let tally): if items.count == 1, items[0].kept == nil { ItemRow(item: items[0], context: context) } else { WorkRow(items: items, tally: tally, context: context) }
@@ -32,14 +32,19 @@ struct RowView: View {
 
 struct PromptBubble: View {
 	let prompt: Turn.Prompt
+	/// The entry its pictures are of; none for a message that is not in the conversation yet.
+	var entry: String?
 	/// A click on its text, where the text is not selected.
 	var clicked: (@MainActor () -> Void)?
 	/// Its text as it is, not selectable: a message that is not in the conversation yet.
 	var isPlain = false
+	@Environment(\.pictures) private var pictures
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 8) {
-			if prompt.images > 0 { Tag(text: prompt.images == 1 ? "1 photo" : "\(prompt.images) photos", icon: "photo.fill", color: .accent) }
+			if prompt.images > 0, let entry, pictures?.remote.showsPictures == true {
+				PictureRow(pictures: PictureInEntry.all(of: entry, count: Int(prompt.images)))
+			} else if prompt.images > 0 { Tag(text: prompt.images == 1 ? "1 photo" : "\(prompt.images) photos", icon: "photo.fill", color: .accent) }
 			if let feedback = readFeedback(message: prompt.text) {
 				FeedbackView(feedback: feedback, clicked: clicked, isPlain: isPlain)
 			} else if !prompt.text.isEmpty {
@@ -186,6 +191,7 @@ private struct WorkRow: View {
 			}
 			.buttonStyle(.plain)
 			.accessibilityIdentifier("work")
+			if !isOpen { PictureRow(pictures: PictureInEntry.all(of: items.lazy.compactMap { if case .step(let step) = $0 { step } else { nil } })).padding(.leading, 25).padding(.bottom, 4) }
 			if isOpen {
 				VStack(alignment: .leading, spacing: 2) { ForEach(items) { ItemRow(item: $0, context: context) } }
 					// Opened, it shows its newest steps at once.
@@ -268,6 +274,7 @@ private struct ItemRow: View {
 			}
 			.buttonStyle(.plain)
 			.accessibilityIdentifier("item")
+			if let step { PictureRow(pictures: PictureInEntry.all(of: [step])).padding(.leading, 25).padding(.bottom, 4) }
 			if isOpen { content().padding(.leading, 25).padding(.bottom, 8) }
 		}
 		.sensoryFeedback(.selection, trigger: isOpen)

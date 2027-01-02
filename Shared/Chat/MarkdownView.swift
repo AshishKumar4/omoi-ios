@@ -65,6 +65,7 @@ struct MarkdownView: View, Equatable {
 					.overlay(alignment: .leading) { Capsule().fill(Color.accent.opacity(0.7)).frame(width: 3) }
 			case .code(let language, let code, let isNested): CodeBlock(language: language, code: code).padding(.leading, isNested ? 20 : 0)
 			case .table(let rows, let trailing): TableView(rows: rows, trailing: trailing, size: size)
+			case .picture(let path, let text): FilePicture(path: path, text: text)
 			case .rule: Rectangle().fill(Color.hair).frame(height: 1).padding(.vertical, 4)
 			}
 		}
@@ -274,7 +275,7 @@ private struct CodeBlock: View {
 			var parts: [Part] = []
 			for (index, block) in MarkdownBlock.blocks(of: text).enumerated() {
 				switch block {
-				case .code, .table: parts.append(.block(index, block))
+				case .code, .table, .picture: parts.append(.block(index, block))
 				default:
 					if case .words(let blocks)? = parts.last { parts[parts.count - 1] = .words(blocks + [(index, block)]) } else { parts.append(.words([(index, block)])) }
 				}
@@ -337,7 +338,7 @@ private struct CodeBlock: View {
 					marks.append(.bar(CGRect(x: 0, y: y + 4, width: room, height: 1), .hair))
 					y += 9
 				// They have views of their own.
-				case .code, .table: break
+				case .code, .table, .picture: break
 				}
 			}
 			guard !fills else { return Placement(cells: cells, marks: marks, size: CGSize(width: room, height: y)) }
@@ -360,6 +361,7 @@ private struct CodeBlock: View {
 				CodeBlock(language: language, code: code, key: PieceKey(row: row ?? "", path: [index])).padding(.leading, isNested ? 20 : 0).commentsOnWhole([[index]])
 			case .table(let rows, let trailing):
 				TableView(rows: rows, trailing: trailing, size: size, block: index).commentsOnWhole(MacText.Part.block(index, block).paths)
+			case .picture(let path, let text): FilePicture(path: path, text: text)
 			default: EmptyView()
 			}
 		}

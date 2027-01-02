@@ -56,6 +56,10 @@
 			case "stopped":
 				NavigationStack { ChatStage(remote: remote, session: remote.session(3)) }
 					.onAppear { Demo.stopped(in: remote) }
+			// An agent that read pictures.
+			case "pictures":
+				NavigationStack { ChatStage(remote: remote, session: remote.session(2)) }
+					.onAppear { Demo.pictures(in: remote) }
 			case "hours":
 				NavigationStack { ChatStage(remote: remote, session: remote.session(4)) }
 					.onAppear { Demo.hours(in: remote) }

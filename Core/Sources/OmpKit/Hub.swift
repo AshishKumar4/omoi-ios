@@ -219,6 +219,8 @@ public struct HubRequest: Encodable, Sendable {
 	public var later: Bool?
 	/// Of `read`: the size and time of the copy the app keeps; while they hold, no bytes come again.
 	public var have: FileFacts?
+	/// Of `picture`: the most pixels of its longer side.
+	public var most: Int?
 	/// Of `stat`: the paths asked about.
 	public var paths: [String]?
 	/// Of `stop`: the request whose list or read is given up.
@@ -248,6 +250,8 @@ public struct HubRequest: Encodable, Sendable {
 	public static func read(_ path: String, have: FileFacts?) -> Self { .init(op: "read", path: path, have: have) }
 	/// Gives up the list or read of that request.
 	public static func stop(reading id: String) -> Self { .init(op: "stop", read: id) }
+	/// The picture in a file, its longer side at most `most` pixels.
+	public static func picture(_ path: String, most: Int) -> Self { .init(op: "picture", path: path, most: most) }
 	/// What is at these paths.
 	public static func stat(_ paths: [String]) -> Self { .init(op: "stat", paths: paths) }
 	/// Tells of the file or folder as it changes, until unwatched by the path asked or answered; answers its facts now.

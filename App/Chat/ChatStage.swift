@@ -85,6 +85,7 @@ struct ChatStage: View {
 				open(link)
 				return .handled
 			})
+			.environment(\.pictures, PictureSource(remote: remote, session: session))
 			.navigationDestination(item: $file) { FilePlacePage(remote: remote, place: $0) }
 			// A change that did not take (the agent had it, the PC said no, or its entry came in other words): its words go into
 			// the field.

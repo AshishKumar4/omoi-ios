@@ -45,6 +45,7 @@ private struct AgentPage: View {
 			.padding(.vertical, 12)
 			Divider()
 			AgentTranscript(computer: computer.id, session: session, id: id, agent: agent)
+				.environment(\.pictures, PictureSource(remote: computer.remote, session: session))
 		}
 		.background(Color.page)
 		.onChange(of: session.status.agents?.first { $0.id == id }, initial: true) { _, now in if let now { known = now } }

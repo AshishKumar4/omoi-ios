@@ -145,6 +145,12 @@ import SwiftUI
 			workspace.open(item(desk, 3))
 			return (desk, workspace)
 		}
+		shoot("pictures") {
+			let (desk, workspace) = one()
+			Demo.pictures(in: desk.computers[0].remote)
+			workspace.open(item(desk, 2))
+			return (desk, workspace)
+		}
 		shoot("hours") {
 			let (desk, workspace) = one()
 			Demo.hours(in: desk.computers[0].remote)

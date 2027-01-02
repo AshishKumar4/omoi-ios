@@ -115,6 +115,8 @@ public final class Remote {
 		@ObservationIgnored public var demoFile: (@MainActor (String) -> (path: String, data: Data?, isFolder: Bool)?)?
 		/// The folders of a made-up PC.
 		@ObservationIgnored public var demoFolder: (@MainActor (String) -> [FileEntry]?)?
+		/// The pictures of an entry of a made-up PC, or of a file by its path.
+		@ObservationIgnored public var demoPictures: (@MainActor (String) -> [Data]?)?
 	#endif
 	/// Where a session went on that was resumed in another process, and its conversation: only while no other
 	/// conversation runs under the old number.

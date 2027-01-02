@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor enum Checks {
 	/// The number of checks that failed.
 	static func all() -> Int {
-		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), everyPaneShows(), textShowsOnItsGround(), aTerminalLeftShowsAtOnce(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside()].filter { !$0 }.count
+		[keysStayInTheirPart(), aClickStaysHere(), aTerminalShownAgainWakes(), everyPaneShows(), textShowsOnItsGround(), aTerminalLeftShowsAtOnce(), aWayBackFromEverywhere(), aConversationOpensAtItsEnd(), theReaderLeavesTheEnd(), aSlowHandIsNotPulledBack(), earlierPagesComeInAbove(), theTextUnderTheEyeStays(), theEndIsFollowed(), theLastLineShows(), dropsAndMoves(), closingUndoes(), closingIsExact(), oneThingShows(), whatIsDrawnEnds(), oneComputerShows(), swipeOnlyWhereSeen(), aTimeSitsAsText(), theSameWordsWaitApart(), aLateChangeComesBackOnce(), theLiveEndHolds(), whoIsAtTheEndIsLive(), noRowIsDrawnOverAnother(), whatOpensMakesRoom(), aDragSelectsWhatItCovers(), aDropOnTheFieldIsAPicture(), switchingShowsItAsLeft(), theLightChanges(), everyOneIsListed(), anAnswerIsToldOnce(), aFileLinkOpensBeside(), picturesShow(), linksOfAReplyOpen()].filter { !$0 }.count
 	}
 
 	/// After the keyboard goes from a terminal to an empty part beside it, the terminal is no longer the first responder,
@@ -1694,9 +1694,10 @@ import UniformTypeIdentifiers
 	/// one of the folder the session works in as it is clicked, also where the words stood there before it went to that
 	/// folder. A click on another then takes the same part.
 	private static func aFileLinkOpensBeside() -> Bool {
+		// A session of another computer, with this Mac beside it: the file is that one's.
 		let remote = Demo.remote("chat")
-		let computer = Computer(.here, remote: remote)
-		let desk = Desk(computers: [computer])
+		let computer = Computer(.ssh("workstation"), remote: remote)
+		let desk = Desk(computers: [Computer(.here, remote: Demo.remote("chat")), computer])
 		let workspace = Workspace()
 		workspace.open(.session(computer: computer.id, conversation: remote.sessions.first { $0.pid == 2 }?.sessionId, pid: 2))
 		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -1720,12 +1721,15 @@ import UniformTypeIdentifiers
 		remote.demo(2, movesTo: folder)
 		settle(window)
 		let point = piece.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+		// A finger on a trackpad moves the pointer a little as it presses: it is a click all the same.
+		let trembled = CGPoint(x: point.x + 1.5, y: point.y - 1)
 		// The window hands a press to the view under it only when it is key, which none is here: the view gets it itself.
 		let pressed = window.contentView?.superview?.hitTest(point)
-		mouse(.leftMouseUp, at: point, in: window).map { NSApp.postEvent($0, atStart: false) }
+		mouse(.leftMouseDragged, at: trembled, in: window).map { NSApp.postEvent($0, atStart: false) }
+		mouse(.leftMouseUp, at: trembled, in: window).map { NSApp.postEvent($0, atStart: false) }
 		mouse(.leftMouseDown, at: point, in: window).map { pressed?.mouseDown(with: $0) }
 		let wanted = remote.whole(link.path, in: folder)
-		guard waits(window, until: { workspace.parts.contains { $0.item?.path == wanted } }) else {
+		guard waits(window, until: { workspace.parts.contains { $0.item?.path == wanted && $0.item?.computer == computer.id } }) else {
 			return fail("file link", "a click on \(link.path) did not open \(wanted ?? "a file"): the parts show \(workspace.parts.map { String(describing: $0.item) })")
 		}
 		guard workspace.parts.count == 2, workspace.parts.contains(where: { if case .session = $0.item { true } else { false } }) else {
@@ -1742,6 +1746,87 @@ import UniformTypeIdentifiers
 			return fail("file link", "a second file did not take the part of the first: \(workspace.parts.map { String(describing: $0.item) })")
 		}
 		print("check file link: ok")
+		return true
+	}
+
+	/// The pictures an agent read show in its phase, closed as it is, those of a message in it, and that of a text as large as
+	/// it may be: no row grows as they come.
+	private static func picturesShow() -> Bool {
+		let desk = Desk(computers: [computer(.here, "chat")])
+		let remote = desk.computers[0].remote
+		Demo.pictures(in: remote)
+		let workspace = Workspace()
+		workspace.open(.session(computer: desk.computers[0].id, conversation: remote.sessions.first { $0.pid == 2 }?.sessionId, pid: 2))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1100, height: 1300), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.contentView = NSHostingView(rootView: DeskWindow(desk: desk, workspace: workspace).tint(.accent))
+		defer { window.close() }
+		guard let content = window.contentView else { return fail("pictures", "no window") }
+		/// Dots in the blue of the line each of them has, as the screen shows them.
+		func lines() -> Int {
+			guard let picture = composited(content, scale: 1) else { return 0 }
+			var count = 0
+			for y in stride(from: 0, to: picture.pixelsHigh, by: 2) {
+				for x in stride(from: 260, to: picture.pixelsWide, by: 2) {
+					guard let dot = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+					if dot.blueComponent - dot.redComponent > 0.6, dot.blueComponent - dot.greenComponent > 0.3 { count += 1 }
+				}
+			}
+			return count
+		}
+		func height() -> CGFloat { content.firstDescendant(NSTableView.self)?.bounds.height ?? 0 }
+		settle(window)
+		let before = height()
+		guard waits(window, until: { lines() > 1500 }) else { return fail("pictures", "the pictures do not show: \(lines()) dots of their lines") }
+		settle(window)
+		picture(window, "check-pictures")
+		guard abs(height() - before) < 1, before > 0 else { return fail("pictures", "the conversation grew from \(before) to \(height()) as they came") }
+		print("check pictures: ok")
+		return true
+	}
+
+	/// A press and its end a little beside it, as a finger on a trackpad does, on the first link `wanted` takes: the view under
+	/// it gets it, as the window would give it. Whether there is such a link.
+	private static func click(onLink wanted: (URL) -> Bool, in window: NSWindow) -> Bool {
+		for piece in window.contentView?.descendants(PieceView.self) ?? [] {
+			var place: CGRect?
+			piece.text.enumerateAttribute(.link, in: NSRange(location: 0, length: piece.text.length)) { value, range, _ in if place == nil, let url = value as? URL, wanted(url) { place = piece.rects(of: range).first } }
+			guard let place else { continue }
+			// On the last letter of it: the letter nearest that is the one after.
+			let point = piece.convert(CGPoint(x: place.maxX - 2, y: place.midY), to: nil)
+			let beside = CGPoint(x: point.x - 1.5, y: point.y + 1)
+			let pressed = window.contentView?.superview?.hitTest(point)
+			mouse(.leftMouseDragged, at: beside, in: window).map { NSApp.postEvent($0, atStart: false) }
+			mouse(.leftMouseUp, at: beside, in: window).map { NSApp.postEvent($0, atStart: false) }
+			mouse(.leftMouseDown, at: point, in: window).map { pressed?.mouseDown(with: $0) }
+			return true
+		}
+		return false
+	}
+
+	/// In a reply, a link to a file opens that file beside the conversation, and one to a website opens the browser. The
+	/// browser only on the machines that build the app: nobody else wants a page to open as they run the checks.
+	private static func linksOfAReplyOpen() -> Bool {
+		let remote = Demo.remote("chat")
+		let computer = Computer(.ssh("workstation"), remote: remote)
+		Demo.pictures(in: remote)
+		let workspace = Workspace()
+		workspace.open(.session(computer: computer.id, conversation: remote.sessions.first { $0.pid == 2 }?.sessionId, pid: 2))
+		let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 1000), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+		window.contentView = NSHostingView(rootView: DeskWindow(desk: Desk(computers: [computer]), workspace: workspace).tint(.accent))
+		defer { window.close() }
+		settle(window)
+		settle(window)
+		guard click(onLink: { FileLink($0)?.path == "plots/floor.png" }, in: window) else { return fail("links", "the reply has no link to the chart") }
+		guard waits(window, until: { workspace.parts.contains { $0.item?.path == "/home/a/media/plots/floor.png" && $0.item?.computer == computer.id } }) else {
+			return fail("links", "a click on the chart's link opened no file: \(workspace.parts.map { String(describing: $0.item) })")
+		}
+		if ProcessInfo.processInfo.environment["CI"] != nil {
+			func browsers() -> Int { NSWorkspace.shared.runningApplications.count { $0.bundleIdentifier == "com.apple.Safari" } }
+			let before = browsers()
+			guard click(onLink: { $0.scheme == "https" }, in: window) else { return fail("links", "the reply has no link to a website") }
+			guard waits(window, until: { browsers() > before }) else { return fail("links", "a click on a website's link opened no browser (\(before) before)") }
+		}
+		print("check links: ok")
 		return true
 	}
 

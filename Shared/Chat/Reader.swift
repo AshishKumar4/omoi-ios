@@ -433,6 +433,7 @@ private struct ReaderSheet: View {
 				case .quote(let text): add(MarkdownView.inline(text), .text(size).italic, .quiet, spacing: 3.5, indent: 14)
 				case .code(let language, let code, let isNested): add(code.painted(as: Language(language)), .mono(12.5), spacing: 2.5, indent: isNested ? 28 : 8, breaks: .byCharWrapping)
 				case .table(let rows, _): add(rows.map { MarkdownView.inline($0.joined(separator: "  |  ")) }.reduce(into: AttributedString()) { $0 += ($0.characters.isEmpty ? "" : "\n") + $1 }, .text(size - 2))
+				case .picture(let path, let text): add(AttributedString(text.isEmpty ? path : text), .text(size - 2), .quiet)
 				case .rule: ranges.append(NSRange(location: page.length, length: 0))
 				}
 			}

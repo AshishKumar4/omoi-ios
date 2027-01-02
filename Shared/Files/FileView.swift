@@ -106,7 +106,7 @@ private struct FileBody: View {
 
 /// A picture, drawn from the app's copy at the size a screen shows, off the main actor: a large one never comes into
 /// memory whole.
-private struct PictureView: View {
+struct PictureView: View {
 	let url: URL
 	let size: Int64
 	let name: String
@@ -132,17 +132,9 @@ private struct PictureView: View {
 			}
 		}
 		.task(id: version) {
-			picture = await Self.drawn(url)
+			picture = await CGImage.drawn(url, pixels: Self.pixels)
 			cannot = picture == nil
 		}
-	}
-
-	@concurrent nonisolated private static func drawn(_ url: URL) async -> CGImage? {
-		guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-		let options: [CFString: Any] = [
-			kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: pixels,
-		]
-		return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
 	}
 }
 

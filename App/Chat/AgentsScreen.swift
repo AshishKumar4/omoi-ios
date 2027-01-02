@@ -34,7 +34,7 @@ struct AgentsScreen: View {
 				}
 			}
 			.ownHead()
-			.navigationDestination(for: String.self) { id in if let session { AgentTranscript(session: session, id: id) } }
+			.navigationDestination(for: String.self) { id in if let session { AgentTranscript(session: session, id: id).environment(\.pictures, PictureSource(remote: remote, session: session)) } }
 			.animation(.snappy, value: agents)
 		}
 		.sheetLook()

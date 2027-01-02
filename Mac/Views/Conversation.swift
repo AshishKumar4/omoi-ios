@@ -80,6 +80,7 @@ private struct Opened: View {
 			open(link)
 			return .handled
 		})
+		.environment(\.pictures, PictureSource(remote: computer.remote, session: session))
 		// Pictures dropped anywhere on the conversation, the message field too, go with the message being written: read
 		// from the drag's own pasteboard, as a paste is, also as files and promises of files.
 		.overlay {

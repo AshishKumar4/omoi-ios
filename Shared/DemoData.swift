@@ -2,6 +2,7 @@
 	import CoreGraphics
 	import CoreText
 	import Foundation
+	import ImageIO
 	import OmpKit
 
 	/// Sessions without a PC, to look at the design.
@@ -34,6 +35,56 @@
 		static func hours(in remote: Remote) {
 			let asked = #"[{"type":"message","id":"h1","timestamp":"2026-12-30T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Compare every regional pass, and tell me what you find as you go."}]}}]"#
 			remote.demo(4, entries: asked, status: #"{"sessionId":"demo-4","title":"TOKYO: Compare the rail passes","model":{"provider":"google","id":"n","name":"Gemini 4 Neon"},"working":true}"#, reply: hours, tools: [:])
+		}
+
+		/// An agent that read pictures: a step with one, a phase with six, a message with a photo, and a chart in the reply.
+		static func pictures(in remote: Remote) {
+			func read(_ number: Int, _ path: String, images: Int = 1) -> String {
+				let picture = #"{"type":"image","mimeType":"image/webp"}"#
+				return #"{"type":"message","id":"c\#(number)","timestamp":"2026-12-30T10:0\#(number):00Z","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"toolCall","id":"k\#(number)","name":"read","arguments":{"path":"\#(path)"}}]}},{"type":"message","id":"r\#(number)","timestamp":"2026-12-30T10:0\#(number):02Z","message":{"role":"toolResult","toolCallId":"k\#(number)","toolName":"read","content":[{"type":"text","text":"Read a picture"},\#(Array(repeating: picture, count: images).joined(separator: ","))]}}"#
+			}
+			func said(_ id: String, _ text: String) -> String { #"{"type":"message","id":"\#(id)","timestamp":"2026-12-30T10:09:00Z","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"\#(text)"}]}}"# }
+			let asked = #"{"type":"message","id":"p0","timestamp":"2026-12-30T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Why does the loss jump here?"},{"type":"image","mimeType":"image/webp"}]}}"#
+			let entries = [
+				asked, read(1, "plots/loss.png"), said("s1", "The jump is at step 400, where the rate drops. I compare it with the other runs."),
+				read(2, "plots/a.png"), read(3, "plots/b.png", images: 4), read(4, "plots/c.png"),
+				said("s2", "All of them jump there. With a floor of 0.02 it is gone:\\n\\n![The loss with a floor, by step](plots/floor.png)\\n\\nThe chart is in [floor.png](plots/floor.png), the schedule in [the paper](https://example.com/schedule)."),
+			]
+			remote.demo(features: remote.features.union(["pictures"]).sorted(), home: "/home/a")
+			remote.demoPictures = { name in
+				let many = ["r3": 4][name] ?? 1
+				return (0..<many).map { chart(seed: name.utf8.reduce($0) { ($0 * 31 + Int($1)) % 97 }, size: name == "p0" ? CGSize(width: 300, height: 560) : CGSize(width: 960, height: 600)) }
+			}
+			remote.demo(2, entries: "[\(entries.joined(separator: ","))]", status: #"{"sessionId":"demo-2","title":"media: The jump in the loss","model":{"provider":"anthropic","id":"o","name":"Opus 5.6"}}"#, reply: nil, tools: [:])
+		}
+
+		/// A line that falls, on a grid, as a plot an agent reads.
+		static func chart(seed: Int, size: CGSize) -> Data {
+			guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+				let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+			else { return Data() }
+			context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+			context.fill(CGRect(origin: .zero, size: size))
+			context.setStrokeColor(CGColor(srgbRed: 0.86, green: 0.88, blue: 0.91, alpha: 1))
+			for line in 1..<8 {
+				let (x, y) = (size.width * CGFloat(line) / 8, size.height * CGFloat(line) / 8)
+				context.strokeLineSegments(between: [CGPoint(x: x, y: 0), CGPoint(x: x, y: size.height), CGPoint(x: 0, y: y), CGPoint(x: size.width, y: y)])
+			}
+			context.setStrokeColor(CGColor(srgbRed: 0.1, green: 0.42, blue: 0.85, alpha: 1))
+			context.setLineWidth(5)
+			context.move(to: CGPoint(x: 0, y: size.height * 0.9))
+			for step in 1...60 {
+				let along = Double(step) / 60
+				let jump = along > 0.4 && along < 0.55 ? 0.16 : 0
+				let wave = 0.02 * sin(along * Double(20 + seed % 17) + Double(seed))
+				context.addLine(to: CGPoint(x: size.width * along, y: size.height * (0.12 + 0.78 * exp(-3.2 * along) + jump + wave)))
+			}
+			context.strokePath()
+			let data = NSMutableData()
+			guard let picture = context.makeImage(), let into = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return Data() }
+			CGImageDestinationAddImage(into, picture, nil)
+			CGImageDestinationFinalize(into)
+			return data as Data
 		}
 
 		/// The files of the made-up computer, by their whole paths.
